@@ -235,6 +235,18 @@ One structure a day means a failed entry also uses the day's slot. The card says
 In Results, a round trip that was **unwound** (its entry could not complete) says why. It names the leg that failed, the broker's words, what was bought back and at what prices, and what that cost. The legs table also shows the leg that failed and any leg never sent. **What happened while it was open** lists the journal of that trade.`,
         },
         {
+            id: 'deploy-gap-day',
+            title: 'Deploy · No entry on a big gap day',
+            where: 'every multi-leg entry with the setting on; LIVE deployments have it',
+            md: `A deployment with the setting **No entry when the index opens this far from its previous close** (*skip_gap_pct*) does not enter on a day its index **opens that far or more from the previous close**, up or down. It stands down for the day and the journal says *the index opened +1.22% from its previous close … no entry on a 1%+ gap day*; for a LIVE one the bell shows it too.
+
+**Who has it.** Going LIVE sets it to **1%** (the go-live promotion and *Clone as LIVE*), unless the deployment already has its own value — 0 keeps it off. A PAPER twin copies it with every other setting. Other PAPER deployments trade those days unless you set it.
+
+Why: on 25-Nov-2026 NIFTY opened +1.22% after Monday's steepest fall in five months, rallied 230 points and fell 310; the LIVE straddle lost ₹20,196. On the earlier 1%+ gap days it ended small after deep swings during the day. With only four such days so far this is a **safety rule**, not a proven edge.
+
+**Backtests decide the same.** The backtest skips the same days (the first bar's open against the previous session's close) and counts each one under *skipped*, and a replay on recorded quotes reads the same open and close live read. The gap is the exchange's official open against the previous close, read once a day from the index quote. If that read fails or carries no open yet, the entry waits and asks again at the next check. After 3 minutes without an answer, the rule is off and the journal says so.`,
+        },
+        {
             id: 'deploy-live-capital',
             title: 'Deploy · LIVE capital',
             where: 'Deploy tab, above the deployments',
@@ -243,7 +255,7 @@ In Results, a round trip that was **unwound** (its entry could not complete) say
 - **All together** — every LIVE structure on at once, priced as one basket. The exchange nets legs that offset each other, so this can be less than the sum of each one alone. If it is more than the account's total, they cannot all trade on the same day.
 - **Each deployment** — an *open* one is priced at the legs it holds now (a leg already stopped out needs nothing). A *flat* one is priced at the legs it would enter **right now** at the live index level. **Blocked at entry** is what it needed when it opened.
 - **Still to enter today** — the flat ones that have not entered today, in entry order, against what is available. The one the account cannot fund is named. At its entry time the engine refuses it before sending any order and stands it down for the day, with a Telegram message.
-- **Safety stops** — margin is not all the broker takes. A LIVE structure keeps a resting stop-loss order at the broker on every short leg (the safety stop, in case the app is down), and Fyers holds cash for each one: its limit price × quantity, about 3× the leg's entry premium. **Total** is margin + that hold, which is what the entry check compares with the balance since 11-Nov-2026. That morning two entries fitted on margin alone with ₹63K to spare; 13 seconds later their four stops held ₹2.56L more and the account read −₹1.07L. A *~* figure is an estimate: the stops are not resting yet (they are placed 10 s after the fills), or the structure is still flat.
+- **Safety stops** — margin is not all the broker takes. A LIVE structure keeps a resting stop-loss order at the broker on every short leg (the safety stop, in case the app is down), and Fyers holds cash for each one: its limit price × quantity. The stop sits at **2×** the leg's entry premium on the LIVE deployments (the setting *Disaster stop (× leg premium)*; 3× when unset), always above the leg stop. **Total** is margin + that hold, which is what the entry check compares with the balance since 11-Nov-2026. That morning two entries fitted on margin alone with ₹63K to spare; 13 seconds later their four stops held ₹2.56L more and the account read −₹1.07L. A *~* figure is an estimate: the stops are not resting yet (they are placed 10 s after the fills), or the structure is still flat.
 
 **Margin priority.** The table lists the LIVE deployments in their **priority** order; ▲ / ▼ change it, and each LIVE card shows its place. Priority decides who gets the margin:
 - On the same tick (for example everyone at 09:20) the first in priority enters first. The next is then checked against what is left.
@@ -416,7 +428,7 @@ For time-entry deployments the card says when the next entry arms; a **stood dow
 - **Exit settings** — stops (leg stop, structure stop, rupee stop), profit target, square-off, hold days, days-to-expiry exit — act on an **open structure at its next check** (within about 10 seconds; at once if one would fire).
 - **Everything else** — entry time and days, strikes, size, filters — acts from the **next entry**.
 
-Not editable here: the structure, the symbol, the entry trigger (time or signal) and the trading mode — those make it a different strategy (save and deploy it) or belong to the go-live gate. A **LIVE** deployment can be sized **down** but not up (demote it, edit, promote it again). A structure with unlimited loss must keep **both** a leg stop and a structure stop. Every edit is written to the deployment's journal; the saved strategy it came from is not changed.`,
+Not editable here: the structure, the symbol, the entry trigger (time or signal) and the trading mode — those make it a different strategy (save and deploy it) or belong to the go-live gate. A **LIVE** deployment can be sized **down** but not up (demote it, edit, promote it again). A structure with unlimited loss must keep **both** a leg stop and a structure stop, and the broker's safety stop must stay **above** the leg stop: an edit that puts *Disaster stop (× leg premium)* at or below *Leg stop (× entry premium)* is refused. Every edit is written to the deployment's journal; the saved strategy it came from is not changed.`,
         },
         {
             id: 'risk-graph',
