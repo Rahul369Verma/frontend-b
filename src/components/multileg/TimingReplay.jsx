@@ -15,58 +15,123 @@
  * A pair the live engine refuses (min_minutes_to_square_off) is marked and never picked. A positional or
  * signal deployment has no time grid, and the panel says why.
  *
+ * Day types (user, 5-Dec-2026): the same replay seen on all days, expiry days, the days before expiry, or the
+ * days that are not expiry days — each with its own best pair and held-out check (the server's `views`; the
+ * expiry days come from the shared contract rule, so a holiday-moved expiry counts). "Backtest & update" from
+ * the expiry view sets ONLY the expiry-day times (expiry_entry_time / expiry_square_off); the day before expiry
+ * has no setting of its own, so that view only shows. "Every recorded day" replays every recorded trading day
+ * from a date (default 15-Sep-2026), not only the days it traded.
+ *
  * Data: GET /api/multileg/deployments/:id/timing-grid (backend logic/services/timingWhatIf.js →
  * logic/multileg/timingWhatIf.js), saved like the other grids (useWhatIfJob).
  */
 import React, { useRef, useState } from 'react';
+import { Segmented } from '../viz/primitives';
 import { Link } from 'react-router-dom';
 import useWhatIfJob from './useWhatIfJob.js';
 import useRemWidth from '../../hooks/useRemWidth';
 import { JobStatus } from './WhatIfGrid.jsx';
 import { DayCell } from './StopReplay.jsx';
 import { rup, signed, tone } from './stopReplayFormat.js';
-import { timingText, sameTiming, heatStyle, heatScale, dayText, noEntryLines, daysPricesLine, timingTryLink, betterWorseText } from './timingReplayFormat.js';
+import { timingText, sameTiming, heatStyle, heatScale, dayText, noEntryLines, daysPricesLine, timingTryLink, betterWorseText, viewResult, viewLabel, viewSetting } from './timingReplayFormat.js';
 import { istDayLabel } from '../viz/tokens';
 
 const TOP = 15;
 const WIDE_REM = 64;
 
+const RECORDED_FROM = '2026-09-15';   // the recorded chain's first full month
+
 export default function TimingGridPanel({ deploymentId, limit = 30 }) {
-    const { st, job, res, start, recalc } = useWhatIfJob('timing-grid', deploymentId, limit);
+    const [daysMode, setDaysMode] = useState('traded');   // 'traded' = the days it traded; 'recorded' = every recorded day
+    const [from, setFrom] = useState(RECORDED_FROM);
+    const recorded = daysMode === 'recorded';
+    const query = recorded ? { days: 'recorded', from } : null;
+    const { st, job, res, start, recalc } = useWhatIfJob('timing-grid', deploymentId, limit, query);
     if (!deploymentId || deploymentId === 'all') {
         return <div className="text-3xs text-fg-5">Pick one deployment in the filter bar to replay its days at every entry and exit time.</div>;
     }
     return (
         <div className="space-y-3 text-3xs text-fg-4" data-testid="timing-grid">
-            <JobStatus st={st} job={job} start={start} recalc={recalc} label={`Replay its last ${limit} trading days at every entry × exit time`}
-                hint="Each day, the structure its own rule opens at each entry time, with its current stops and target, squared off at each exit time. About 130 pairs: a few minutes." />
+            <div className="flex flex-wrap items-center gap-2">
+                <span className="text-fg-5">Days:</span>
+                <Segmented value={daysMode} onChange={setDaysMode} options={[
+                    { v: 'traded', label: `The last ${limit} it traded`, hint: 'Each day it traded, at the size of its real trade' },
+                    { v: 'recorded', label: 'Every recorded day', hint: 'Every recorded trading day from a date, at its own lots — not only the days it traded' },
+                ]} />
+                {recorded && (
+                    <label className="inline-flex items-center gap-1 text-fg-5">from
+                        <input type="date" value={from} min="2026-01-01" aria-label="Replay every recorded day from"
+                            onChange={(e) => { if (/^\d{4}-\d{2}-\d{2}$/.test(e.target.value)) setFrom(e.target.value); }}
+                            className="h-6 bg-slate-800 border border-line rounded px-1 text-fg-2" />
+                    </label>
+                )}
+            </div>
+            <JobStatus st={st} job={job} start={start} recalc={recalc}
+                label={recorded ? `Replay every recorded trading day from ${istDayLabel(from)} at every entry × exit time` : `Replay its last ${limit} trading days at every entry × exit time`}
+                hint={recorded
+                    ? 'Every recorded day, the structure its own rule opens at each entry time, at its own lots, with its current stops and target, squared off at each exit time. Dozens of days × about 130 pairs: several minutes.'
+                    : 'Each day, the structure its own rule opens at each entry time, with its current stops and target, squared off at each exit time. About 130 pairs: a few minutes.'} />
             {res && <TimingResult res={res} job={job} />}
         </div>
     );
 }
 
-/** "Backtest & update…" for one pair (none for a pair the live engine refuses). */
+/**
+ * "Backtest & update…" for one pair (none for a pair the live engine refuses). From the expiry-day view it
+ * sets only the expiry-day times; the day-before-expiry view has no setting of its own (shown, not set).
+ */
 function TryLink({ res, r, label, small = false }) {
     if (r.refused) return <span className="text-fg-5" title={r.refused}>live refuses</span>;
+    const setting = viewSetting(res.view?.key || 'all');
+    if (!setting) return <span className="text-fg-5" title="The day before expiry has no times of its own: this view shows, it does not set">view only</span>;
+    const expiry = setting === 'expiry';
     return (
-        <Link to={timingTryLink(res.deploymentId, res, r, label)} className={`text-primary-ink hover:underline whitespace-nowrap ${small ? '' : 'font-semibold'}`}
-            title="Open this deployment in the builder with this entry time and square-off, backtest it next to its own settings, then save it after a confirmation"
-            aria-label={`Backtest and update with entry ${r.entry} and square-off ${r.exit}`}>
-            {small ? 'backtest' : 'Backtest & update…'}
+        <Link to={timingTryLink(res.deploymentId, res, r, label, expiry ? 'expiry' : null)} className={`text-primary-ink hover:underline whitespace-nowrap ${small ? '' : 'font-semibold'}`}
+            title={expiry
+                ? 'Open this deployment in the builder with these as its EXPIRY-DAY entry and square-off (other days keep their times), backtest it next to its own settings, then save it after a confirmation'
+                : 'Open this deployment in the builder with this entry time and square-off, backtest it next to its own settings, then save it after a confirmation'}
+            aria-label={`Backtest and update with ${expiry ? 'expiry-day ' : ''}entry ${r.entry} and square-off ${r.exit}`}>
+            {small ? 'backtest' : expiry ? 'Backtest & update expiry days…' : 'Backtest & update…'}
         </Link>
     );
 }
 
-function TimingResult({ res, job }) {
-    if (res.applicable === false) {
-        return <div className="text-fg-3" data-testid="timing-none">No entry and exit time grid for {res.name || 'this deployment'}: {res.why}.</div>;
+/** The day-type switch: every view the server sent, with its day count. */
+function ViewSwitch({ res, view, setView }) {
+    if (!Array.isArray(res.views) || res.views.length < 2) return null;
+    return (
+        <div className="flex flex-wrap items-center gap-2" data-testid="timing-views">
+            <span className="text-fg-5">Judge on:</span>
+            <Segmented value={view} onChange={setView}
+                options={res.views.map((v) => ({ v: v.key, label: viewLabel(v, res.dayKinds), hint: v.key === 'other' ? 'The days that are not expiry days (the day before expiry included)' : undefined }))} />
+        </div>
+    );
+}
+
+function TimingResult({ res: all, job }) {
+    const [view, setView] = useState('all');
+    if (all.applicable === false) {
+        return <div className="text-fg-3" data-testid="timing-none">No entry and exit time grid for {all.name || 'this deployment'}: {all.why}.</div>;
     }
+    const res = viewResult(all, view);
     const p = res.picks || {};
     const cur = p.current, best = p.best;
     const bestIsCurrent = sameTiming(best, cur);
+    const setting = viewSetting(view);
     return (
         <div className="space-y-3">
-            <DaysLine res={res} job={job} />
+            <DaysLine res={all} job={job} />
+            <ViewSwitch res={all} view={view} setView={setView} />
+            <DayRuleLine res={all} view={view} />
+            {view !== 'all' && (
+                <div className="text-fg-5">
+                    {res.trades} {res.view?.label?.toLowerCase() || 'days'} of the {all.trades} replayed — every figure below is summed over these days only, with its own best pair and held-out check.
+                    {setting === 'expiry' ? ' "Backtest & update" here sets only its expiry-day times; other days keep theirs.' : ''}
+                    {setting === 'every-day' ? ' "Backtest & update" here sets its every-day times (expiry days too, unless it has expiry-day times).' : ''}
+                    {!setting ? ' The day before expiry has no times of its own: this view shows; it does not set.' : ''}
+                </div>
+            )}
+            {!res.rows?.length ? <div className="text-fg-5">No day of this kind among the days replayed.</div> : <>
             <div>
                 {bestIsCurrent
                     ? <>Its own times (<b>{timingText(cur)}</b>) are already the best of {res.rows.length} pairs on these days: <b className={tone(cur?.net)}>{signed(cur?.net)}</b>.</>
@@ -80,7 +145,20 @@ function TimingResult({ res, job }) {
             <NoEntry res={res} />
             <Ranked res={res} />
             <PerDay res={res} bestIsCurrent={bestIsCurrent} />
-            {(res.caveats || []).map((c, i) => <div key={i} className="text-fg-5">{c}</div>)}
+            </>}
+            {(all.caveats || []).map((c, i) => <div key={i} className="text-fg-5">{c}</div>)}
+        </div>
+    );
+}
+
+/** Its expiry-day setting (when it has one) and the whole replay as it really runs: each day under its own pair. */
+function DayRuleLine({ res, view }) {
+    if (!res.currentExpiry) return null;
+    const a = res.asRuns;
+    return (
+        <div className="text-fg-4" data-testid="timing-day-rule">
+            Its day rule: <b className="text-fg-3">{res.dayRule || `expiry days ${timingText(res.currentExpiry)}`}</b> — every day {timingText(res.current)}, expiry days {timingText(res.currentExpiry)}.
+            {view === 'all' && a && a.net != null && <> As it runs (each day under its own pair): <b className={tone(a.net)}>{signed(a.net)}</b> over {a.n} day(s), worst {signed(a.worst)}. The all-days rows below put every day on one pair.</>}
         </div>
     );
 }
@@ -88,6 +166,18 @@ function TimingResult({ res, job }) {
 /** "19 trading days replayed; 11 older not included; 1 could not be replayed (…). 11 of 19 days on the quote tape…" */
 function DaysLine({ res, job }) {
     const skipped = res.skipped || [];
+    const rec = res.recorded;
+    if (rec) {
+        return (
+            <div>
+                {res.trades} recorded trading day(s) replayed, {istDayLabel(rec.from)} to {istDayLabel(rec.to)}, at its own {rec.lots} lot(s) — {rec.booked} of them it traded
+                {rec.gapRulePct ? `; ${rec.gapSkipped} day(s) not entered under its ${rec.gapRulePct}% opening-gap rule${rec.gapUnread ? ` (${rec.gapUnread} day(s) whose gap could not be read were entered)` : ''}` : ''}
+                {skipped.length > 0 ? `; ${skipped.length} day(s) could not be replayed (${[...new Set(skipped.map((s) => s.why))].join('; ')})` : ''}.
+                {res.dayKinds && <> Day kinds: {res.dayKinds.expiry} expiry, {res.dayKinds.preExpiry} before expiry, {res.dayKinds.other} other{res.dayKinds.unknown ? `, ${res.dayKinds.unknown} unknown` : ''}.</>}
+                {daysPricesLine(res.prices) && <> {daysPricesLine(res.prices)}</>}
+            </div>
+        );
+    }
     return (
         <div>
             {res.trades} trading day(s) replayed (the days it traded){job?.beyondLimit > 0 ? `; ${job.beyondLimit} older trade(s) not included (limit ${job.limit})` : ''}

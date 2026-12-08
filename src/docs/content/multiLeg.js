@@ -3,7 +3,7 @@ export default {
     id: 'multi-leg',
     title: 'Multi-Leg',
     route: '/multi-leg',
-    summary: 'Everything about multi-option structures (spreads, straddles, strangles, condors, butterflies): draw one, test it on history, search for good settings, run it live or on paper, and review what it earned. The page has seven tabs, used roughly left to right.',
+    summary: 'Everything about multi-option structures (spreads, straddles, strangles, condors, butterflies): draw one, test it on history, search for good settings, run it live or on paper, and review what it earned. The page has ten tabs, used roughly left to right.',
     sections: [
         {
             id: 'overview',
@@ -19,6 +19,9 @@ export default {
 | **Auto ⚡** | The big search: strategies × settings × structures × indexes, in four stages. |
 | **Deploy** | Turn a saved strategy into a running deployment (PAPER or LIVE) and watch it. |
 | **Results** | Review everything the deployments have booked. |
+| **Compare** | Up to six deployments side by side. |
+| **Research** | Saved experiments: each rule, the days it was chosen on and judged on, its result and verdict, re-run weekly. |
+| **Calendar** | Expiries (holiday-moved ones too), events and holidays; who trades each day and on which times; past days by P&L and day type. |
 
 A typical path: find an idea in **Scan** or **Auto**, check it in **Backtest**, **Save** it, deploy it as PAPER from **Deploy**, then judge it in **Results** before ever considering LIVE.`,
         },
@@ -90,7 +93,7 @@ The live option chain around the money: calls left, puts right, with open intere
             md: `Runs the structure in the setup panel over the chosen dates and shows what it would have done.
 
 ### Headline tiles
-**Trades**, **Win rate**, **Net P&L**, **Profit factor**, **Sharpe / Sortino** (return versus bumpiness), **Avg win / Avg loss**, **Max DD** (worst fall from a peak), **Avg margin**, **ROI on margin** (net ÷ margin), **Worst Δ/unit** (the most directional the structure ever got) and **Exits** (how trades ended: target, stop, time, expiry…). Hover any tile with a ⓘ for the exact definition.
+**Trades**, **Win rate**, **Net P&L**, **Profit factor**, **Sharpe / Sortino** (return versus bumpiness), **Avg win / Avg loss**, **Max DD** (worst fall from a peak), **Avg margin**, **ROI on margin** (the whole test's net ÷ one trade's margin — it grows with the length of the test), **Capital needed** (average margin + the worst drawdown: the account one lot really needed) and **Return / yr on capital** (net per year ÷ capital needed; read this one to compare venues — on Delta's 1% margin, ROI on margin runs into thousands of percent), **Worst Δ/unit** (the most directional the structure ever got) and **Exits** (how trades ended: target, stop, time, expiry…). Hover any tile with a ⓘ for the exact definition.
 
 ### Equity chart
 Running net profit trade by trade. A steady upward line is what you want; long flat or falling stretches are periods the structure did not work.
@@ -153,11 +156,13 @@ Columns: structure, its **outlook** (bullish / bearish / neutral / volatile), in
 What is real:
 - **Contracts** — the expiries and strikes Delta had listed **at that moment** (from its own records, kept for every option since Dec-2023). Strikes are placed on Delta's real strike ladder. **Expiry:** the nearest (a daily, settling 17:30 IST); set **expiry_type** to WEEKLY (Friday) or MONTHLY (last Friday). A positional structure takes the nearest expiry at least **min_dte_entry** days away.
 - **Size** — one lot is **one contract** (0.001 BTC, 0.01 ETH, 0.001 XAUT), valued at Delta's fixed **₹85 per USD**. Raise **lots** for a realistic size.
-- **Costs** — Delta's own fee on every fill: 0.01% of the underlying's value, at most 3.5% of the option's price, plus 18% GST. **Spreads** measured from Delta's live books (BTC ~0.5%, ETH ~1%, gold ~2.5% of the price at the money).
+- **Option prices** — every leg is entered, marked, stopped and closed at **Delta's own MARK price** of that option at that moment. Delta keeps a 5-minute MARK history for every option it ever listed; this server stores it (\`scripts/syncDeltaMarks.js\`, from Jan-2024). A leg with no stored price refuses that day's entry, and the result counts it. Candles must be 5 minutes or longer. The result banner says **Delta's real option prices** and how many contracts it read.
+- **Underlying** — Delta's **spot index** that the options settle on (BTC \`.DEXBTUSD\`, ETH \`.DEETHUSD\`, gold \`.DEXAUTUSD\`), not the perpetual future. Delta India's perpetuals barely traded at first (BTC's candles are one frozen price for most of Jan-2024).
+- **Costs** — Delta's own fee on every fill: 0.01% of the underlying's value, at most 3.5% of the option's price, plus 18% GST. **Spreads** in dollars by the option's price, measured on Delta's books by the recorder (a $1,500 BTC leg ~$10 each way, a $10 one ~$0.85).
 - **Margin** — Delta's isolated-margin rule: each sold option posts 1% of the index plus its price; a bought option costs its price. Delta's portfolio margin would be lower for hedged structures.
 - **Clock** — crypto trades every day around the clock: entries can happen on any day (Saturday and Sunday included), time to expiry is calendar time, and there is no interest rate.
 
-What is **modelled**: the option **prices**. Delta keeps no minute quotes for old contracts, so prices come from the underlying's candles with Black–Scholes at the recent realised volatility (× **iv_mult**, 1.0 by default). The recorder saves Delta's real quotes from now on ([Data Archivist → Delta option data](data-manager#delta-options)); once enough have built up, a strategy can be checked on real prices.`,
+What is **not** real: a mark is Delta's fair value, not a trade; stops are decided on each bar's closing mark, so a spike inside a bar is not seen. If the stored prices are missing for a range, the run falls back to the old Black–Scholes model and says so in red — measured 7-Dec-2026, that model paid **21–26% more premium** than Delta's real prices, and the best four modelled BTC/ETH short straddles and strangles lost money on real prices. The recorder also saves Delta's real bid/ask every minute ([Data Archivist → Delta option data](data-manager#delta-options)).`,
         },
         {
             id: 'auto-tab',
@@ -191,6 +196,13 @@ Every run is saved, so you can re-attach after a page refresh. The legend reads:
 
 ### Champions and the leaderboard
 The best results appear as cards (🏆 = first). Each shows **Val net** (the honest number), **Train net**, **Full net** (whole period) and the exact settings. Load a champion into the Backtest tab to inspect it, or save it as a strategy. The **Full leaderboard** lists every stage-3 survivor; the **OOS** column marks with ✓ the ones that held up on validation and with ⚠ the ones that did not.
+
+### A champion with an expiry-day time
+Auto also tries a later [expiry-day entry](#expiry-day-times) (10:30 against the every-day time) for intraday NSE/BSE structures at the deeper budget levels. Its option prices are modelled, and least reliable on expiry days, so a champion that picked one shows two steps on its card:
+1. **Check on the recorded quotes** replays the champion's own settings on every recorded day (from 15-Sep-2026) at its expiry-day pair and at its every-day pair, and compares them on expiry days. The recorded days inside the Auto run's range show how the pick holds on real prices; only the expiry days **after** that range are judged, so the verdict is *too early* until 4 have passed. The check is a [Research](#research-tab) experiment (marked *from Auto*) and re-runs every Saturday. Nothing is deployed by it.
+2. **Trial on PAPER** puts the expiry-day time on the [PAPER twin](#deploy-twins) of each LIVE deployment that runs the same structure on the same index, once the check has run. The LIVE deployment is not changed. With no such LIVE deployment, save the champion as a strategy and deploy it: a new deployment trades on PAPER until the Go-Live gates pass.
+
+A signal-entry champion has no recorded check: the replay moves clock entries only.
 
 ### Consistency: rising, falling and sideways markets
 Validation alone cannot tell a strategy that wins in **any** market from one that only wins in a **falling** one when the training and validation windows come from the same year. So every result is also split two ways:
@@ -255,7 +267,7 @@ Why: on 25-Nov-2026 NIFTY opened +1.22% after Monday's steepest fall in five mon
 - **All together** — every LIVE structure on at once, priced as one basket. The exchange nets legs that offset each other, so this can be less than the sum of each one alone. If it is more than the account's total, they cannot all trade on the same day.
 - **Each deployment** — an *open* one is priced at the legs it holds now (a leg already stopped out needs nothing). A *flat* one is priced at the legs it would enter **right now** at the live index level. **Blocked at entry** is what it needed when it opened.
 - **Still to enter today** — the flat ones that have not entered today, in entry order, against what is available. The one the account cannot fund is named. At its entry time the engine refuses it before sending any order and stands it down for the day, with a Telegram message.
-- **Safety stops** — margin is not all the broker takes. A LIVE structure keeps a resting stop-loss order at the broker on every short leg (the safety stop, in case the app is down), and Fyers holds cash for each one: its limit price × quantity. The stop sits at **2×** the leg's entry premium on the LIVE deployments (the setting *Disaster stop (× leg premium)*; 3× when unset), always above the leg stop. **Total** is margin + that hold, which is what the entry check compares with the balance since 11-Nov-2026. That morning two entries fitted on margin alone with ₹63K to spare; 13 seconds later their four stops held ₹2.56L more and the account read −₹1.07L. A *~* figure is an estimate: the stops are not resting yet (they are placed 10 s after the fills), or the structure is still flat.
+- **Safety stops** — margin is not all the broker takes. A LIVE structure keeps a resting stop-loss order at the broker on every short leg (the safety stop, in case the app is down), and Fyers holds cash for each one: its limit price × quantity. The stop sits at **2×** the leg's entry premium on the LIVE deployments (the setting *Disaster stop (× leg premium)*; 3× when unset), always above the leg stop. The 🛡 chip on a LIVE card turns it off or on (see *Fyers safety stop*); a deployment with it off shows nothing held here. **Total** is margin + that hold, which is what the entry check compares with the balance since 11-Nov-2026. That morning two entries fitted on margin alone with ₹63K to spare; 13 seconds later their four stops held ₹2.56L more and the account read −₹1.07L. A *~* figure is an estimate: the stops are not resting yet (they are placed 10 s after the fills), or the structure is still flat.
 
 **Margin priority.** The table lists the LIVE deployments in their **priority** order; ▲ / ▼ change it, and each LIVE card shows its place. Priority decides who gets the margin:
 - On the same tick (for example everyone at 09:20) the first in priority enters first. The next is then checked against what is left.
@@ -263,6 +275,24 @@ Why: on 25-Nov-2026 NIFTY opened +1.22% after Monday's steepest fall in five mon
 - Deployments without a number come after the numbered ones, oldest first. The still-to-enter list follows the same priority order.
 
 Expiry days need more margin: the exchange charges extra on short options expiring that day. *Unavailable* means the calculator did not answer; no estimate is shown in its place. The panel asks the broker when the tab opens and on **Refresh**, never in the background, and at the lowest priority so it never delays a trading request. PAPER books use no account margin and are not counted.`,
+        },
+        {
+            id: 'deploy-safety-stop',
+            title: 'Deploy · Fyers safety stop',
+            where: 'LIVE deployment card → 🛡 Fyers stop',
+            md: `A **safety stop** is a stop-loss order that rests at Fyers on each sold leg of a LIVE structure. It is there for the moments the app itself is down: a server failure, a crash, a lost feed. While the app runs, its own **leg stop** sits below it and buys the leg back first, and the app then cancels this order. It never applies to PAPER books, which place no orders.
+
+**What it costs.** Fyers holds each stop's **limit price × quantity** in cash while it rests, on top of the margin. That cash cannot fund another strategy. The LIVE capital panel shows it under *Safety stops*.
+
+**The 🛡 chip** on a LIVE card shows whether it is on and where it triggers, for example *🛡 Fyers stop 2×* (2× the leg's entry price). Click it to:
+- **Turn it off.** Fyers then holds nothing for it, and the entry check stops counting it. It needs the deployment's name typed, because the legs are no longer protected at Fyers if the app is down. If that happens, close them yourself in the Fyers app.
+- **Turn it on**, or **change the multiple**. It must sit above the leg stop, or Fyers would fire before the app does. Empty means the default: 3×, or the leg stop + 1 when that is wider.
+
+Before you save, the dialog shows the cash the stops hold now (or would hold, if they are off) and what the change does and when.
+
+**When it acts.** Flat: from the next entry. With a structure open: at its next check. Switched off, its resting stops are cancelled; switched on, they are placed. A new multiple applies to stops placed from then on; the ones already resting keep their price. Each change is in the deployment's **History** and journal. The strategy editor (✏️ Edit) has the same switch, and the same name check for LIVE.
+
+**The record.** From 19-Oct to 3-Dec-2026 the app placed 100 of these on LIVE legs. Fyers filled none: the app's leg stop always bought back first, at 1.83× the entry price at worst. They held ₹1.2 lakh a day on average. On 4-Dec-2026 they were turned off on all three LIVE deployments.`,
         },
         {
             id: 'deploy-lots',
@@ -316,12 +346,14 @@ The panel lists each pair day by day, from the day both existed: each book's net
 - an entry that had to be unwound;
 - a stop filled at the broker.
 
-The LIVE events that explain a day's difference are listed on that day. Pairs made by hand before twins existed, like nifty-atm-straddle (LIVE / PAPER), are paired by name, structure and index. If their lots differ, the panel says the rupees are not like for like.
+The LIVE events that explain a day's difference are listed on that day, and so are the settings in which the two books' trades differed — an [expiry-day time](#expiry-day-times) set on one book only reads *expiry_entry_time off vs 10:30*. Pairs made by hand before twins existed, like nifty-atm-straddle (LIVE / PAPER), are paired by name, structure and index. If their lots differ, the panel says the rupees are not like for like.
 
 **Clone as LIVE** (on a PAPER card) goes the other way: it makes a LIVE copy of a PAPER deployment and keeps the PAPER one running as its twin. For example, *fifth (PAPER)* makes *fifth (LIVE)*: the same structure, settings and entry trigger, placing real orders from its next entry. The PAPER one is not changed, and a structure it holds stays open.
 - The copy goes through the same **go-live checks** as promoting: broker, evidence and risk. It also starts with the **canary**: its first live trades at a capped size. See [Promoting](go-live#promote).
 - **Lots for the LIVE copy** can differ from the paper one's. Its ₹ limits are scaled to that size, so each lot keeps the same stop.
-- One LIVE copy per PAPER deployment. To promote the PAPER deployment itself instead, so that it switches to LIVE, use the Go-Live page.`,
+- One LIVE copy per PAPER deployment. To promote the PAPER deployment itself instead, so that it switches to LIVE, use the Go-Live page.
+
+**Trial a change on the PAPER twin first.** While the builder edits a LIVE deployment (its **Edit**, or *Backtest & update* from Results), **Trial on its PAPER twin** puts the same settings change on its twin instead. With no twin yet, one is made from the LIVE settings first. The server's dry run shows what goes on the twin and every other setting in which the twin differs from LIVE (those stay as they are — the comparison then tests them too); a second click applies it through the same edit rules as any edit. The LIVE deployment is never changed; switching it stays your decision. Size, name and signal settings are not trialled.`,
         },
         {
             id: 'deploy-regime',
@@ -478,6 +510,15 @@ Below it, **Structure trades** lists every completed round-trip of the deploymen
 ### Filters
 **Book** (all / LIVE / PAPER), **Deployment** (a deployment opened from a card's 🧾 results link is preselected and highlighted; **✕ all** clears it), **Structure**, **Symbol**, and the **window** (last 30 / 90 days / all, by exit date) — or **Dates**: a From → To range of whole IST days by exit, and for **one day** set From and To to the same date (**Today**, and ◀ ▶ step a trading day). The window scopes the whole page: the figures, the breakdowns, the round-trips table and the day curves. It is kept in the address (\`?from=…&to=…\`), so a day can be bookmarked.
 
+**Day types** (the row of toggles under the filters) keeps only the round trips entered on the kinds of day you pick, across the whole page — the figures, breakdowns, scorecard, the analyses below and the table:
+- **Expiry** — the expiry day of the contract it traded, or the day before (from the shared contract rule, so a holiday-moved expiry counts); known before the open.
+- **Opening gap** — the index's open against its previous close, in bands from *gap down 1%+* to *gap up 1%+*; known at the open.
+- **India VIX at entry** — the VIX the trade saw when it entered (its previous close when no intraday value was recorded).
+- **Event day** — RBI policy, the Union Budget, and the US CPI and Fed decisions of the evening or night before.
+- **Day shape** — trend day up or down, range day, or neither, labelled **after the close**: it explains results, it cannot pick trades in advance.
+
+Within a group the choices are *or*; across groups *and*. A round trip whose day could not be labelled (its data was missing) is **left out and counted** beside the filter — never guessed. The choice is kept in the address, so a filtered view can be bookmarked.
+
 **One day's results:** click a bar in *Daily net P&L* or a day in the *Calendar* tab — the page switches to that day. Then **Breakdowns → Deployment** ranks the strategies by that day's net, and sorting the round-trips by **Net ₹** puts the best and worst trades first. **One strategy's trades:** pick it in **Deployment** (or click its name in the Deployment breakdown).
 
 ### Scorecard
@@ -542,7 +583,68 @@ Every booked structure: entry → exit, deployment, structure, index, mode, exit
 
 Compare the replays with each other, not with the booked number: the replay marks short legs at the ask once a minute. One trade is an anecdote; *Which target, on these trades* asks the same question over the deployment's recent trades.
 
+### Four analyses of the filtered trades
+Each folds closed and asks the server only when opened; each respects the filters and the day types above.
+- [Loss anatomy](#results-loss-anatomy) — every leg stop: whipsaw or trend, and what the stop saved or cost.
+- [P&L explained](#results-pnl-explain) — each round trip split into time decay, the index move, the IV change and charges.
+- [Exit fill quality](#results-fill-quality) — each exit's decision price against its fill, and LIVE against its PAPER twin.
+- [Broker reconciliation](#results-reconcile) — LIVE orders against the Fyers tradebook and the contract notes; the monthly statement and the F&O P&L for tax.
+
 Results load **on demand**, so the tab opens fast however long the history: the table fetches only the 50 rows on screen (already filtered, searched and sorted by the server), a row's legs and path are fetched when you open it, and **Day by day** fetches the recorded paths when you scroll to it. A row **struck through** is [quarantined](glossary#quarantined): booked on a price that was not real, shown but excluded from every total.`,
+        },
+        {
+            id: 'results-loss-anatomy',
+            title: 'Results · Loss anatomy (every leg stop)',
+            md: `Every leg stop in the filtered round trips, measured on the recorded prices after it fired:
+- **Seconds past the stop** — how long the leg's price stayed beyond its stop level before the buy-back filled.
+- **Whipsaw or trend** — a **whipsaw** came back under the stop level within **30 minutes**: holding would have been better. A **trend** was still above it after 30 minutes: the stop did its job.
+- **What the stop did** — the buy-back price against what the same leg would have cost to buy back at the structure's own exit. Positive = the stop **saved** money; negative = it **cost** money.
+
+Totals by mode (LIVE / PAPER) and by deployment, then every stop. **Measure N now** measures the stops not yet measured (a background job, the quote tape a day at a time); each result is saved with its trade. A stop with too few prices after it is **not judged** and counted, never guessed. The tape starts on 2-Nov-2026, so earlier stops cannot be measured.
+
+The Research tab re-checks a stop multiple week by week on stops it was not chosen on.`,
+        },
+        {
+            id: 'results-pnl-explain',
+            title: 'Results · P&L explained',
+            md: `Each multi-leg round trip's P&L split by cause, from each leg's own entry and exit prices and the index at entry and exit:
+- **Time decay** — what the legs earned or lost from the clock running down (the trading clock: only market hours count).
+- **Index move** — what the move of the index did to the legs.
+- **IV change** — what the change in implied volatility did.
+- **Charges** — brokerage, taxes and fees, a cost.
+
+The three causes add up to each leg's price change exactly (they are taken in that order, so nothing is double counted); a small **residual** is rounding and legs closed earlier. **Slippage** is shown as *of which*: it is already inside the fills — at entry, the fill against the price the engine decided on; at exit, the booked gross against the gross when the exit was decided — so it is never added twice.
+
+Not explained, and counted: Delta (crypto) contracts, and trades without the index price at entry or exit.
+
+**One round trip.** Open a row in the round-trips table and then **P&L explained**: that trade's own split, leg by leg — each leg's implied volatility at entry and exit, whether it closed by its own leg stop or with the structure, and its time, index and IV parts — with its slippage at entry, at its leg stops and at the final exit (*not measured* where a trade did not record it). It is asked only when opened, so *Expand rows* never sends one request per row.`,
+        },
+        {
+            id: 'results-fill-quality',
+            title: 'Results · Exit fill quality',
+            md: `How well exits filled:
+- each **leg stop** against the quote that triggered it;
+- each **final exit** against the price when the exit was decided;
+- **seconds to fill** from the decision to the fill.
+
+A positive figure per unit means a short leg was bought back **above** its decision price (worse); negative means better. Totals by mode and by kind of exit (leg stop, structure stop, target, time), **whole exits** (the structure's gross at the decision against what was booked), and the worst fills.
+
+**LIVE vs its PAPER twin** — where a LIVE deployment has a PAPER twin on the same settings, their day-by-day gap: what real orders cost against simulated fills on the same days.`,
+        },
+        {
+            id: 'results-reconcile',
+            title: 'Results · Broker reconciliation, statement and tax P&L',
+            md: `Every LIVE multi-leg order matched to the broker's own record.
+
+**The tradebook.** Fyers serves only the current session's tradebook, so the server **keeps a copy each trading day after 15:45** (and catches up before 09:00 the next morning if it missed one). **Snapshot now** takes one at once. A snapshot is never replaced by one with fewer fills, and an empty tradebook beside filled orders is treated as a failed read. Days before the first snapshot cannot be checked: their orders show as **unchecked**, not as differences.
+
+**Each order** (an entry and its top-up are summed) is matched by order id: **quantity** and **price** against the broker's average fill (a difference over ₹0.05 or 0.1% is flagged), or *not in the tradebook*. **Unclaimed fills** are broker fills no booked trade claims — a manual trade, or one the app lost.
+
+**Charges.** Type in each day's contract note (its total, or its parts); the day's booked charges are compared with it. A day with differences raises a notification.
+
+**Monthly statement** (CSV) — each day's LIVE round trips, gross, charges and net.
+
+**F&O P&L for tax** (CSV, by financial year) — one row per leg: the contract, buy and sell value, gross, charges and net, and the **turnover** (the absolute profit or loss of each trade, per the ICAI Guidance Note on Tax Audit, Aug-2022). LIVE multi-leg round trips only, each in the year it closed; charges are the platform's estimate spread over the legs, and the contract notes are the record. For your records and your accountant — not tax advice.`,
         },
         {
             id: 'results-structure',
@@ -692,7 +794,59 @@ For both, the section says so instead of showing a grid.
 
 **Backtest & update…** works as for the combinations above. It opens the builder with that entry time and square-off. It backtests them next to the deployment's own settings over the same days. Nothing is saved until you confirm.
 
+**Judge on: all days, expiry days, days before expiry, not expiry days.** The same replay summed over one kind of day, each view with its own ★ best, its own held-out check and its own per-day list. The expiry days are those of the contract the deployment trades, from the shared contract rule, so a holiday-moved expiry counts. On the **Expiry days** view, *Backtest & update expiry days…* sets only the deployment's [expiry-day times](#expiry-day-times) — every other day keeps its times. The **days before expiry** have no setting of their own: that view shows, it does not set. On **Not expiry days**, the button sets the every-day times (which also apply on expiry days unless expiry-day times are set).
+
+When the deployment already has expiry-day times, a line says so and gives the replay **as it runs**: each day under the pair it really uses.
+
+**Days: the last it traded, or every recorded day.** *Every recorded day* replays every recorded trading day from a date (default 15-Sep-2026) — not only the days it traded — at its own lots, with its opening-gap rule applied as live applies it. More days make the expiry-day views worth reading: a weekly index has only about one expiry day a week.
+
 About 130 pairs take a few minutes the first time. The result is saved and shown again until you press **Recalculate**. The filters that let its real entries through (VIX, funds, the daily-loss halt) are not asked again at other times. Every figure is in hindsight on these days: try a new time on paper first.`,
+        },
+        {
+            id: 'expiry-day-times',
+            title: 'Expiry-day times',
+            where: 'Builder → Parameters; a deployment\'s Edit',
+            md: `A deployment can enter and square off at other times on the day its contract expires: **Expiry-day entry** and **Expiry-day square-off**. Empty means off — every day uses *entry_time* and *square_off*, exactly as before.
+
+**Which day is an expiry day.** The day the NEAR contract the deployment trades expires, from the shared contract rule: the broker's expiry list when live, the dated exchange record in backtests and replays. A holiday-moved expiry counts (NIFTY expired on Monday 9-Nov and Monday 23-Nov-2026). A deployment on the monthly contract has fewer expiry days than its index. Not applied on Delta, whose contracts expire every day.
+
+**One rule everywhere.** The live engine, backtests, the Optimizer and Auto (which can search the expiry-day entry time), the archive replay and the timing grid all ask the same rule, so a backtest decides exactly what live decides. The expiring contract's own 15:00 close still applies whatever the square-off.
+
+**Why it exists.** On 1-Dec-2026 the NIFTY straddle had lost ₹14,843 over its 6 expiry-day trades while its 24 other trades made ₹28,873, and on the recorded quotes a 10:30 entry beat 09:20 on expiry days in all four NIFTY/SENSEX straddle and wide-strangle cells (21 expiry days). It was close day by day, so the [Research tab](#research-tab) re-checks it every week on expiry days it never saw.
+
+**Try it on PAPER first.** On a LIVE deployment, *Backtest & update expiry days* from the timing grid opens it in the builder, where **Trial on its PAPER twin** puts the expiry-day times on its [PAPER twin](#deploy-twins) and leaves LIVE as it is. An [Auto](#auto-tab) champion that picked an expiry-day time is first checked on the recorded quotes, then trialled the same way.`,
+        },
+        {
+            id: 'research-tab',
+            title: 'Research tab',
+            md: `Every idea tested on the platform, kept as an **experiment**: the rule, the question it answers, the days it was **chosen on**, the days it is **judged on**, its result and its **verdict**. Nothing here changes a deployment — applying a rule that holds is your decision.
+
+**Judged only on days it never saw.** A rule is judged from the day after the last day it was chosen on. The chosen days are shown beside it as *in-sample*, for comparison only.
+
+**Kinds of experiment:**
+- **Entry / exit time on a day type** — a deployment's days replayed at the rule's pair and at a baseline pair (on the recorded quotes, every recorded day from a date), compared day by day on one kind of day (expiry days, the days before, the others, or all). It **holds** when the rule made more in total *and* was better on at least half the days the two differed; **mixed** when it made more but lost more days than it won; **fails** when it made no more. At least **4** judged days are needed — before that the verdict is **too early**.
+- **Leg stops: whipsaw or trend** — the leg stops of an index (or deployments) at a stop multiple, measured as in [Loss anatomy](#results-loss-anatomy). It **holds** when the stops saved more than they cost. At least **10** judged stops are needed.
+- **From Auto** — a champion's expiry-day time (Auto → *Check on the recorded quotes*): the champion itself, never deployed, replayed like the entry/exit time kind on expiry days. Chosen on the Auto run's range (modelled prices); judged on the expiry days after it. It can be deleted.
+- **Finished studies** — earlier research kept as it was, with its table and notes (re-entry, order-flow adjustments, adjustments). They are not re-run.
+
+**Weekly runs.** Active experiments run again every **Saturday 09:00 IST** on the new days, one at a time, when the research guard allows (memory, and never in market hours on the server). The guard's answer is shown at the top. **Run now** runs one at once. Each run is kept: when, by whom (weekly or by hand), its verdict and its figures; the newest 5 show, **show all** lists every one.
+
+**Pause** stops the weekly runs; **Run only by hand** keeps it but drops the schedule; **Archive** keeps it as it is. Seeded experiments cannot be deleted (they would come back at the next start); ones you made can.
+
+**New experiment.** Write the rule down **before** it is judged: give it a title, the last day it was chosen on, and for a time rule the deployment, the day type, the rule's pair and the baseline; for stops, the index, the stop multiple and the mode. A rule's settings and dates are its identity — a different rule is a new experiment.`,
+        },
+        {
+            id: 'calendar-tab',
+            title: 'Calendar tab',
+            md: `Three months at a time (◀ ▶ move a month; **Today** comes back):
+- **Expiries** of every index, from the shared contract rule — a weekly one by its index, a monthly one marked **M**. One moved by a holiday is marked **\\*** in amber, with the weekday it moved from.
+- **The day before expiry**, **events** (⚑ RBI, Budget, US CPI and Fed) with their time, and **exchange holidays** by name.
+- **Coming days** — how many ACTIVE deployments trade, and how many on their [expiry-day times](#expiry-day-times). Click a day for the list: each deployment, whether it trades that day, its times, which day rule (expiry-day or every-day times), and why not (its entry weekdays, the exchange closed). The day itself still decides each one's conditions — the opening gap, VIX, IV percentile, a signal — so a deployment listed may still stand aside.
+- **Past days** — the P&L booked that day (by exit day; **All**, **LIVE** or **PAPER**), and the day type of one index (NIFTY by default; *Day types of* picks another): expiry, gap, VIX, event and shape.
+
+**Colour past days by** P&L (green a profit, red a loss, deeper the larger, scaled to the largest day on screen), day shape (↗ trend up, ↘ trend down, ↔ range), opening gap or VIX. A day without a label — its data was missing — is left uncoloured and counted.
+
+**Deployments' day rules** lists every ACTIVE deployment: its weekdays, every-day times, expiry-day times and the conditions the day still decides.`,
         },
         {
             id: 'compare-tab',

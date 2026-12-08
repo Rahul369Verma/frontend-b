@@ -27,6 +27,10 @@ const CARD_PAIR_REM = 40;   // two cards side by side from here down to MEDIUM_R
 
 const money = (v) => (num(v) == null ? '—' : `₹${fmt(v)}`);
 const pctText = (v, d = 2) => (num(v) == null ? '—' : `${fmt(v, d)}%`);
+/** What 'Return/yr on capital' is made of (backend structureMetrics.capitalReturn). */
+const capitalTitle = (m) => (num(m?.capitalNeeded) == null
+    ? 'Saved before this figure existed: re-run its backtest to see it.'
+    : `Net profit per year ÷ capital needed ₹${fmt(m.capitalNeeded)} (average margin ₹${fmt(m.avgMargin)} + worst drawdown ₹${fmt(Math.abs(Number(m.maxDrawdown) || 0))}) over ${m.years} years. Simple, not compounded.`);
 
 const SORTS = [
     { key: 'newest', label: 'Recently saved', dir: 'asc', get: (r) => r.i },
@@ -37,6 +41,7 @@ const SORTS = [
     { key: 'pf', label: 'Full PF', dir: 'desc', get: (r) => pfValue(r.m) },
     { key: 'winRate', label: 'Win%', dir: 'desc', get: (r) => num(r.m.winRate) },
     { key: 'roi', label: 'ROI/margin', dir: 'desc', get: (r) => num(r.m.roiOnMarginPct) },
+    { key: 'roiYr', label: 'Return/yr on capital', dir: 'desc', get: (r) => num(r.m.roiPerYearPct) },
     { key: 'trades', label: 'Trades', dir: 'desc', get: (r) => num(r.m.n) },
     { key: 'liveNet', label: 'Live net (deployed)', dir: 'desc', get: (r) => (r.live ? r.live.net : null) },
     { key: 'name', label: 'Name', dir: 'asc', get: (r) => String(r.s.name || '').toLowerCase() },
@@ -59,8 +64,9 @@ function Verdict({ opt }) {
     // edge was still there in the most recent 30%.
     if (opt.isSplit) {
         const t = `Last 30% vs first 70% of one backtest (settings not tuned on either) — ${title}`;
-        // Positive lately after a losing first part is improvement, not "held up".
-        if (r.robust && !(Number(opt.train?.netPnl) > 0)) return <Chip tone="info" title={t}>↗ Better lately</Chip>;
+        // Positive lately after a losing first part is improvement, not "held up" (the check says
+        // recentOnly: there was no edge in the first part to hold).
+        if (r.recentOnly || (r.robust && !(Number(opt.train?.netPnl) > 0))) return <Chip tone="info" title={t}>↗ Better lately</Chip>;
         return r.robust
             ? <Chip tone="good" title={t}>✓ Held up</Chip>
             : <Chip tone="warning" title={t}>⚠ Faded</Chip>;
@@ -78,7 +84,7 @@ const COLUMNS = [
     { key: 'fullNet', group: 'full', label: 'Net', render: (r) => money(r.m.netPnl), tone: (r) => pnlTone(r.m.netPnl), strong: true },
     { key: 'pf', group: 'full', label: 'PF', render: (r) => pfText(r.m), wideOnly: true },
     { key: 'winRate', group: 'full', label: 'Win%', render: (r) => pctText(r.m.winRate) },
-    { key: 'roi', group: 'full', label: 'ROI/margin', render: (r) => pctText(r.m.roiOnMarginPct) },
+    { key: 'roiYr', group: 'full', label: 'Return/yr', render: (r) => pctText(r.m.roiPerYearPct), title: 'Net profit per year ÷ (average margin + worst drawdown): the money one lot really needed. — = saved before this figure existed; re-run its backtest.' },
     { key: 'trades', group: 'full', label: 'Trades', render: (r) => (num(r.m.n) == null ? '—' : fmt(r.m.n)), wideOnly: true },
 ];
 
@@ -198,7 +204,7 @@ function StrategyTable({ rows, wide, sort, onSort, openId, onToggle, renderDetai
                         {cols.map(c => (
                             <SortHeader key={c.key} sortKey={c.sortable === false ? null : c.key} sort={sort} onSort={onSort}
                                 className={`${cellPad} pt-1.5 pb-2 font-semibold whitespace-nowrap ${c.center ? 'text-center' : 'text-right'} ${divider(c.key)}`}>
-                                {c.label}
+                                {c.title ? <span title={c.title}>{c.label}</span> : c.label}
                             </SortHeader>
                         ))}
                     </tr>
@@ -271,6 +277,7 @@ function StrategyCard({ r, open, onToggle, renderDetails, actionProps }) {
                     <Metric label="Train net" value={money(opt.train?.netPnl)} tone={pnlTone(opt.train?.netPnl)} />
                     <Metric label="Full net" value={money(m.netPnl)} tone={pnlTone(m.netPnl)} />
                     <Metric label="Win%" value={pctText(m.winRate)} />
+                    <Metric label="Return/yr on capital" value={pctText(m.roiPerYearPct)} title={capitalTitle(m)} />
                     <Metric label="ROI/margin" value={pctText(m.roiOnMarginPct)} />
                     <Metric label="Full PF" value={pfText(m)} />
                     <Metric label="Trades" value={num(m.n) == null ? '—' : fmt(m.n)} />
@@ -285,6 +292,7 @@ function StrategyCard({ r, open, onToggle, renderDetails, actionProps }) {
                     <dl className="grid grid-cols-2 @xs:grid-cols-4 gap-x-4 gap-y-2.5">
                         <Metric label="Net" value={money(m.netPnl)} tone={pnlTone(m.netPnl)} />
                         <Metric label="Win%" value={pctText(m.winRate)} />
+                        <Metric label="Return/yr on capital" value={pctText(m.roiPerYearPct)} title={capitalTitle(m)} />
                         <Metric label="ROI/margin" value={pctText(m.roiOnMarginPct)} />
                         <Metric label="PF" value={pfText(m)} />
                     </dl>

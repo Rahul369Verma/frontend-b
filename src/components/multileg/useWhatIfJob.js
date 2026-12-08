@@ -19,33 +19,42 @@ import { API_URL } from '../../config/api.js';
 /** Server states that mean "still working" (the job is written to the saved copy last: 'saving'). */
 export const BUSY = new Set(['queued', 'loading', 'running', 'saving']);
 
-export default function useWhatIfJob(kind, deploymentId, limit = 30) {
+/**
+ * @param query  more of the question, sent with every ask (the timing grid's { days: 'recorded', from }): a
+ *               different query is a different replay, so the state is keyed by it as by the deployment.
+ */
+export default function useWhatIfJob(kind, deploymentId, limit = 30, query = null) {
+    const qKey = JSON.stringify(query || {});
+    const id0 = `${deploymentId}|${qKey}`;
     const [state, setSt] = useState({ id: null, status: 'idle' });
-    const st = state.id === deploymentId ? state : { status: 'idle' };
+    const st = state.id === id0 ? state : { status: 'idle' };
     const timer = useRef(null);
-    const live = useRef(deploymentId);
-    live.current = deploymentId;
+    const live = useRef(id0);
+    live.current = id0;
 
-    const ask = (id, extra = {}) => axios.get(`${API_URL}/multileg/deployments/${id}/${kind}`, { params: { limit, ...extra }, timeout: 60000 })
-        .then((r) => {
-            if (live.current !== id) return;
-            const status = r.data.status === 'none' ? 'idle' : r.data.status;
-            setSt({ id, status, job: r.data });
-            if (BUSY.has(r.data.status)) timer.current = setTimeout(() => ask(id), 2000);
-        })
-        .catch((e) => { if (live.current === id) setSt({ id, status: 'error', error: e.response?.data?.error || e.message }); });
+    const ask = (id, extra = {}) => {
+        const sid = `${id}|${qKey}`;
+        return axios.get(`${API_URL}/multileg/deployments/${id}/${kind}`, { params: { limit, ...(query || {}), ...extra }, timeout: 60000 })
+            .then((r) => {
+                if (live.current !== sid) return;
+                const status = r.data.status === 'none' ? 'idle' : r.data.status;
+                setSt({ id: sid, status, job: r.data });
+                if (BUSY.has(r.data.status)) timer.current = setTimeout(() => ask(id), 2000);
+            })
+            .catch((e) => { if (live.current === sid) setSt({ id: sid, status: 'error', error: e.response?.data?.error || e.message }); });
+    };
 
     // on opening: the saved replay (or the one running), never a new computation
     useEffect(() => {
         clearTimeout(timer.current);
         if (deploymentId && deploymentId !== 'all') ask(deploymentId, { peek: 1 });
         return () => clearTimeout(timer.current);
-        // eslint-disable-next-line react-hooks/exhaustive-deps -- once per deployment (and size)
-    }, [deploymentId, kind, limit]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- once per deployment, size and query
+    }, [deploymentId, kind, limit, qKey]);
 
     const run = (extra) => {
         clearTimeout(timer.current);
-        setSt((s) => ({ id: deploymentId, status: 'queued', job: s.id === deploymentId ? s.job : undefined }));
+        setSt((s) => ({ id: id0, status: 'queued', job: s.id === id0 ? s.job : undefined }));
         ask(deploymentId, extra);
     };
     return { st, job: st.job, res: st.job?.result, start: () => run({}), recalc: () => run({ recalc: 1 }) };

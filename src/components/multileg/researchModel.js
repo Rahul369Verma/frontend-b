@@ -1,0 +1,97 @@
+/**
+ * The Research tab's pure helpers (ResearchTab.jsx): a verdict's words and colour, the key made from a title,
+ * a finished study's table columns, the active / paused / archived groups, and the new-experiment form turned
+ * into the server's body. The server checks everything again (backend logic/services/research.js validate()).
+ */
+
+/** StatusBadge level of a verdict — the badge carries an icon and the word too, never colour alone. */
+export const VERDICT_LEVEL = Object.freeze({ holds: 'good', fails: 'critical', mixed: 'warning', 'too early': 'info', error: 'critical', archived: 'info' });
+const VERDICT_TEXT = Object.freeze({ holds: 'holds', fails: 'fails', mixed: 'mixed', 'too early': 'too early', error: 'run failed', archived: 'archived' });
+export const verdictText = (v) => (v ? VERDICT_TEXT[v] || String(v) : 'not run yet');
+
+/** 'SENSEX straddle at 10:30!' -> 'sensex-straddle-at-10-30' (the server's key: 3–80 of a–z, 0–9, '-'). */
+export function slugOf(title) {
+    return String(title || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
+}
+
+const COLUMN_LABEL = Object.freeze({ cell: 'Setup', idea: 'Idea', outcome: 'Outcome', days: 'Days', heldOut: 'Held out', inSample: 'In sample' });
+const COUNT_KEYS = new Set(['days', 'n', 'trades', 'stops', 'events', 'cells']);
+/**
+ * A finished study's table: every key any row has, first-seen order. A number is rupees unless its key counts
+ * something (days, trades …). 'at1030' reads 'Entry 10:30'.
+ */
+export function archivedColumns(rows) {
+    if (!Array.isArray(rows) || !rows.length) return [];
+    const keys = [];
+    for (const r of rows) for (const k of Object.keys(r || {})) if (!keys.includes(k)) keys.push(k);
+    return keys.map((k) => {
+        const numeric = rows.some((r) => typeof r?.[k] === 'number');
+        const count = numeric && COUNT_KEYS.has(k);
+        const at = /^at(\d{2})(\d{2})$/.exec(k);
+        return { key: k, header: COLUMN_LABEL[k] || (at ? `Entry ${at[1]}:${at[2]}` : k), money: numeric && !count, count };
+    });
+}
+
+/** Active, then paused, then the finished and archived — empty groups left out. */
+export function groupExperiments(list = []) {
+    const g = { active: [], paused: [], archived: [] };
+    for (const x of list) {
+        const id = x.kind === 'archived' || x.status === 'archived' ? 'archived' : x.status === 'paused' ? 'paused' : 'active';
+        g[id].push(x);
+    }
+    return [
+        { id: 'active', label: 'Active', items: g.active },
+        { id: 'paused', label: 'Paused', items: g.paused },
+        { id: 'archived', label: 'Finished studies and archived experiments', items: g.archived },
+    ].filter((x) => x.items.length);
+}
+
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+const VIEW_WORDS = Object.freeze({ all: 'every day', expiry: 'expiry days', preExpiry: 'days before expiry', other: 'days that are not expiry days' });
+
+/** What the form still needs, in words (the same rules as the server's validate()). */
+export function experimentDraftErrors(d = {}) {
+    const e = [];
+    if (!String(d.title || '').trim()) e.push('a title');
+    if (!/^[a-z0-9][a-z0-9-]{2,79}$/.test(String(d.key || ''))) e.push('a key of 3–80 lower-case letters, digits or dashes');
+    if (!ISO_DAY.test(String(d.chosenTo || ''))) e.push('the last day it was chosen on');
+    if (d.chosenFrom && ISO_DAY.test(String(d.chosenTo || '')) && d.chosenFrom > d.chosenTo) e.push('a "chosen on" start before its end');
+    if (d.kind === 'timing-day') {
+        if (!d.deploymentId) e.push('a deployment');
+        if (!HHMM.test(String(d.ruleEntry || '')) || !HHMM.test(String(d.ruleExit || '')) || d.ruleEntry >= d.ruleExit) e.push('the rule: an entry before its exit');
+        if (!HHMM.test(String(d.baseEntry || '')) || !HHMM.test(String(d.baseExit || '')) || d.baseEntry >= d.baseExit) e.push('the baseline: an entry before its exit');
+        if (d.ruleEntry === d.baseEntry && d.ruleExit === d.baseExit) e.push('a rule different from the baseline');
+        if (d.replayFrom && !ISO_DAY.test(String(d.replayFrom))) e.push('a replay start as a date');
+    } else if (d.kind === 'stop-anatomy') {
+        if (!d.symbol) e.push('an index');
+        if (d.legSlX !== '' && d.legSlX != null && !(Number(d.legSlX) > 1)) e.push('a leg stop above 1×');
+    } else {
+        e.push('a kind');
+    }
+    return e;
+}
+
+/** The POST body for the form (the rule's words written for it when left empty). */
+export function draftToBody(d, dep = null) {
+    const body = {
+        key: String(d.key || '').trim(), title: String(d.title || '').trim(), question: d.question || '', notes: d.notes || '',
+        kind: d.kind, schedule: d.schedule === 'manual' ? 'manual' : 'weekly',
+        chosenOn: { from: d.chosenFrom || null, to: d.chosenTo },
+    };
+    if (d.kind === 'timing-day') {
+        body.params = {
+            deploymentId: d.deploymentId, ...(dep && dep.name ? { deploymentName: dep.name } : {}),
+            view: d.view || 'all', rule: { entry: d.ruleEntry, exit: d.ruleExit }, baseline: { entry: d.baseEntry, exit: d.baseExit },
+            ...(d.replayFrom ? { replayFrom: d.replayFrom } : {}),
+        };
+        body.rule = String(d.rule || '').trim()
+            || `Enter at ${d.ruleEntry} and exit at ${d.ruleExit} on ${VIEW_WORDS[d.view || 'all']}, against ${d.baseEntry} → ${d.baseExit}.`;
+    } else {
+        const x = d.legSlX === '' || d.legSlX == null ? null : Number(d.legSlX);
+        body.params = { symbol: d.symbol, leg_sl_x: x, mode: d.mode || null };
+        body.rule = String(d.rule || '').trim()
+            || `A short leg is bought back at ${x ? `${x}×` : 'its own multiple of'} its entry premium (${d.symbol}${d.mode ? `, ${d.mode}` : ''}); it holds if the stops save more than they cost.`;
+    }
+    return body;
+}

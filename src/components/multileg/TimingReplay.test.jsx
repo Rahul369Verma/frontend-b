@@ -8,10 +8,10 @@
  */
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, within, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { parseTry, tryParams, tryText, trySection } from './comboReplayFormat.js';
-import { timingTryLink, heatStyle, noEntryLines, daysPricesLine, dayText } from './timingReplayFormat.js';
+import { timingTryLink, heatStyle, noEntryLines, daysPricesLine, dayText, viewResult, viewSetting, viewLabel } from './timingReplayFormat.js';
 
 const AT = (day, hh, mm, ss = 0) => new Date(Date.UTC(+day.slice(0, 4), +day.slice(5, 7) - 1, +day.slice(8, 10), hh, mm, ss) - 5.5 * 3600e3).toISOString();
 const cell = (entry, exit, net, worst, extra = {}) => ({ entry, exit, net, worst, n: 3, wins: 2, avg: Math.round(net / 3), targets: 1, stopped: 1, days: 3, noEntry: 0, refused: null, ...extra });
@@ -112,3 +112,70 @@ describe('the words and the link', () => {
         expect(dayText({ noEntry: 'no bid on a short leg' })).toBe('no entry: no bid on a short leg');
     });
 });
+
+// ── day types (user, 5-Dec-2026): expiry days have their own best pair, and set only the expiry-day times ──
+const E1030 = cell('10:30', '15:10', 3390, 3390, { n: 1, wins: 1, days: 1 });
+const E0920 = cell('09:20', '15:10', -10140, -10140, { n: 1, wins: 0, days: 1 });
+const VIEWS_RESULT = {
+    ...RESULT,
+    dayKinds: { expiry: 1, preExpiry: 1, other: 1, unknown: 0 },
+    views: [
+        { key: 'all', label: 'All days', days: 3, replayed: 3, current: { entry: '09:20', exit: '15:10' }, rows: RESULT.rows, picks: RESULT.picks, holdout: RESULT.holdout },
+        { key: 'expiry', label: 'Expiry days', days: 1, replayed: 1, current: { entry: '09:20', exit: '15:10' }, rows: [E1030, E0920], picks: { best: E1030, current: E0920, noRiskier: E1030, safest: E1030 }, holdout: { ok: false, why: '1 trade(s): at least 10 are needed' } },
+        { key: 'preExpiry', label: 'Days before expiry', days: 1, replayed: 1, current: { entry: '09:20', exit: '15:10' }, rows: [BEST, OWN], picks: { best: BEST, current: OWN }, holdout: null },
+        { key: 'other', label: 'Not expiry days', days: 2, replayed: 2, current: { entry: '09:20', exit: '15:10' }, rows: [BEST, OWN], picks: { best: BEST, current: OWN }, holdout: null },
+    ],
+    perTrade: [
+        { ...RESULT.perTrade[0], dayKind: 'expiry', bestOfKind: side('10:30', '15:10', 3390, '2026-11-18') },
+        { ...RESULT.perTrade[1], dayKind: 'other', bestOfKind: side('11:00', '15:10', 2100, '2026-11-17') },
+    ],
+};
+
+describe('the day-type views', () => {
+    beforeEach(() => { calls.length = 0; });
+    it('the expiry view has its own best, and "Backtest & update" there sets only the expiry-day times', async () => {
+        reply = { status: 'done', result: VIEWS_RESULT, saved: { computedAt: '2026-12-05T01:00:00Z', durationMs: 1000, version: 2, outdated: false, trades: 3 }, limit: 30, closedTrades: 3 };
+        render(<MemoryRouter><TimingGridPanel deploymentId="d1" /></MemoryRouter>);
+        await screen.findByTestId('timing-views');
+        fireEvent.click(screen.getByRole('button', { name: 'Expiry days (1)' }));
+        expect(screen.getByText(/1 expiry days of the 3 replayed/)).toBeTruthy();
+        const link = screen.getAllByRole('link', { name: /Backtest and update with expiry-day entry 10:30 and square-off 15:10/ })[0];
+        const t = parseTry(new URLSearchParams(link.getAttribute('href').split('?')[1]).get('try'));
+        expect(t.timing).toEqual({ entry: '10:30', exit: '15:10', dayRule: 'expiry' });
+        expect(tryParams(t)).toEqual({ expiry_entry_time: '10:30', expiry_square_off: '15:10' });
+        expect(trySection(t)).toBe('Entry and exit times — expiry days');
+        expect(tryText(t)).toMatch(/on expiry days only: entry 10:30 · square-off 15:10: \+₹3,390 on its last \d+ expiry days replayed/);
+        // per day: only the expiry day, its best is the expiry view's best
+        const days = screen.getByRole('table', { name: /Each day at its own entry and exit time/ });
+        expect(within(days).getAllByRole('row').length).toBe(2);
+        // the day before expiry has no setting of its own: shown, never set
+        fireEvent.click(screen.getByRole('button', { name: 'Days before expiry (1)' }));
+        expect(screen.queryAllByRole('link', { name: /Backtest and update/ }).length).toBe(0);
+        expect(screen.getAllByText('view only').length).toBeGreaterThan(0);
+    });
+
+    it('every recorded day: asked with days=recorded and a from date', async () => {
+        reply = { status: 'none' };
+        render(<MemoryRouter><TimingGridPanel deploymentId="d1" /></MemoryRouter>);
+        fireEvent.click(await screen.findByRole('button', { name: 'Every recorded day' }));
+        await screen.findByLabelText('Replay every recorded day from');
+        expect(calls.some((c) => c.p.days === 'recorded' && c.p.from === '2026-09-15' && c.p.peek === 1)).toBe(true);
+    });
+
+    it('viewResult: a view\'s rows and picks; a day whose kind-best is not the view\'s best keeps no best side', () => {
+        const v = viewResult(VIEWS_RESULT, 'expiry');
+        expect(v.picks.best).toBe(E1030);
+        expect(v.perTrade.map((t) => t.day)).toEqual(['2026-11-18']);
+        expect(v.perTrade[0].bestVsCurrent).toBe(3390 - (-4214));
+        // the server's best of a day's kind for a day before expiry is the not-expiry view's best: when it is not
+        // this view's best, that side stays empty rather than showing another pair
+        const pre = viewResult({ ...VIEWS_RESULT, perTrade: [{ ...VIEWS_RESULT.perTrade[1], dayKind: 'preExpiry', bestOfKind: side('10:30', '15:10', 900, '2026-11-17') }] }, 'preExpiry');
+        expect(pre.perTrade[0].best).toBe(null);
+        expect(pre.perTrade[0].bestVsCurrent).toBe(null);
+        expect(viewResult(VIEWS_RESULT, 'all')).toBe(VIEWS_RESULT);
+        expect(viewResult(RESULT, 'expiry')).toBe(RESULT);   // an older saved replay without views
+        expect([viewSetting('all'), viewSetting('expiry'), viewSetting('preExpiry'), viewSetting('other')]).toEqual(['every-day', 'expiry', null, 'every-day']);
+        expect(viewLabel({ key: 'all', label: 'All days', days: 40 }, { unknown: 2 })).toBe('All days (40 · 2 unknown kind)');
+    });
+});
+

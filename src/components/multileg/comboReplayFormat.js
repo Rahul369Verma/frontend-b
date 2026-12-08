@@ -93,10 +93,12 @@ export function comboParams(key, combo, effective = {}) {
 
 /**
  * A pick from Results as deployment settings: an entry and exit time (Entry and exit times: entry_time and
- * square_off), else a stops-and-target combination (comboParams).
+ * square_off — or, picked on the expiry-day view, expiry_entry_time and expiry_square_off, which change only
+ * the expiry days; backend logic/multileg/dayRules.js), else a stops-and-target combination (comboParams).
  */
 export function tryParams(t, effective = {}) {
     if (!t) return null;
+    if (t.kind === 'timing' && t.timing.dayRule === 'expiry') return { expiry_entry_time: t.timing.entry, expiry_square_off: t.timing.exit };
     if (t.kind === 'timing') return { entry_time: t.timing.entry, square_off: t.timing.exit };
     return comboParams(t.key, t.combo, effective);
 }
@@ -150,7 +152,7 @@ function parseTimingTry(o) {
     if (!HHMM.test(String(t.entry || '')) || !HHMM.test(String(t.exit || '')) || !(t.exit > t.entry)) return null;
     const w = o.whatIf && typeof o.whatIf === 'object' ? o.whatIf : {};
     return {
-        kind: 'timing', timing: { entry: t.entry, exit: t.exit },
+        kind: 'timing', timing: { entry: t.entry, exit: t.exit, ...(t.dayRule === 'expiry' ? { dayRule: 'expiry' } : {}) },
         label: typeof o.label === 'string' ? o.label.slice(0, 80) : 'From Results',
         from: /^\d{4}-\d{2}-\d{2}$/.test(String(o.from || '')) ? o.from : null,
         source: SOURCES.includes(o.source) ? o.source : 'archive',
@@ -159,16 +161,17 @@ function parseTimingTry(o) {
 }
 
 /** Which Results section a pick came from. */
-export const trySection = (t) => (t && t.kind === 'timing' ? 'Entry and exit times' : 'Stops and target together');
+export const trySection = (t) => (t && t.kind === 'timing' ? (t.timing?.dayRule === 'expiry' ? 'Entry and exit times — expiry days' : 'Entry and exit times') : 'Stops and target together');
 
 /** "★ Best net — leg 1.5× · rupee off · target 20%: +₹31,344 on its last 17 trades replayed, +₹7,938 against the current +₹23,406" */
 export function tryText(t) {
     if (!t) return '';
     const w = t.whatIf || {};
     const timing = t.kind === 'timing';
-    let s = timing ? `${t.label} — entry ${t.timing.entry} · square-off ${t.timing.exit}` : `${t.label} — ${comboText(t.key, t.combo)}`;
+    const onExpiry = timing && t.timing.dayRule === 'expiry';
+    let s = timing ? `${t.label} — ${onExpiry ? 'on expiry days only: ' : ''}entry ${t.timing.entry} · square-off ${t.timing.exit}` : `${t.label} — ${comboText(t.key, t.combo)}`;
     if (w.net != null) {
-        s += `: ${signed(w.net)} on its last ${w.trades ?? '?'} ${timing ? 'days' : 'trades'} replayed`;
+        s += `: ${signed(w.net)} on its last ${w.trades ?? '?'} ${onExpiry ? 'expiry days' : timing ? 'days' : 'trades'} replayed`;
         if (w.currentNet != null && w.currentNet !== w.net) s += `, ${signed(w.net - w.currentNet)} against the current ${signed(w.currentNet)}`;
         if (w.worst != null) s += ` (worst ${timing ? 'day' : 'trade'} ${signed(w.worst)}${w.currentWorst != null ? `; current ${signed(w.currentWorst)}` : ''})`;
     }

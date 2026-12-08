@@ -33,11 +33,15 @@ export function templateKeysMatching(q, templates = [], keysInTrades = []) {
     return [...keys].filter((k) => k && nameOf(k).toLowerCase().includes(text));
 }
 
-/** The filter bar as query params (the same names the server reads). `until` is exclusive. */
+/**
+ * The filter bar as query params (the same names the server reads). `until` is exclusive. `filter.day` carries
+ * the day-type filter's params (dayTypeFilter.js dayFilterParams) to every request built from it.
+ */
 export const filterParams = (filter, since, until = null) => ({
     mode: filter.mode, deploymentId: filter.deploymentId, template: filter.template, symbol: filter.symbol,
     ...(since != null ? { since } : {}),
     ...(until != null ? { until } : {}),
+    ...(filter.day || {}),
 });
 
 export default function useResultsTable({ active, filter, since, until = null, table, templates, pageSize = 50, pollMs = 60_000 }) {
@@ -105,5 +109,6 @@ export default function useResultsTable({ active, filter, since, until = null, t
             .catch(() => {});
     }, [details]);
 
-    return { page, facets, loading, refresh, details, ensureDetails, qTemplates };
+    // the server's answer about the day-type filter (how many matched, how many had no label)
+    return { page, facets, loading, refresh, details, ensureDetails, qTemplates, dayFilter: page.dayFilter || null };
 }

@@ -156,6 +156,7 @@ export default function ResultsAnalytics({
     since = null, until = null,      // a date range by exit (ms, until exclusive) — wins over `days`
     windowText = null,               // how the page names its window ("21 Oct 2026")
     onPickDay = null,                // (YYYY-MM-DD) → scope the page to that exit day
+    dayParams = null,                // the page's day-type filter as query params (dayTypeFilter.js)
 }) {
     const ct = useChartTheme();
     const [ownDays, setDays] = useState('all');
@@ -169,9 +170,10 @@ export default function ResultsAnalytics({
     // numbers belong to the previous filter" are DERIVED rather than flagged by
     // a setState inside the effect (a cascading render, and one that would paint
     // last filter's P&L under this filter's heading for a frame).
+    const dayKey = JSON.stringify(dayParams || {});
     const reqKey = useMemo(
-        () => JSON.stringify([deploymentId, tradeMode, symbol, days, since, until, templateFilter, nonce]),
-        [deploymentId, tradeMode, symbol, days, since, until, templateFilter, nonce],
+        () => JSON.stringify([deploymentId, tradeMode, symbol, days, since, until, templateFilter, dayKey, nonce]),
+        [deploymentId, tradeMode, symbol, days, since, until, templateFilter, dayKey, nonce],
     );
     const ranged = since != null || until != null;
 
@@ -187,8 +189,10 @@ export default function ResultsAnalytics({
         // the endpoint honours `template` now, so the Structure filter reaches
         // these figures instead of only the table below
         if (templateFilter && templateFilter !== 'all') p.template = templateFilter;
+        // the day-type filter reaches the figures, the breakdowns and the scorecard alike
+        Object.assign(p, JSON.parse(dayKey));
         return p;
-    }, [deploymentId, tradeMode, symbol, days, since, until, templateFilter]);
+    }, [deploymentId, tradeMode, symbol, days, since, until, templateFilter, dayKey]);
 
     useEffect(() => {
         let dead = false;

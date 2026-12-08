@@ -4,7 +4,7 @@ import axios from 'axios';
 import {
     LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine, ReferenceDot, ReferenceArea, Legend,
 } from 'recharts';
-import { Layers, Play, Pause, SlidersHorizontal, RefreshCw, Radar, Zap, FlaskConical, Rocket, Save, Trash2, Square, StopCircle, Activity, TrendingUp, Wallet, ChevronDown, ChevronRight, Pencil, History, Copy, GitCompareArrows } from 'lucide-react';
+import { Layers, Play, Pause, SlidersHorizontal, RefreshCw, Radar, Zap, FlaskConical, Rocket, Save, Trash2, Square, StopCircle, Activity, TrendingUp, Wallet, ChevronDown, ChevronRight, Pencil, History, Copy, GitCompareArrows, Microscope, CalendarDays } from 'lucide-react';
 import CompareDeployments from '../components/multileg/compare/CompareDeployments.jsx';
 import StructureAttributionPanel from '../components/viz/StructureAttributionPanel';
 import StrategyBuilder from '../components/multileg/StrategyBuilder';
@@ -29,6 +29,16 @@ import { applyMarks, applyBook, applyPoll, stateChanged } from '../components/mu
 import useCollapse from '../hooks/useCollapse.js';
 import useResultsTable from '../components/multileg/useResultsTable.js';
 import ResultsDayCurves from '../components/multileg/ResultsDayCurves.jsx';
+import DayTypeFilter from '../components/multileg/DayTypeFilter.jsx';
+import { dayFilterFromSearch, dayFilterParams, dayFilterActive, writeDayFilter } from '../components/multileg/dayTypeFilter.js';
+import { LossAnatomyPanel, PnlExplainPanel, FillQualityPanel, ReconcilePanel, TradePnlExplain } from '../components/multileg/ResultsInsights.jsx';
+import ChampionExpiryCheck from '../components/multileg/ChampionExpiryCheck.jsx';
+import { useExpiryChecks } from '../components/multileg/useExpiryChecks.js';
+import PaperTrial from '../components/multileg/PaperTrial.jsx';
+import { trialSetFromChanges, notTrialled, championExpiryTime } from '../components/multileg/paperTrialFormat.js';
+import { filterParams } from '../components/multileg/useResultsTable.js';
+import ResearchTab from '../components/multileg/ResearchTab.jsx';
+import CalendarTab from '../components/multileg/CalendarTab.jsx';
 import ResearchSourceLine from '../components/data/ResearchSourceLine.jsx';
 import DeploymentStructurePanel from '../components/multileg/DeploymentStructurePanel.jsx';
 import { presetWindow, rangeWindow, windowLabel, windowFromParams, stepTradingDay, istDate } from '../components/multileg/resultsWindow.js';
@@ -49,6 +59,8 @@ import EngineJournal from '../components/multileg/EngineJournal';
 import RegimePanel from '../components/multileg/RegimePanel';
 import { PromoteDialog } from '../components/golive/goLiveShared.jsx';
 import LotsDialog from '../components/multileg/LotsDialog.jsx';
+import SafetyStopDialog from '../components/multileg/SafetyStopDialog.jsx';
+import { chipText as safetyChipText, stateLine as safetyStateLine } from '../components/multileg/safetyStopFormat.js';
 import { cardLots, tradeLots } from '../components/multileg/lotsFormat.js';
 import DocLink from '../components/DocLink.jsx';
 import NewTabLink from '../components/NewTabLink.jsx';
@@ -57,7 +69,7 @@ import NewTabLink from '../components/NewTabLink.jsx';
 const resultsHref = (id) => `${ROUTES.multiLeg}?tab=results&deployment=${encodeURIComponent(String(id))}`;
 
 /** Multi-leg tab → its documentation section. */
-const TAB_DOC = { builder: 'builder-tab', backtest: 'backtest-tab', sweep: 'optimizer-tab', scan: 'scan-tab', auto: 'auto-tab', deploy: 'deploy-regime', results: 'results-tab' };
+const TAB_DOC = { builder: 'builder-tab', backtest: 'backtest-tab', sweep: 'optimizer-tab', scan: 'scan-tab', auto: 'auto-tab', deploy: 'deploy-regime', results: 'results-tab', research: 'research-tab', calendar: 'calendar-tab' };
 
 
 // Static fallback — replaced by /api/config/instruments (same source as Backtest).
@@ -70,7 +82,7 @@ const DELTA_SYMBOLS = [
     { v: 'DELTA:XAUTUSD', label: 'Gold (XAUT) · Delta', spot: 4000, venue: 'DELTA' },
 ];
 const isDeltaSym = (s) => String(s || '').toUpperCase().startsWith('DELTA:');
-const DELTA_NOTE = 'Delta options are research-only: contracts, fees and margin are Delta\'s own (listing as of each date, ₹85/USD), but option prices are MODELLED from the underlying\'s candles (Black–Scholes, 24/7 clock) — Delta keeps no minute-level option quotes for past contracts; the recorder now stores them going forward. One lot = one contract (0.001 BTC · 0.01 ETH · 0.001 XAUT) — raise lots for a realistic size. Paper/live trading on Delta is not built yet.';
+const DELTA_NOTE = 'Delta options are research-only: contracts, fees and margin are Delta\'s own (listing as of each date, ₹85/USD), and option prices are REAL — every leg is entered, marked and closed at Delta\'s own MARK price of that option (the 5-minute history Delta keeps for every contract it listed, stored on this server), filled at the mark ∓ the half-spread measured on Delta\'s books. The underlying is Delta\'s spot index the options settle on. A leg with no stored price refuses the entry (counted). Candles must be 5 minutes or longer. One lot = one contract (0.001 BTC · 0.01 ETH · 0.001 XAUT) — raise lots for a realistic size. Paper/live trading on Delta is not built yet.';
 
 // MCX commodity options (17-Nov-2026) — RESEARCH ONLY, like Delta: backtest, Optimizer, Scan and
 // Auto price options on the commodity's continuous future (Fyers history from ~Mar-2020) with MCX's
@@ -86,7 +98,7 @@ const MCX_SYMBOLS = [
     { v: 'MCX:SILVERM', label: 'Silver mini · MCX', spot: 169800, venue: 'MCX' },
 ];
 const isMcxSym = (s) => String(s || '').toUpperCase().startsWith('MCX:');
-const MCX_NOTE = 'MCX options are research-only: option series and expiries come from MCX\'s own calendar (natural gas options from Feb-2022, the minis from 2024 — earlier days have no options and are skipped), MCX charges and session (to 23:00 for intraday), but option PRICES are MODELLED from the continuous futures candles (Black-76) — the broker keeps no history for expired options; the MCX recorder stores real quotes going forward. Lot and strike step are the configured ones; margin is an estimate. Paper/live trading of MCX structures is not built yet.';
+const MCX_NOTE = 'MCX options are research-only: option series and expiries come from MCX\'s own calendar (natural gas options from Feb-2022, the minis from 2024 — earlier days have no options and are skipped), MCX charges and session (to 23:00 for intraday), but option PRICES are MODELLED from the continuous futures candles (Black-76) — the broker keeps no history for expired options. Spreads are the ones measured on the MCX recorder\'s real quotes (Gold 1-kg ~1.25%, Crude ~0.12% of premium), and each Auto champion is replayed on those recorded quotes (from 18-Nov-2026) — its card shows the result. Lot and strike step are the configured ones; margin is an estimate. Paper/live trading of MCX structures is not built yet.';
 const researchNoteFor = (s) => (isDeltaSym(s) ? DELTA_NOTE : isMcxSym(s) ? MCX_NOTE : null);
 
 const FALLBACK_SYMBOLS = [
@@ -237,7 +249,7 @@ export default function MultiLeg() {
     // real tab list on read, so a renamed or removed tab can never leave the
     // page blank with nothing rendered.
     const [storedTab, setStoredTab] = useLocalStorage('ml.activeTab', 'builder');
-    const TAB_IDS = ['builder', 'backtest', 'sweep', 'scan', 'auto', 'deploy', 'results', 'compare'];
+    const TAB_IDS = ['builder', 'backtest', 'sweep', 'scan', 'auto', 'deploy', 'results', 'compare', 'research', 'calendar'];
     // A link may name the tab — the results hub sends `/multi-leg?tab=results`.
     // The URL wins on arrival, memory wins otherwise; picking another tab
     // clears the URL's say so the new choice sticks across a refresh.
@@ -327,6 +339,7 @@ export default function MultiLeg() {
     const [deployLots, setDeployLots] = useState(1);
     // the Lots dialog for one deployment (4-Nov-2026: multi-lot deployments)
     const [lotsFor, setLotsFor] = useState(null);
+    const [safetyFor, setSafetyFor] = useState(null);   // the 🛡 chip's dialog (the Fyers safety stop)
     const [mlDeps, setMlDeps] = useState({ deployments: [], events: [] });
     // { id, n } — focus the engine journal on one deployment (n re-triggers the same id)
     const [journalFocus, setJournalFocus] = useState(null);
@@ -336,6 +349,13 @@ export default function MultiLeg() {
     // Results tab: filters (deployment/template/symbol/mode). The round-trips themselves
     // are fetched a page at a time (useResultsTable) — never the whole history.
     const [resFilter, setResFilter] = useState({ mode: 'all', deploymentId: 'all', template: 'all', symbol: 'all' });
+    // Day types (dayTypeFilter.js, user 5-Dec-2026) — a page-wide filter kept in the URL (?dayExpiry=expiry …),
+    // carried to every Results request through `filter.day`
+    const resDay = useMemo(() => dayFilterFromSearch(searchParams), [searchParams]);
+    const resDayKey = JSON.stringify(dayFilterParams(resDay));
+    const resDayParams = useMemo(() => JSON.parse(resDayKey), [resDayKey]);
+    const setResDay = useCallback((f) => setSearchParams((p) => writeDayFilter(p, f), { replace: true }), [setSearchParams]);
+    const resFilterQ = useMemo(() => ({ ...resFilter, day: resDayParams }), [resFilter, resDayParams]);
     // ONE time window for the whole Results page — tiles, charts, breakdowns,
     // round-trips and Day by day. It used to live inside the Analytics panel
     // alone, so "30d" scoped the tiles while the table under them still listed
@@ -726,6 +746,9 @@ export default function MultiLeg() {
     // logic/multileg/championStrategy.js). "Load config → Backtest → Save" stores a plain
     // backtest instead, so the Go-Live evidence gate can't see the validation split.
     const [champSave, setChampSave] = useState({});   // rank → { busy, ok, msg }
+    // an Auto pick of an expiry-day time: checked on the recorded quotes, trialled on a PAPER twin (ChampionExpiryCheck)
+    const autoDoneJobId = autoState?.status === 'done' ? (autoJob?.jobId || autoState?.jobId || null) : null;
+    const expiryChecks = useExpiryChecks(autoDoneJobId, (autoState?.result?.champions || []).some((c) => championExpiryTime(c)));
     const saveChampion = async (rank, name = undefined) => {
         const jobId = autoState?.jobId || autoJob?.jobId;
         if (!jobId) return;
@@ -870,7 +893,8 @@ export default function MultiLeg() {
     // a row's legs and path load when it is opened, the day curves when they are reached.
     // It used to pull ?limit=2000 WITH every path (21 s on prod) and do all of it here.
     const [resDepList, setResDepList] = useState([]);   // dropdown names only — never written into mlDeps (the Deploy cards' state)
-    const resQuery = useResultsTable({ active: mode === 'results', filter: resFilter, since: resWindow.since, until: resWindow.until, table: resTable, templates });
+    const resQuery = useResultsTable({ active: mode === 'results', filter: resFilterQ, since: resWindow.since, until: resWindow.until, table: resTable, templates });
+    const resInsightParams = useMemo(() => filterParams(resFilterQ, resWindow.since, resWindow.until), [resFilterQ, resWindow.since, resWindow.until]);
     const resLoading = resQuery.loading;
     const loadResDepList = useCallback(() => axios.get(`${API_URL}/multileg/deployments`, { params: { lite: 1 }, timeout: 20000 })
         .then(r => setResDepList(Array.isArray(r.data?.deployments) ? r.data.deployments : []))
@@ -1103,7 +1127,9 @@ export default function MultiLeg() {
                     </div>
                 ),
                 onConfirm: () => withPending(`edit:${dep.id}`, async () => {
-                    const r = await axios.patch(`${API_URL}/multileg/deployments/${dep.id}`, body);
+                    // LIVE: the dialog made you type the name — sent, for the edits the server checks it on
+                    // (more lots, the Fyers safety stop off)
+                    const r = await axios.patch(`${API_URL}/multileg/deployments/${dep.id}`, isLive ? { ...body, confirm: dep.name } : body);
                     if (!r.data?.ok) throw new Error((r.data?.errors || [r.data?.error || 'not saved']).join('; '));
                     stopEditing();
                     // saved to the database where no engine runs: the Deploy tab lists only the engine's, so stay here
@@ -1230,8 +1256,8 @@ export default function MultiLeg() {
                                 : <>From Auto-optimize <span className="font-mono text-fg-3 break-all">{opt.jobId}</span> · champion #{opt.rank}</>}
                             {!opt.isSplit && opt.split != null && <> · last {Math.round(opt.split * 100)}% of the window held out for validation</>}
                             {opt.robustness && (
-                                <span className={opt.robustness.robust === false ? 'text-danger' : opt.robustness.robust === true ? 'text-success' : ''}>
-                                    {' · '}{opt.robustness.robust === true ? (opt.isSplit ? (Number(opt.train?.netPnl) > 0 ? '✓ Held up in the last part' : '↗ Better in the last part (the first part lost)') : '✓ Holds OOS') : opt.robustness.robust === false ? (opt.isSplit ? '⚠ Faded in the last part' : '⚠ Overfit risk') : 'OOS unknown'}
+                                <span className={opt.robustness.recentOnly && opt.isSplit ? 'text-info' : opt.robustness.robust === false ? 'text-danger' : opt.robustness.robust === true ? 'text-success' : ''}>
+                                    {' · '}{opt.robustness.recentOnly ? (opt.isSplit ? '↗ Better in the last part (the first part lost)' : '⚠ Profitable only lately (training lost)') : opt.robustness.robust === true ? (opt.isSplit ? (Number(opt.train?.netPnl) > 0 ? '✓ Held up in the last part' : '↗ Better in the last part (the first part lost)') : '✓ Holds OOS') : opt.robustness.robust === false ? (opt.isSplit ? '⚠ Faded in the last part' : '⚠ Overfit risk') : 'OOS unknown'}
                                     {opt.robustness.ratio != null ? ` · val/train ${opt.robustness.ratio}` : ''} — {opt.robustness.note}
                                 </span>
                             )}
@@ -1258,6 +1284,7 @@ export default function MultiLeg() {
                         <Tile label="Profit Factor" value={pfText(m)} good={pf != null && pf >= 1.3} bad={pf != null && pf < 1} />
                         <Tile label="Max Drawdown" value={`₹${fmt(m.maxDrawdown)}`} bad={m.maxDrawdown < 0} />
                         <Tile label="ROI on margin" help="roi-on-margin" value={m.roiOnMarginPct != null ? `${fmt(m.roiOnMarginPct, 1)}%` : '—'} good={m.roiOnMarginPct > 0} />
+                        <Tile label="Return / yr on capital" help="roi-per-year" value={m.roiPerYearPct != null ? `${fmt(m.roiPerYearPct, 1)}%` : '—'} good={m.roiPerYearPct > 0} bad={m.roiPerYearPct < 0} />
                         <Tile label="Avg Win" value={`₹${fmt(m.avgWin)}`} good />
                         <Tile label="Avg Loss" value={`₹${fmt(m.avgLoss)}`} bad />
                         <Tile label="Avg margin (capital)" value={`₹${fmt(m.avgMargin)}`} />
@@ -1670,7 +1697,7 @@ export default function MultiLeg() {
 
             <div className="text-xs text-fg-4 mt-4 mb-1 font-semibold">Parameters (every one editable + sweepable)</div>
             <div className="grid grid-cols-2 gap-2 text-xs">
-                {Object.entries(params).filter(([k]) => !['lots', 'size_mode', 'risk_per_trade', 'max_lots', 'max_loss_per_day', 'entry_slippage_cap_pct', 'min_ivp', 'max_ivp', 'ivp_lookback', 'delta_alert', 'spread_floor', 'spread_step_pct', 'iv_mult'].includes(k)).map(([k, v]) => (
+                {Object.entries(params).filter(([k]) => !['lots', 'size_mode', 'risk_per_trade', 'max_lots', 'max_loss_per_day', 'entry_slippage_cap_pct', 'min_ivp', 'max_ivp', 'ivp_lookback', 'delta_alert', 'spread_floor', 'spread_step_pct', 'iv_mult', 'disaster_stop', 'disaster_leg_mult', 'expiry_entry_time', 'expiry_square_off'].includes(k)).map(([k, v]) => (
                     <label key={k} className="text-fg-5">{k}
                         <input value={v ?? ''} onChange={e => {
                             const raw = e.target.value;
@@ -1678,6 +1705,53 @@ export default function MultiLeg() {
                         }} className="w-full mt-0.5 bg-slate-800 border border-line rounded p-1 text-fg-2" />
                     </label>
                 ))}
+                {(() => {
+                    // the Fyers safety stop (LIVE only): a switch and its multiple, not raw boxes — off = disaster_stop false,
+                    // on = the key cleared (the default is on); an empty multiple = the default (backend safetyStop.js)
+                    const off = params.disaster_stop === false || params.disaster_stop === 'false';
+                    return (
+                        <>
+                            <label className="text-fg-5">Fyers safety stop (LIVE)<Help k="safety-stop" />
+                                <select value={off ? 'off' : 'on'} aria-label="Fyers safety stop"
+                                    onChange={(e) => { const v = e.target.value; setParams((p) => { const n = { ...p }; if (v === 'off') n.disaster_stop = false; else delete n.disaster_stop; return n; }); }}
+                                    className="w-full mt-0.5 bg-slate-800 border border-line rounded p-1 text-fg-2">
+                                    <option value="on">On — a stop rests at Fyers on each sold leg</option>
+                                    <option value="off">Off — nothing at Fyers if the app is down</option>
+                                </select>
+                            </label>
+                            <label className="text-fg-5">Safety stop at × entry price
+                                <input type="number" step="0.1" min="1.1" value={params.disaster_leg_mult ?? ''} placeholder="default: 3, or leg stop + 1" disabled={off}
+                                    aria-label="Safety stop multiple"
+                                    onChange={(e) => { const raw = e.target.value; setParams((p) => { const n = { ...p }; if (raw === '') delete n.disaster_leg_mult; else n.disaster_leg_mult = Number(raw); return n; }); }}
+                                    className="w-full mt-0.5 bg-slate-800 border border-line rounded p-1 text-fg-2 disabled:opacity-40" />
+                            </label>
+                        </>
+                    );
+                })()}
+                {(() => {
+                    // expiry-day times (user, 5-Dec-2026): off when empty — the key is removed, so a deployment
+                    // without them runs exactly as before. One rule for live, backtests, Auto and replays
+                    // (backend logic/multileg/dayRules.js); the expiry day is the near contract's, holiday-moved included.
+                    const setTime = (k) => (e) => { const raw = e.target.value; setParams((p) => { const n = { ...p }; if (!raw) delete n[k]; else n[k] = raw; return n; }); };
+                    const on = !!(params.expiry_entry_time || params.expiry_square_off);
+                    return (
+                        <>
+                            <label className="text-fg-5">Expiry-day entry<Help k="expiry-day-times" />
+                                <input type="time" value={params.expiry_entry_time || ''} aria-label="Expiry-day entry time" onChange={setTime('expiry_entry_time')}
+                                    className="w-full mt-0.5 bg-slate-800 border border-line rounded p-1 text-fg-2" />
+                            </label>
+                            <label className="text-fg-5">Expiry-day square-off
+                                <input type="time" value={params.expiry_square_off || ''} aria-label="Expiry-day square-off time" onChange={setTime('expiry_square_off')}
+                                    className="w-full mt-0.5 bg-slate-800 border border-line rounded p-1 text-fg-2" />
+                            </label>
+                            <div className="col-span-2 text-3xs text-fg-5 -mt-1">
+                                {on
+                                    ? <>On the day its contract expires: entry {params.expiry_entry_time || `${params.entry_time || '09:20'} (its every-day time)`}, square-off {params.expiry_square_off || `${params.square_off || '15:10'} (its every-day time)`}. Other days keep {params.entry_time || '09:20'} → {params.square_off || '15:10'}.</>
+                                    : 'Off: expiry days use the every-day entry_time and square_off. Leave empty to keep it off.'}
+                            </div>
+                        </>
+                    );
+                })()}
             </div>
 
             {preview?.legs && (
@@ -1785,6 +1859,8 @@ export default function MultiLeg() {
         { id: 'deploy', label: 'Deploy', icon: Rocket, desc: 'Saved strategies → PAPER or LIVE structure runners on the multileg engine' },
         { id: 'results', label: 'Results', icon: TrendingUp, desc: 'Live/paper deployment results — KPIs, equity curve, every structure round-trip' },
         { id: 'compare', label: 'Compare', icon: GitCompareArrows, desc: 'Deployed strategies side by side — results, settings, curves and how they behave together' },
+        { id: 'research', label: 'Research', icon: Microscope, desc: 'Saved experiments: each rule, the days it was chosen on and judged on, its result and verdict — re-run weekly on new data' },
+        { id: 'calendar', label: 'Calendar', icon: CalendarDays, desc: 'Expiries (holiday-moved ones too), events and holidays; who trades each day and on which times; past days by P&L and day type' },
     ];
 
     // Deployments filtered + sorted for the panel (LIVE always first — real money on top).
@@ -1829,6 +1905,14 @@ export default function MultiLeg() {
             {lotsFor && (
                 <LotsDialog dep={lotsFor} onClose={() => setLotsFor(null)}
                     onSaved={(r, n, o) => { pushToast(`${lotsFor.name}: ${n} lot${n === 1 ? '' : 's'} from the next entry${o && o.skippedCanary ? ' — go-live canary skipped' : ''}${r && Array.isArray(r.notes) && r.notes.length ? ` — ${r.notes[0]}` : ''}`, 'success', 9000); setLotsFor(null); refreshDeployments(); }} />
+            )}
+            {safetyFor && (
+                <SafetyStopDialog dep={safetyFor} onClose={() => setSafetyFor(null)}
+                    onSaved={(r) => {
+                        const ss = r && r.safetyStop;
+                        pushToast(`${safetyFor.name}: Fyers safety stop ${ss ? (ss.enabled ? `on at ${safetyChipText(ss).replace('🛡 Fyers stop ', '')}` : 'off') : 'saved'}${r && r.open ? ' — acts on the open structure at its next check' : ' — from the next entry'}`, 'success', 9000);
+                        setSafetyFor(null); refreshDeployments();
+                    }} />
             )}
             <PreviewModal preview={livePreview} deployLots={deployLots} onCancel={() => setLivePreview(null)}
                 onConfirm={() => { const s = livePreview.strategy; setLivePreview(null); doDeploy(s, 'LIVE'); }} />
@@ -1900,6 +1984,18 @@ export default function MultiLeg() {
                                             onRunBase={running ? null : () => runEditBase({ template: tplKey, symbol, from, to, resolution, chainSource, params: editingDep.baseParams })} />
                                     )}
                                     {editMsg && <div className={editMsg.startsWith('Not saved') ? 'text-danger' : 'text-fg-4'}>{editMsg}</div>}
+                                    {editingDep.trade_mode === 'LIVE' && !editBlock && (() => {
+                                        // the same change on its PAPER twin first, the LIVE deployment untouched (POST …/paper-trial)
+                                        const current = editPlan && editPlan.json === editBodyJson ? editPlan : null;
+                                        const left = notTrialled(current?.changes);
+                                        return (
+                                            <div className="rounded border border-sky-800/40 bg-sky-950/10 p-2 space-y-1" data-testid="edit-paper-trial">
+                                                <div className="text-fg-4">LIVE: trial the change on its PAPER twin first (made from the LIVE settings if it has none). The LIVE deployment is not changed.{left.length ? ` Not trialled: ${left.join(', ')} (a size, name or signal change is made on the deployment itself).` : ''}</div>
+                                                <PaperTrial liveId={editingDep.id} liveName={editingDep.name} set={trialSetFromChanges(current?.changes)}
+                                                    blockedWhy={!current ? 'Checking the change…' : current.ok === false ? 'Fix the change first (see above).' : null} />
+                                            </div>
+                                        );
+                                    })()}
                                     <div className="flex gap-2">
                                         <button onClick={saveToDeployment} disabled={!!editBlock || !!pending[`edit:${editingDep.id}`]}
                                             className="px-3 py-1.5 bg-amber-900/30 hover:bg-amber-900/50 border border-amber-700/50 text-warning rounded text-xs font-semibold disabled:opacity-40">
@@ -1923,8 +2019,10 @@ export default function MultiLeg() {
                                 <div className="text-3xs text-fg-5 mt-1">{saveMsg || 'Saves template + all params + entry trigger to the DB — load or deploy it from the Deploy tab.'}</div>
                             </div>
                             {result?.chainSource && (
-                                <div className={`mt-3 rounded border p-2 text-2xs ${result.chainSource === 'tape' ? 'border-green-700/50 bg-green-950/20 text-success' : result.chainSource === 'archive' ? 'border-sky-700/50 bg-sky-950/20 text-sky-200' : 'border-amber-700/50 bg-amber-950/20 text-warning'}`}>
-                                    <div className="font-semibold mb-1">{result.chainSource === 'tape' ? 'The live engine, replayed on every recorded quote' : result.chainSource === 'archive' ? 'Real option quotes — archive replay' : 'Synthetic option prices — read this as an UPPER BOUND, not a forecast'}</div>
+                                <div className={`mt-3 rounded border p-2 text-2xs ${result.chainSource === 'tape' || result.chainSource === 'delta-marks' ? 'border-green-700/50 bg-green-950/20 text-success' : result.chainSource === 'archive' ? 'border-sky-700/50 bg-sky-950/20 text-sky-200' : 'border-amber-700/50 bg-amber-950/20 text-warning'}`}>
+                                    <div className="font-semibold mb-1">{result.chainSource === 'tape' ? 'The live engine, replayed on every recorded quote' : result.chainSource === 'archive' ? 'Real option quotes — archive replay' : result.chainSource === 'delta-marks' ? 'Delta\'s real option prices — every leg at the venue\'s own mark' : 'Synthetic option prices — read this as an UPPER BOUND, not a forecast'}</div>
+                                    {result.pricing?.contracts != null && <div data-testid="pricing-coverage">• {fmt(result.pricing.contracts)} contracts priced from Delta\'s stored marks (settling {result.pricing.firstSettle} → {result.pricing.lastSettle}){result.pricing.empty ? ` · ${result.pricing.empty} contract(s) Delta keeps no marks for` : ''}.</div>}
+                                    {result.pricing?.reason && <div className="text-danger" data-testid="pricing-reason">• Not on real prices: {result.pricing.reason}.</div>}
                                     {(result.caveats || []).map((c, i) => <div key={i}>• {c}</div>)}
                                     {result.chainSource === 'tape' && result.coverage && (
                                         <div className="mt-1 text-fg-5" data-testid="tape-result-coverage">
@@ -1955,6 +2053,8 @@ export default function MultiLeg() {
                                     <Tile label="Max DD" help="max-drawdown" value={`₹${fmt(result.metrics.maxDrawdown)}`} bad />
                                     <Tile label="Avg margin" help="avg-margin" value={`₹${fmt(result.metrics.avgMargin)}`} />
                                     <Tile label="ROI on margin" help="roi-on-margin" value={result.metrics.roiOnMarginPct != null ? `${result.metrics.roiOnMarginPct}%` : '—'} good={result.metrics.roiOnMarginPct > 0} />
+                                    <Tile label="Capital needed" help="roi-per-year" value={result.metrics.capitalNeeded != null ? `₹${fmt(result.metrics.capitalNeeded)}` : '—'} />
+                                    <Tile label="Return / yr on capital" help="roi-per-year" value={result.metrics.roiPerYearPct != null ? `${result.metrics.roiPerYearPct}%` : '—'} good={result.metrics.roiPerYearPct > 0} bad={result.metrics.roiPerYearPct < 0} />
                                     {(() => {
                                         const ds = (result.trades || []).map(t => t.maxAbsDeltaUnits).filter(v => Number.isFinite(v));
                                         if (!ds.length) return null;
@@ -2405,6 +2505,14 @@ export default function MultiLeg() {
                                         checked={R.consistencyCheck?.at || null}
                                         onDone={() => axios.get(`${API_URL}/multileg/optimize/${autoJob?.jobId || autoState.jobId}`, { timeout: 20000 }).then((r) => setAutoState(r.data)).catch(() => {})} />
                                 )}
+                                {R.pricing && (
+                                    <div className="text-2xs text-fg-4" data-testid="auto-pricing">
+                                        Option prices: {Object.entries(R.pricing).map(([sym, p]) => (
+                                            <span key={sym} className={`mr-2 ${p.source === 'delta-marks' ? 'text-success' : 'text-warning'}`}>
+                                                {sym.replace(/^DELTA:/, '')} — {p.source === 'delta-marks' ? `Delta's real marks (${fmt(p.contracts)} contracts)` : `MODEL (${p.reason || 'no real prices'})`}
+                                            </span>))}
+                                    </div>
+                                )}
                                 {R.consistency?.mode === 'require' && <div className="text-2xs text-fg-5">Ranked with the consistency check on: consistent strategies first, then partly tested, then the rest.</div>}
                                 {measured && (
                                     <div className="flex flex-wrap items-center gap-2 text-2xs text-fg-4">
@@ -2431,18 +2539,35 @@ export default function MultiLeg() {
                                         {ch.robustness && (
                                             <div className={`text-2xs mb-2 px-2 py-1 rounded border ${ch.robustness.robust === true ? 'text-success border-emerald-800/50 bg-emerald-950/20' : ch.robustness.robust === false ? 'text-danger border-red-800/50 bg-red-950/20' : 'text-fg-4 border-line bg-slate-800/30'}`}
                                                 title="Automatic out-of-sample check: how the validation-window metric held up vs the train window.">
-                                                {ch.robustness.robust === true ? '✓ Holds OOS' : ch.robustness.robust === false ? '⚠ Overfit risk' : 'OOS unknown'}
+                                                {ch.robustness.recentOnly ? '⚠ Profitable only lately (training lost)' : ch.robustness.robust === true ? '✓ Holds OOS' : ch.robustness.robust === false ? '⚠ Overfit risk' : 'OOS unknown'}
                                                 {ch.robustness.ratio != null ? ` · val/train ${ch.robustness.ratio}` : ''} — {ch.robustness.note}
                                             </div>
                                         )}
+                                        {ch.full?.pricing?.source === 'delta-marks' && (
+                                            <div className="text-2xs mb-1 text-success" data-testid="champion-real-prices" title="Every leg of every trade was entered, marked and closed at Delta's own MARK price of that option; fills at the mark ∓ the half-spread measured on Delta's books.">
+                                                ● Priced on Delta's real option prices{ch.full.pricing.entriesNoMark ? ` · ${ch.full.pricing.entriesNoMark} entr${ch.full.pricing.entriesNoMark === 1 ? 'y' : 'ies'} refused for want of a price` : ''}
+                                            </div>
+                                        )}
+                                        {ch.realCheck && (ch.realCheck.error
+                                            ? <div className="text-2xs mb-1 text-warning" data-testid="champion-real-check">Real-quote check could not run: {ch.realCheck.error}</div>
+                                            : !ch.realCheck.trades
+                                                ? <div className="text-2xs mb-1 text-fg-5" data-testid="champion-real-check" title={ch.realCheck.source}>{ch.realCheck.label || 'On real prices'}: no trade since {ch.realCheck.since || 'the recorder began'}{ch.realCheck.refused ? ` (${ch.realCheck.refused} ${ch.realCheck.refused === 1 ? 'entry' : 'entries'} live would not make: the book was too wide to send the order)` : ''}{ch.realCheck.skipped ? ` (${ch.realCheck.skipped} could not be replayed: ${Object.entries(ch.realCheck.skippedWhy || {}).map(([k, v]) => `${v} ${k}`).join(', ')})` : ''} — nothing to check yet</div>
+                                                : <div className={`text-2xs mb-1 ${ch.realCheck.realNet > 0 ? 'text-success' : 'text-danger'}`} data-testid="champion-real-check" title={`${ch.realCheck.source}. ${ch.realCheck.skipped} trade(s) could not be replayed${ch.realCheck.skippedWhy ? ` (${Object.entries(ch.realCheck.skippedWhy).map(([k, v]) => `${v} ${k}`).join(', ')})` : ''} and are left out. Checked ${ch.realCheck.asOf}.`}>
+                                                    {ch.realCheck.realNet > 0 ? '✓' : '✗'} {ch.realCheck.label || 'On real prices'} {ch.realCheck.from} → {ch.realCheck.to}: net ₹{fmt(ch.realCheck.realNet)} over {ch.realCheck.trades} trades
+                                                    {' '}({ch.realCheck.realWins} won) vs ₹{fmt(ch.realCheck.modelNet)} modelled{ch.realCheck.premiumRatio != null ? ` — the market paid ${Math.round(100 * ch.realCheck.premiumRatio)}% of the modelled premium` : ''}
+                                                    {ch.realCheck.refused ? <span data-testid="champion-real-check-refused">{` · ${ch.realCheck.refused} more ${ch.realCheck.refused === 1 ? 'entry' : 'entries'} live would not make (the book was too wide to send the order; the model's ₹${fmt(ch.realCheck.refusedModelNet)} on ${ch.realCheck.refused === 1 ? 'that day' : 'those days'} is left out of both nets)`}</span> : null}
+                                                </div>)}
                                         <ConsistencyBadge v={cv} />
                                         <div className="grid grid-cols-3 gap-1 text-2xs mb-2">
                                             <Tile label="Val net" help="oos-validation" value={`₹${fmt(ch.val?.netPnl)}`} good={ch.val?.netPnl > 0} bad={ch.val?.netPnl < 0} />
                                             <Tile label="Train net" value={`₹${fmt(ch.train?.netPnl)}`} good={ch.train?.netPnl > 0} bad={ch.train?.netPnl < 0} />
                                             <Tile label="Full net" value={`₹${fmt(ch.full?.netPnl)}`} good={ch.full?.netPnl > 0} bad={ch.full?.netPnl < 0} />
                                             <Tile label="Val PF" help="oos-validation" value={ch.val?.profitFactor === Infinity ? '∞' : ch.val?.profitFactor ?? '—'} />
-                                            <Tile label="Win%" value={ch.full?.winRate ?? '—'} />
-                                            <Tile label="ROI/margin" help="roi-on-margin" value={ch.full?.roiOnMarginPct != null ? `${ch.full.roiOnMarginPct}%` : '—'} />
+                                            <Tile label="Full win%" value={ch.full?.winRate ?? '—'} />
+                                            {ch.full?.roiPerYearPct != null
+                                                ? <Tile label="Return/yr on capital" help="roi-per-year" value={`${ch.full.roiPerYearPct}%`} good={ch.full.roiPerYearPct > 0} bad={ch.full.roiPerYearPct < 0}
+                                                    title={`Capital needed ₹${fmt(ch.full.capitalNeeded)} (avg margin ₹${fmt(ch.full.avgMargin)} + worst drawdown ₹${fmt(Math.abs(ch.full.maxDrawdown))}) over ${ch.full.years} years · ROI on one trade's margin: ${ch.full.roiOnMarginPct}%`} />
+                                                : <Tile label="ROI/margin" help="roi-on-margin" value={ch.full?.roiOnMarginPct != null ? `${ch.full.roiOnMarginPct}%` : '—'} />}
                                         </div>
                                         {ch.withAi && (
                                             <div className="text-2xs mb-2 p-2 rounded bg-violet-900/20 border border-violet-700/40 text-violet-200">
@@ -2453,6 +2578,8 @@ export default function MultiLeg() {
                                         )}
                                         {ch.signal_params && <div className="text-3xs font-mono text-fg-5 break-all mb-1">signal: {JSON.stringify(ch.signal_params)}</div>}
                                         {ch.structure_params && <div className="text-3xs font-mono text-fg-5 break-all mb-2">structure: {JSON.stringify(ch.structure_params)}</div>}
+                                        <ChampionExpiryCheck champion={ch} rank={i + 1} check={expiryChecks.checks[i + 1]} ask={expiryChecks.asks[i + 1]}
+                                            onRun={expiryChecks.run} deployments={expiryChecks.deployments} deploymentsLoaded={expiryChecks.deploymentsLoaded} />
                                         <button onClick={() => loadChampion(ch)}
                                             className="w-full py-1.5 bg-primary/15 hover:bg-primary/25 border border-primary/40 text-primary-ink rounded text-xs font-semibold">
                                             Load config → Backtest
@@ -2889,6 +3016,14 @@ export default function MultiLeg() {
                                                         </button>
                                                     );
                                                 })()}
+                                                {d.trade_mode === 'LIVE' && d.safetyStop && (
+                                                    <button type="button" onClick={() => setSafetyFor(d)}
+                                                        className={`ml-1 text-3xs px-1.5 py-0.5 rounded border hover:text-fg ${d.safetyStop.enabled ? 'border-line-2 text-fg-3' : 'border-amber-600 text-warning'}`}
+                                                        aria-label={`Fyers safety stop of ${d.name}: ${d.safetyStop.enabled ? 'on' : 'off'} — change`}
+                                                        title={`${safetyStateLine(d.safetyStop)} Click to change.`}>
+                                                        {safetyChipText(d.safetyStop)}
+                                                    </button>
+                                                )}
                                                 <span>{d.entry_mode === 'signal' ? ` · signal: ${d.signal_strategy}` : ' · time entry'}</span>
                                                 {feed && d.entry_mode === 'signal' && !open && (
                                                     <span className={`ml-1 ${feed.ok ? 'text-success' : 'text-warning'}`} title={`Feed: ${feed.note}${feed.bars != null ? ` · ${feed.bars} bars` : ''} · last check ${istTimeSec(feed.at)} IST`}>
@@ -3372,6 +3507,10 @@ export default function MultiLeg() {
 
             {mode === 'compare' && <CompareDeployments />}
 
+            {mode === 'research' && <ResearchTab />}
+
+            {mode === 'calendar' && <CalendarTab />}
+
             {mode === 'results' && (
                 <div className="space-y-4">
                     {/* Filters */}
@@ -3452,6 +3591,10 @@ export default function MultiLeg() {
                         <button onClick={refreshResults} className="ml-auto px-2 py-1 rounded border border-line bg-slate-800 text-xs text-fg-3 hover:text-fg flex items-center gap-1">
                             <RefreshCw className={`w-3 h-3 ${resLoading ? 'animate-spin' : ''}`} /> Refresh
                         </button>
+                        {/* day types: the kind of day each round trip was entered on — page-wide, like the window */}
+                        <div className="basis-full border-t border-line-0 pt-2">
+                            <DayTypeFilter value={resDay} onChange={setResDay} info={resQuery.dayFilter} />
+                        </div>
                     </div>
 
                     {/* one deployment picked: its structure and stops, open now or as it would enter now */}
@@ -3467,6 +3610,9 @@ export default function MultiLeg() {
                                     {' '}— its trades appear here after the first exit.{' '}
                                     <button onClick={() => selectResDeployment('all')} className="underline text-fg-4 hover:text-fg">Show all deployments</button>
                                 </>
+                            ) : dayFilterActive(resDay) ? (
+                                <>No round trip was entered on those kinds of day under this filter.{' '}
+                                    <button onClick={() => setResDay({})} className="underline text-fg-4 hover:text-fg">Every day</button></>
                             ) : resWindow.days === 'range'
                                 ? <>No structure exited in {windowLabel(resWindow)} under this filter.{' '}
                                     <button onClick={() => pickResWindow('all')} className="underline text-fg-4 hover:text-fg">Show all dates</button></>
@@ -3488,6 +3634,7 @@ export default function MultiLeg() {
                                 deploymentId={resFilter.deploymentId}
                                 symbol={resFilter.symbol}
                                 templateFilter={resFilter.template}
+                                dayParams={resDayParams}
                                 templates={templates} />
 
                             {/* Trades table */}
@@ -3614,6 +3761,7 @@ export default function MultiLeg() {
                                                     {/* What it DID while open — MAE/MFE and the gave-back number.
                                                         Renders its own explanation for pre-feature trades. */}
                                                     <TradeStory trade={full} istTime={istTime} />
+                                                    <TradePnlExplain tradeId={full._id} />
                                                     <div className="mb-2"><TradeStopReplay trade={full} istTime={istTime} istDateTime={istDateTime} istSpan={istSpan} /></div>
                                                     {allLegs.length > 0 ? (
                                                         <table className="w-full text-3xs font-mono text-fg-3 [&_th]:px-1.5 [&_td]:px-1.5">
@@ -3674,7 +3822,13 @@ export default function MultiLeg() {
                             {/* How each day went, minute by minute — LAST, after the round-trips (it is the
                                 longest section and split the breakdowns from the trades). Built from the
                                 round-trips' own recorded paths, same filter as the table. */}
-                            <ResultsDayCurves filter={resFilter} since={resWindow.since} until={resWindow.until} />
+                            {/* the analyses of these round trips (user 5-Dec-2026) — each folded, asked only when opened */}
+                            <LossAnatomyPanel params={resInsightParams} />
+                            <PnlExplainPanel params={resInsightParams} />
+                            <FillQualityPanel params={resInsightParams} />
+                            <ReconcilePanel />
+
+                            <ResultsDayCurves filter={resFilterQ} since={resWindow.since} until={resWindow.until} />
                         </>
                     )}
                 </div>

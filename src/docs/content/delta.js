@@ -69,7 +69,8 @@ Without keys it shows how to connect. The keys are set on the server (\`DELTA_AP
             id: 'modelled',
             title: 'What is real and what is modelled',
             md: `- **Real:** contract specifications, live prices, fees, settlement times and (with keys) the account.
-- **Modelled in backtests:** Delta has no history of expired options at 1-minute detail, so the backtester prices options with a [Black-Scholes](glossary#black-scholes) model at recent realised volatility. Results label this. Treat option backtests on Delta as a rough guide, and futures/perpetual backtests as closer to real.`,
+- **Real in multi-leg option backtests too:** Delta keeps a 5-minute **mark price** history for every option it ever listed, expired ones included. This server stores it, and [multi-leg backtests and Auto](multi-leg#delta-options) price every leg from it. The underlying is Delta's spot index, the price the options settle on.
+- **Not real:** a mark is Delta's fair value, not a trade. Fills are the mark plus or minus the median spread measured on Delta's books. When a leg has no stored mark, that entry is skipped and counted on the result. When no marks are stored for the range at all, the run falls back to a [Black-Scholes](glossary#black-scholes) model and says so. That model was measured to overprice Delta's short-dated options by 21–26%.`,
         },
     ],
 };

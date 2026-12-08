@@ -60,7 +60,19 @@ export const HELP = {
         label: "Held for safety stops",
         short: "What the broker holds for the resting stop-loss order on each short leg: its limit price × quantity.",
         detail: "A LIVE structure keeps a safety stop at the broker on every short leg (an SL-LIMIT buy-back at about 3× the entry premium, inside the option's circuit band), so a catastrophe is stopped even if the app is down. Fyers accepts these without a margin check but holds cash for each one — the order's limit price × quantity, plus about ₹20 — for as long as it rests. That comes on top of the margin. The entry check, the Lots dialog and the LIVE capital panel all count it; '(est.)' means the stops are not resting yet and this is what they will take.",
-        gotcha: "On 11-Nov-2026 two LIVE entries fitted the account on margin alone (₹63K to spare); 13 seconds later their four safety stops held ₹2.56L more and the available balance read −₹1.07L. No order was rejected, so nothing alerted. The stops are worth it — a wider stop holds more; turning them off (disaster_stop) holds nothing but leaves the leg unprotected if the app dies.",
+        gotcha: "On 11-Nov-2026 two LIVE entries fitted the account on margin alone (₹63K to spare); 13 seconds later their four safety stops held ₹2.56L more and the available balance read −₹1.07L. No order was rejected, so nothing alerted. A wider stop holds more; turning them off (the 🛡 chip on a LIVE card) holds nothing but leaves the legs unprotected if the app dies.",
+    },
+    "safety-stop": {
+        label: "Fyers safety stop",
+        short: "A stop-loss order resting at Fyers on each sold leg of a LIVE structure, for when the app itself is down.",
+        detail: "The app's own leg stop buys a leg back first while the app runs; this order sits further out (2× or 3× the leg's entry price) and is cancelled when the app closes the leg. It only acts if the app, the server or the feed is down while a leg runs. Fyers holds its limit price × quantity in cash while it rests, on top of the margin. The 🛡 chip on a LIVE card turns it on or off and sets the multiple; off on a LIVE deployment needs its name typed. Switched off with a structure open, its resting stops are cancelled at the next check; switched on, they are placed at the next check.",
+        gotcha: "From 19-Oct to 3-Dec-2026 the app placed 100 of these on LIVE legs and Fyers never filled one: the app's leg stop always bought back first (worst 1.83× the entry). Meanwhile they held ₹1.2L a day on average. On 4-Dec-2026 they were turned off on all three LIVE deployments to free that cash. With them off, close the legs yourself in the Fyers app if the server goes down.",
+    },
+    "expiry-day-times": {
+        label: "Expiry-day entry and square-off",
+        short: "Other entry and square-off times for the day the contract it trades expires. Empty = off: every day uses entry_time and square_off.",
+        detail: "The expiry day is the day the NEAR contract this deployment trades expires, from the shared contract rule (the broker's list when live, the dated exchange record in backtests and replays), so a holiday-moved expiry counts: NIFTY expired on Monday 9-Nov and Monday 23-Nov-2026. On that day the entry window opens at the expiry-day entry and an intraday structure is closed at the expiry-day square-off; every other day keeps its every-day times. Live, backtests, Auto and the timing replay all ask the same rule (backend logic/multileg/dayRules.js). Not applied on Delta, whose contracts expire every day.",
+        gotcha: "Chosen on the 1-Dec-2026 research (10:30 beat 09:20 on 21 expiry days of NIFTY and SENSEX), which was knife-edge day by day. The Research tab re-checks it every week on expiry days it never saw; the timing replay's Expiry-days view shows its own best pair and held-out check. The expiring contract's 15:00 close still applies whatever the square-off.",
     },
     "tp-level": {
         label: "TP level",
@@ -456,7 +468,13 @@ export const HELP = {
         label: "ROI on margin",
         short: "Total profit as a percentage of the average capital it tied up.",
         detail: "Net P&L over the whole test divided by the average per-trade margin, as a percent. It is the fairest single way to compare a small defined-risk spread against a big margin-hungry short strangle, because raw rupee P&L rewards whichever one simply used more capital.",
-        gotcha: "It is not annualised and not compounded — a 40% figure over a 45-day test is not a 40% yearly return.",
+        gotcha: "It is not annualised and not compounded — a 40% figure over a 45-day test is not a 40% yearly return. Over a long test it adds up every trade's profit on the SAME margin, so it grows with the length of the test: three years of daily Delta trades on 1% margin read 3,800%. For the money you actually need, read 'Return / yr on capital'.",
+    },
+    "roi-per-year": {
+        label: "Return / yr on capital",
+        short: "Net profit per year as a percentage of the money one lot really needed: average margin plus the worst drawdown.",
+        detail: "Capital needed = the average margin a trade blocked + the deepest peak-to-trough fall of the equity curve: an account that size would have carried one lot through the test's worst stretch without topping up. Return / yr = net P&L ÷ years tested ÷ that capital. Simple, not compounded. On NSE and MCX the drawdown is usually a fraction of the margin, so this sits a little under ROI on margin per year; on Delta (1% isolated margin, up to 100× leverage) the drawdown is several times the margin, and this is the figure to read.",
+        gotcha: "Still a backtest figure: on modelled option prices it inherits the model's optimism (see the result's caveats). A longer losing streak than the test saw needs more capital than shown.",
     },
     "avg-win-loss": {
         label: "Avg Win / Avg Loss",

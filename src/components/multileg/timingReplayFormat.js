@@ -59,11 +59,11 @@ export function daysPricesLine(p) {
  * The builder link for one pair: the deployment opened for editing with this entry and exit time, backtested
  * next to its own settings over the days the replay covered (MultiLeg.jsx openEditFromLink; parseTry).
  */
-export function timingTryLink(deploymentId, res, cell, label) {
+export function timingTryLink(deploymentId, res, cell, label, dayRule = null) {
     const cur = res?.picks?.current || null;
     const days = (res?.perTrade || []).map((t) => t.day || istDay(t.entryAt)).filter(Boolean).sort();
     const info = {
-        kind: 'timing', timing: { entry: cell.entry, exit: cell.exit }, label,
+        kind: 'timing', timing: { entry: cell.entry, exit: cell.exit, ...(dayRule === 'expiry' ? { dayRule: 'expiry' } : {}) }, label,
         from: days[0] || null, source: 'archive',
         whatIf: { trades: res.trades, net: cell.net, worst: cell.worst, currentNet: cur ? cur.net : null, currentWorst: cur ? cur.worst : null },
     };
@@ -78,3 +78,43 @@ export function betterWorseText(perTrade) {
     const total = xs.reduce((a, t) => a + t.bestVsCurrent, 0);
     return `${signed(total)} in all: better on ${better}, worse on ${worse} and the same on ${xs.length - better - worse} of ${xs.length} days`;
 }
+
+// ── day-type views (user, 5-Dec-2026: "a day-type switch on the timing grid … each with its own best pair and
+// held-out check") ─────────────────────────────────────────────────────────────────────────────────────────
+
+/** The day kinds each view sums over — the server's VIEWS (backend logic/services/timingWhatIf.js). */
+export const VIEW_KINDS = Object.freeze({ all: null, expiry: ['expiry'], preExpiry: ['preExpiry'], other: ['preExpiry', 'other'] });
+
+/**
+ * What "Backtest & update" sets from a view: the every-day times (all days; not-expiry days), the expiry-day
+ * times (expiry days), or nothing (the day before expiry has no setting of its own: a view only).
+ */
+export const viewSetting = (key) => (key === 'expiry' ? 'expiry' : key === 'preExpiry' ? null : 'every-day');
+
+/**
+ * The grid seen on one kind of day: the view's own rows, picks and held-out check, and only its days in the
+ * per-day list. Each day's best side is the view's best (the server's best of that day's kind) — when the two
+ * differ (a day before expiry under the not-expiry best) that side is left empty, never swapped for another pair.
+ */
+export function viewResult(res, key = 'all') {
+    if (!res || !key || key === 'all' || !Array.isArray(res.views)) return res;
+    const v = res.views.find((x) => x.key === key);
+    if (!v) return res;
+    const kinds = VIEW_KINDS[key] || [];
+    const best = v.picks?.best || null;
+    const perTrade = (res.perTrade || []).filter((t) => kinds.includes(t.dayKind)).map((t) => {
+        const b = t.bestOfKind && sameTiming(t.bestOfKind, best) ? t.bestOfKind : null;
+        const diff = b && t.current && b.net != null && t.current.net != null ? b.net - t.current.net : null;
+        return { ...t, best: b, bestVsCurrent: diff };
+    });
+    return { ...res, rows: v.rows || [], picks: v.picks || {}, holdout: v.holdout || null, trades: v.replayed ?? v.days, current: v.current || res.current, perTrade, view: v };
+}
+
+/** "Expiry days (12)" — a view's name with its day count. */
+export function viewLabel(v, dayKinds = null) {
+    if (!v) return '';
+    const n = v.days != null ? v.days : null;
+    const unknown = v.key === 'all' && dayKinds && dayKinds.unknown ? ` · ${dayKinds.unknown} unknown kind` : '';
+    return `${v.label}${n != null ? ` (${n}${unknown})` : ''}`;
+}
+

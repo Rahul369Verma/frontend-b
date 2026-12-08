@@ -297,7 +297,7 @@ function marginText(r) {
 }
 
 /** Everything behind the row: the checklist, the figures, and where the profit came from. */
-function RowDetail({ r, windowed, wide }) {
+function RowDetail({ r, windowed, wide, dayFilter = null }) {
     const rd = r.readiness;
     const evidence = (rd?.checks || []).filter(c => c.group === 'evidence');
     const quality = (rd?.checks || []).filter(c => c.group === 'quality');
@@ -317,7 +317,14 @@ function RowDetail({ r, windowed, wide }) {
         <div className={`grid gap-4 ${wide ? 'grid-cols-2' : 'grid-cols-1'}`} data-testid={`detail-${r.deploymentId || r.name}`}>
             <section className="min-w-0 space-y-2">
                 <h4 className="text-xs font-semibold text-fg-2">{readinessSentence(rd)}</h4>
-                {windowed && <p className="text-3xs text-warning">Judged on the trades in this date window. The Go-Live page judges the whole paper record.</p>}
+                {windowed && (
+                    <p className="text-3xs text-warning">
+                        {dayFilter
+                            ? <>Judged only on the trades in this window entered on the chosen day types ({dayFilter.describe || 'filtered'}: {dayFilter.matched} of {dayFilter.of} round trips).</>
+                            : <>Judged on the trades in this date window.</>}
+                        {' '}The Go-Live page judges the whole paper record.
+                    </p>
+                )}
                 <h5 className="text-2xs font-semibold text-fg-4 uppercase tracking-wide">Go-live evidence — the Go-Live page's own checks</h5>
                 <Checklist checks={evidence} />
                 <h5 className="text-2xs font-semibold text-fg-4 uppercase tracking-wide pt-1">Quality</h5>
@@ -608,7 +615,7 @@ export default function StrategyScorecard({ sc, templates = [], single = false }
                                                     {visible.map(c => <Cell key={c.k} k={c.k} r={r} ctx={ctx} />)}
                                                 </tr>
                                                 {open && (
-                                                    <tr className="bg-slate-900/30"><td colSpan={span} className="px-3 py-3"><RowDetail r={r} windowed={data.windowed} wide={rem == null || rem >= 70} /></td></tr>
+                                                    <tr className="bg-slate-900/30"><td colSpan={span} className="px-3 py-3"><RowDetail r={r} windowed={data.windowed} dayFilter={data.dayFilter} wide={rem == null || rem >= 70} /></td></tr>
                                                 )}
                                             </React.Fragment>
                                         );
@@ -645,7 +652,7 @@ export default function StrategyScorecard({ sc, templates = [], single = false }
                                             <div><dt className="text-fg-5">Open MTM</dt><dd className={`text-xs ${r.open ? pnlTone(r.open.mtmNet) : 'text-fg-5'}`}>{r.open ? rup(r.open.mtmNet) : '—'}</dd></div>
                                         </dl>
                                         <div className="mt-2"><Spark curve={r.curve} width={180} height={28} color={ct.mark.equity} zero={ct.axis} /></div>
-                                        {open && <div className="mt-3 border-t border-line pt-3"><RowDetail r={r} windowed={data.windowed} wide={false} /></div>}
+                                        {open && <div className="mt-3 border-t border-line pt-3"><RowDetail r={r} windowed={data.windowed} dayFilter={data.dayFilter} wide={false} /></div>}
                                     </article>
                                 );
                             })}
