@@ -12,7 +12,7 @@ export const hhmm = (v) => tokIstTime(v, { seconds: false });
 const REASONS = {
     LEG_SL: 'leg stop', LEG_SL_FLATTEN: 'every short leg stopped', SL_STRUCT: 'structure stop', MAX_LOSS: 'rupee stop',
     TP_STRUCT: 'profit target', SIGNAL_REVERSE: 'signal reversed', SIGNAL_THESIS: 'signal thesis broke',
-    SQUARE_OFF: 'square-off', EXPIRY_DAY: 'expiry-day close', DTE_EXIT: 'days-to-expiry exit',
+    SQUARE_OFF: 'square-off', EXPIRY_DAY: 'expiry-day close', BROKER_CUTOFF: 'broker carry cutoff (MCX)', DTE_EXIT: 'days-to-expiry exit',
     HOLD_CAP: 'hold cap', HOLD_CAP_EXPIRY: 'hold cap (expiry)', EXPIRY_SETTLED: 'settled at expiry',
     END_OF_DATA: 'end of recorded data', SQUARE_OFF_NO_SNAPSHOT: 'square-off (last recorded minute)',
 };

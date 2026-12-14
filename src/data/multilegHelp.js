@@ -297,9 +297,9 @@ export const HELP = {
         gotcha: "It is a hard clock rule, not a profit decision — a winning intraday structure gets closed at the bell regardless.",
     },
     "exit-expiry": {
-        label: "EXPIRY_DAY / EXPIRY_SETTLED",
+        label: "EXPIRY_DAY / BROKER_CUTOFF / EXPIRY_SETTLED",
         short: "Closed on the expiry date rather than being left to settle.",
-        detail: "If any leg expires today, the structure is closed at 15:00 IST (EXPIRY_DAY) — live, paper and backtests all follow this one rule. EXPIRY_SETTLED is the fallback: the 15:00 close was missed (engine down, no quotes, or a backtest with no data at/after 15:00), so the expired legs are valued at their intrinsic worth against the spot. Both exist so a structure never disappears into physical settlement with an unknown result.",
+        detail: "If any leg expires today, the structure is closed at 15:00 IST (EXPIRY_DAY) — live, paper and backtests all follow this one rule. On MCX the expiry-day close is 23:00, and a POSITIONAL MCX structure leaves earlier, at 21:00 on the trading day before expiry (BROKER_CUTOFF): the broker blocks carrying MCX options into expiry, because an in-the-money MCX option turns into a futures position. EXPIRY_SETTLED is the fallback: the close was missed (engine down, no quotes, or a backtest with no data at/after it), so the expired legs are valued at their intrinsic worth against the spot (on MCX, against the future the series is written on). Both exist so a structure never disappears into physical settlement with an unknown result.",
         gotcha: "Backtests saved before 16-Oct-2026 never closed at 15:00 on expiry day and called the settlement EXPIRY_SETTLE — re-run them to compare with live results.",
     },
     "exit-signal-reverse": {

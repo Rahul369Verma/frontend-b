@@ -22,7 +22,7 @@ import { ConsistencyBadge, MarketMix, ConsistencyCheckBar } from '../components/
 import { orderRows, verdictFor } from '../components/multileg/consistencyFormat.js';
 import ChampionEvidence from '../components/multileg/ChampionEvidence.jsx';
 import { ROUTES } from '../config/routes.js';
-import { riskOpenMin, riskCloseMin } from '../config/marketSession.js';
+import { riskOpenMin, riskCloseMin, exchangeOf as sessionExchangeOf } from '../config/marketSession.js';
 import { HELP } from '../data/multilegHelp';
 import { useChartTheme } from '../theme/chartTheme.js';
 import { pollInterval } from '../hooks/usePolling.js';
@@ -102,7 +102,7 @@ const MCX_SYMBOLS = [
     { v: 'MCX:SILVERM', label: 'Silver mini · MCX', spot: 169800, venue: 'MCX' },
 ];
 const isMcxSym = (s) => String(s || '').toUpperCase().startsWith('MCX:');
-const MCX_NOTE = 'MCX options are research-only: option series and expiries come from MCX\'s own calendar (natural gas options from Feb-2022, the minis from 2024 — earlier days have no options and are skipped), MCX charges and session (to 23:00 for intraday), but option PRICES are MODELLED from the continuous futures candles (Black-76) — the broker keeps no history for expired options. Spreads are the ones measured on the MCX recorder\'s real quotes (Gold 1-kg ~1.25%, Crude ~0.12% of premium), and each Auto champion is replayed on those recorded quotes (from 18-Nov-2026) — its card shows the result. Lot and strike step are the configured ones; margin is an estimate. Paper/live trading of MCX structures is not built yet.';
+const MCX_NOTE = 'MCX options are research-only: option series and expiries come from MCX\'s own calendar (natural gas options from Feb-2022, the minis from 2024 — earlier days have no options and are skipped), MCX charges and session (to 23:00 for intraday), but option PRICES are MODELLED from the continuous futures candles (Black-76) — the broker keeps no history for expired options. Spreads are the ones measured on the MCX recorder\'s real quotes (Gold 1-kg ~1.25%, Crude ~0.12% of premium), and each Auto champion is replayed on those recorded quotes (from 18-Nov-2026) — its card shows the result. Lot and strike step are the configured ones; margin is an estimate. PAPER trading works (14-Dec-2026): legs are named from the series, priced off the future that series is written on, and closed at 23:00 on expiry day — a positional structure by 21:00 the trading day before expiry (the broker blocks carrying MCX options into expiry). LIVE is blocked by the go-live gate.';
 const researchNoteFor = (s) => (isDeltaSym(s) ? DELTA_NOTE : isMcxSym(s) ? MCX_NOTE : null);
 
 const FALLBACK_SYMBOLS = [
@@ -2865,7 +2865,7 @@ export default function MultiLeg() {
                                     if (P.use_signal_exit) exitBits.push('early-exit');
                                     if (P.square_off) exitBits.push(depTpl && !depTpl.intraday ? `sq-off ${P.square_off} (entry window only)` : `sq-off ${P.square_off}`);
                                     // the "if nothing moves" close date — knowable at entry, so show it
-                                    const proj = open ? projectExit(pos, P, expiry, { intraday: !!depTpl?.intraday }) : null;
+                                    const proj = open ? projectExit(pos, P, expiry, { intraday: !!depTpl?.intraday, exchange: sessionExchangeOf(d.symbol) }) : null;
                                     const heldSessions = open ? sessionsBetween(new Date(pos.entryAt).getTime(), Date.now()) : null;
                                     // per-unit → ₹ multiplier = lotSize×lots. Prefer the engine's own
                                     // ratio (lastMtmRupees/lastMtm), which is correct even after a broker
@@ -4158,18 +4158,27 @@ function sessionsBetween(aMs, bMs) {
 // to the following day.
 const SESSION_OPEN_MIN = riskOpenMin('NSE') + 1;   // isSessionOpen() lower bound, IST
 const SESSION_CLOSE_MIN = riskCloseMin('NSE');
-function nextTickAfter(ms) {
+// the venue's own session: MCX trades 09:00–23:55 (backend isSessionOpen); NSE/BSE as before
+function nextTickAfter(ms, exchange = 'NSE') {
     if (!Number.isFinite(ms)) return null;
+    const openMin = exchange === 'MCX' ? riskOpenMin('MCX') + 1 : SESSION_OPEN_MIN;
+    const closeMin = exchange === 'MCX' ? riskCloseMin('MCX') : SESSION_CLOSE_MIN;
     let t = ms;
     for (let guard = 0; guard < 10; guard++) {
         const dow = istDow(t), mins = Math.floor((t - istMidnight(t)) / 60000);
         if (dow === 0 || dow === 6) { t = istMidnight(t) + 86400e3; continue; }   // weekend → next day 00:00
-        if (mins < SESSION_OPEN_MIN) return istMidnight(t) + SESSION_OPEN_MIN * 60000;
-        if (mins > SESSION_CLOSE_MIN) { t = istMidnight(t) + 86400e3; continue; } // after close → next day
+        if (mins < openMin) return istMidnight(t) + openMin * 60000;
+        if (mins > closeMin) { t = istMidnight(t) + 86400e3; continue; } // after close → next day
         return t;
     }
     return t;
 }
+/** The weekday before an ISO date (the card's estimate of "the trading day before expiry" — holidays not known here). */
+const weekdayBefore = (iso) => {
+    let t = new Date(iso + 'T12:00:00+05:30').getTime() - 86400e3;
+    for (let g = 0; g < 5 && (istDow(t) === 0 || istDow(t) === 6); g++) t -= 86400e3;
+    return new Date(t + 330 * 60e3).toISOString().slice(0, 10);
+};
 /**
  * When will this structure close if NOTHING moves? Mirrors the time-based exits
  * in exits.js `_monitor` (hold_days / dte_exit / expiry-day 15:00 / square_off)
@@ -4177,7 +4186,7 @@ function nextTickAfter(ms) {
  * close it sooner; this is the "no further price action" deadline, which is
  * knowable the moment we enter and so should never be a mystery on the card.
  */
-function projectExit(pos, P, expiry, { intraday = false } = {}) {
+function projectExit(pos, P, expiry, { intraday = false, exchange = 'NSE' } = {}) {
     if (!pos?.entryAt) return null;
     const entry = new Date(pos.entryAt).getTime();
     if (!Number.isFinite(entry)) return null;
@@ -4203,7 +4212,13 @@ function projectExit(pos, P, expiry, { intraday = false } = {}) {
         } else if (P.dte_exit != null) {
             noops.push(`DTE≤${P.dte_exit} can never fire — DTE reaches 0 only at 15:30, but the expiry-day close is 15:00`);
         }
-        cands.push({ at: new Date(expiry + 'T15:00:00+05:30').getTime(), rule: 'EXPIRY_DAY', why: 'expiry-day 15:00' });
+        // the venue's expiry-day close (exitRules: MCX 23:00, else 15:00); a POSITIONAL MCX structure leaves earlier,
+        // at the broker's carry cutoff — 21:00 the trading day before expiry (src/domain/mcx/brokerRules.js)
+        const expiryClose = exchange === 'MCX' ? '23:00' : '15:00';
+        cands.push({ at: new Date(`${expiry}T${expiryClose}:00+05:30`).getTime(), rule: 'EXPIRY_DAY', why: `expiry-day ${expiryClose}` });
+        if (exchange === 'MCX' && !intraday) {
+            cands.push({ at: new Date(`${weekdayBefore(expiry)}T21:00:00+05:30`).getTime(), rule: 'BROKER_CUTOFF', why: 'broker carry cutoff (21:00 the trading day before expiry)' });
+        }
         // clamp_hold_to_expiry (opt-in): the hold ends at the square-off on the
         // day BEFORE expiry instead of riding into the expiry-day 15:00 close.
         if (P.clamp_hold_to_expiry === true && !intraday && sqMins != null) {
@@ -4225,7 +4240,7 @@ function projectExit(pos, P, expiry, { intraday = false } = {}) {
     const valid = cands.filter(c => Number.isFinite(c.at));
     if (!valid.length) return noops.length ? { none: true, noops } : null;
     const win = valid.reduce((a, b) => (b.at < a.at ? b : a));
-    const fires = nextTickAfter(win.at);
+    const fires = nextTickAfter(win.at, exchange);
     // "overdue" = the DEADLINE has passed, even though the engine cannot act
     // until the next tick. That gap is exactly what a weekend creates, and it
     // is the state a trader most needs flagged: the close is already decided.

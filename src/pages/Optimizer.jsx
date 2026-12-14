@@ -20,7 +20,7 @@ import ProgressGrid from '../components/optimizer/ProgressGrid';
 import CrossIndexResults from '../components/optimizer/CrossIndexResults';
 import RecentRuns from '../components/optimizer/RecentRuns';
 import { useConfirm } from '../components/confirmContext.js';
-import { INDEX_SYMBOLS, PRESETS, plannedBacktests, defaultK, nameOf } from '../components/optimizer/crossIndex';
+import { INDEX_SYMBOLS, COMMODITIES, COMMODITY_SYMBOLS, PRESETS, plannedBacktests, defaultK, nameOf } from '../components/optimizer/crossIndex';
 import DocLink from '../components/DocLink.jsx';
 import MemberBuilder from '../components/combiner/MemberBuilder.jsx';
 import CombinerCrownPanel, { CombinerGates } from '../components/optimizer/CombinerGatesPanel.jsx';
@@ -186,6 +186,8 @@ export default function Optimizer() {
   // One symbol = today's page; two or more indexes = a multi-index run.
   const symbols = (Array.isArray(config.symbols) && config.symbols.length ? config.symbols : [config.symbol]).filter(Boolean);
   const isMulti = symbols.length > 1;
+  // an MCX commodity is picked: the chips offer the commodity basket instead of the indexes
+  const isMcxPick = String(config.symbol || '').startsWith('MCX:');
   const preset = PRESETS[config.preset] ? config.preset : 'quick';
   const budget = config.budget && Number(config.budget.d1) > 0 ? config.budget : PRESETS[preset];
 
@@ -653,7 +655,11 @@ export default function Optimizer() {
     setConfig(c => {
       const multiNow = list.length > 1;
       const out = { ...c, symbols: list, symbol: list[0], lot_size: instrumentConfig[list[0]]?.lotSize || c.lot_size };
-      if (multiNow) {
+      if (multiNow && String(list[0]).startsWith('MCX:')) {
+        // a commodity basket reads the continuous front-month future (the server's one MCX source)
+        out.dataSource = 'SPOT';
+        out.oos_enabled = true;
+      } else if (multiNow) {
         if (!['ARCHIVE_SPOT', 'SPOT'].includes(c.dataSource)) out.dataSource = 'ARCHIVE_SPOT';
         out.oos_enabled = true;
         out.backtest_mode = 'Simulated Premium';
@@ -939,7 +945,7 @@ export default function Optimizer() {
               )}
               <p className="text-2xs text-fg-5 mt-1">
                 {isMulti
-                  ? `Every selected strategy is tried on all ${symbols.length} indexes with the same settings, then ranked by how many indexes it holds up on.`
+                  ? `Every selected strategy is tried on all ${symbols.length} ${isMcxPick ? 'commodities' : 'indexes'} with the same settings, then ranked by how many it holds up on.`
                   : `Each selected strategy is optimized separately (${config.iterations || 0} iterations each) on this symbol, then ranked to find the best.`}
               </p>
               {selectedStrategies.includes('signal_combiner') && (
@@ -989,7 +995,10 @@ export default function Optimizer() {
             )}
 
             {!isDeltaSymbol(config.symbol) && <IndexChips
-              selected={symbols.filter(s => INDEX_SYMBOLS.includes(s))}
+              items={isMcxPick ? COMMODITIES : undefined}
+              label={isMcxPick ? 'Commodities (MCX futures)' : 'Indexes'}
+              noun={isMcxPick ? 'commodities' : 'indexes'}
+              selected={symbols.filter(s => (isMcxPick ? COMMODITY_SYMBOLS : INDEX_SYMBOLS).includes(s))}
               onChange={setSymbols}
               badges={dataCheckResult ? Object.fromEntries(Object.entries(dataCheckResult.symbols || {}).map(([sym, v]) => [sym, {
                 ok: !!v.eligible, text: v.eligible ? `✓ ${v.days}d` : `⚠ ${v.days ?? 0}d`, title: v.eligible ? `${v.days} sessions, data OK` : (v.reasons || []).join('; '),

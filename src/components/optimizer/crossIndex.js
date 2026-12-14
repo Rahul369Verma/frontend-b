@@ -12,6 +12,19 @@ export const INDEXES = [
   { symbol: 'BSE:BANKEX-INDEX', name: 'BANKEX' },
 ];
 export const INDEX_SYMBOLS = INDEXES.map(i => i.symbol);
+// MCX commodity baskets (14-Dec-2026): the same pooled run over the continuous front-month futures. A mini is the
+// same market as its big contract (the server's clusters say so on the result).
+export const COMMODITIES = [
+  { symbol: 'MCX:GOLDM', name: 'GOLDM' }, { symbol: 'MCX:GOLD', name: 'GOLD' },
+  { symbol: 'MCX:SILVERM', name: 'SILVERM' }, { symbol: 'MCX:SILVER', name: 'SILVER' },
+  { symbol: 'MCX:CRUDEOILM', name: 'CRUDEOILM' }, { symbol: 'MCX:CRUDEOIL', name: 'CRUDEOIL' },
+  { symbol: 'MCX:NATGASMINI', name: 'NATGASMINI' }, { symbol: 'MCX:NATURALGAS', name: 'NATURALGAS' },
+  { symbol: 'MCX:COPPER', name: 'COPPER' }, { symbol: 'MCX:ZINC', name: 'ZINC' },
+  { symbol: 'MCX:ALUMINIUM', name: 'ALUMINIUM' }, { symbol: 'MCX:LEAD', name: 'LEAD' }, { symbol: 'MCX:NICKEL', name: 'NICKEL' },
+];
+export const COMMODITY_SYMBOLS = COMMODITIES.map(i => i.symbol);
+/** At most this many symbols in one pooled run (server: pooledRun). */
+export const MAX_POOLED_SYMBOLS = 6;
 export const nameOf = (symbol) => INDEXES.find(i => i.symbol === symbol)?.name || String(symbol || '').replace(/^.*:/, '').replace('-INDEX', '');
 
 // Mirrors the server presets (pooledRun.PRESETS) for the estimate shown before Start.
