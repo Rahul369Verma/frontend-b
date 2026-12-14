@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import {
-    LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, BarChart, Bar, ReferenceLine, Cell, LabelList,
+    XAxis, YAxis, CartesianGrid, Tooltip, BarChart, Bar, Cell, LabelList,
 } from 'recharts';
 import ZoomableChart from '../components/charts/ZoomableChart';
 import {
@@ -16,9 +16,10 @@ import { StatRow, StatTile, Tabs, PageHeader, Chip, ModeChip } from '../componen
 import { ROUTES, strategyDetailHref } from '../config/routes.js';
 import { riskOpenMin, riskCloseMin } from '../config/marketSession.js';
 import { API_URL } from '../config/api.js';
-import { inr, istDateTime, rupeeTick } from '../components/viz/tokens';
+import { inr, istDateTime } from '../components/viz/tokens';
 import TradePathChart from '../components/viz/TradePathChart';
 import DayEquityCurves from '../components/viz/DayEquityCurves';
+import EquityChart from '../components/viz/EquityChart.jsx';
 import {
     normalizeSingleLegTrade, buildDayCurves, istDayStartMs, istDayOf, singleLegVoidReason,
 } from '../utils/dayCurves';
@@ -369,6 +370,7 @@ export default function StrategyDetail() {
                 idx: i + 1,
                 date: new Date(t.exitTime || t.timestamp).toISOString(),
                 pnl:  Number(tradePnl(t).toFixed(2)),
+                net:  Number(tradePnl(t).toFixed(2)),
                 cum:  Number(cum.toFixed(2)),
             };
         });
@@ -644,39 +646,13 @@ function KpiStrip({ kpis, openCount }) {
 
 // ── Equity Curve View ──────────────────────────────────────────────────────
 function EquityCurveView({ data }) {
-    // Recharts axis/grid/tooltip colours are SVG attributes and plain style
-    // objects — they cannot be var(), so they are resolved per theme here.
-    const ct = useChartTheme();
     if (!data.length) return <div className="text-fg-5">No data.</div>;
     return (
         <div>
             <h2 className="text-base font-semibold text-fg-2 mb-3 flex items-center gap-2">Cumulative P&L <DocLink to="strategy-detail#tabs" /></h2>
-            <ZoomableChart data={data} height={420} title="Cumulative P&L">
-                <LineChart margin={{ top: 10, right: 20, bottom: 10, left: 10 }}>
-                    <CartesianGrid stroke={ct.grid} strokeDasharray="3 3" />
-                    <XAxis
-                        dataKey="idx"
-                        stroke={ct.axis}
-                        tick={{ fontSize: ct.type['2xs'], fill: ct.text.secondary }}
-                        label={{ value: 'Trade #', position: 'insideBottom', offset: -5, fill: ct.text.secondary, fontSize: ct.type['2xs'] }}
-                    />
-                    <YAxis
-                        stroke={ct.axis}
-                        tick={{ fontSize: ct.type['2xs'], fill: ct.text.secondary }}
-                        tickFormatter={rupeeTick}
-                    />
-                    <Tooltip
-                        contentStyle={ct.tooltipStyle({ fontSize: ct.type['xs'] })}
-                        formatter={(v, name) => [fmtINR(v), name === 'cum' ? 'Cumulative' : 'Trade P&L']}
-                        labelFormatter={(idx) => `Trade #${idx} · ${istDateTime(data[idx - 1]?.date)}`}
-                    />
-                    <ReferenceLine y={0} stroke={ct.axis} strokeDasharray="3 3" />
-                    <Line type="monotone" dataKey="cum" stroke={ct.categorical[0]} strokeWidth={2} dot={false} name="cum" />
-                </LineChart>
-            </ZoomableChart>
-            <div className="text-xs text-fg-5 mt-2">
-                Each point = one trade exit. Line = cumulative realised P&L. The 0-line is the break-even threshold.
-            </div>
+            <EquityChart rows={data} unit="trade" storageKey="strategy-detail" height={420} title="Cumulative P&L"
+                totalLabel="cumulative" tipLabel={(r) => `Trade #${r.i} · ${istDateTime(r.date)}`}
+                note="The 0-line is the break-even threshold." />
         </div>
     );
 }

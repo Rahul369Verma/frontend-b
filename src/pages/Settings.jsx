@@ -211,6 +211,35 @@ export default function Settings() {
                         />
                      </div>
                 </div>
+                <div className="p-4 bg-slate-900/50 rounded-lg border border-line flex items-center justify-between">
+                     <div>
+                        <h3 className="text-fg font-medium">Max trades per day <DocLink to="settings#risk-limits" /></h3>
+                        <p className="text-sm text-fg-4">New single-leg entries allowed per day across all deployments, PAPER included. 0 = no cap.</p>
+                     </div>
+                     <input
+                        type="number"
+                        min="0"
+                        step="1"
+                        value={config?.max_trades_per_day ?? 0}
+                        onChange={(e) => setConfig(prev => ({ ...prev, max_trades_per_day: Math.max(0, Math.floor(Number(e.target.value) || 0)) }))}
+                        onBlur={async (e) => {
+                           const newVal = Math.max(0, Math.floor(Number(e.target.value) || 0));
+                           try {
+                              const r = await axios.post(`${API_URL}/settings`, { max_trades_per_day: newVal });
+                              // Show what the server SAVED: a server without the field in its schema drops it silently.
+                              const saved = Number(r.data?.settings?.max_trades_per_day ?? NaN);
+                              if (saved !== newVal) {
+                                 setMessage({ type: 'error', text: `The server did not save Max trades per day (it still has ${Number.isFinite(saved) ? saved : 'nothing'}). Update the backend.` });
+                                 return;
+                              }
+                              setMessage({ type: 'success', text: newVal > 0 ? `Max trades per day set to ${newVal}` : 'Max trades per day: no cap' });
+                           } catch {
+                              setMessage({ type: 'error', text: 'Failed to update Max trades per day' });
+                           }
+                        }}
+                        className="w-28 bg-slate-800 text-fg border border-line-2 rounded px-3 py-2 focus:outline-none focus:border-primary text-right"
+                     />
+                </div>
               </div>
 
               <hr className="border-line" />

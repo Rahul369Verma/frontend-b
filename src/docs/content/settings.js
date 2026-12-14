@@ -25,6 +25,10 @@ Options are always bought and sold as options; this only changes what the strate
 - A halt set by this limit **lifts by itself at the start of the next trading day**.
 - A halt you set yourself (the kill switch) does **not** lift by itself — you must resume it.
 - Set it to the most you are willing to lose in one day. Too small and one bad morning stops trading; too large and it protects nothing.
+- The loss it counts is the **single-option** deployments' loss, **PAPER trades included**. The halt it sets still blocks multi-leg entries, so many PAPER single-option strategies can stop LIVE multi-leg books from entering. On 13-Dec-2026, with 32 PAPER single-option deployments, it was raised to ₹1 crore (effectively off).
+- Setting it to 0 does **not** turn it off: the engine then uses ₹2,000. Use a very large number instead.
+
+**Max trades per day** caps new single-option entries per day, across all deployments, PAPER included. **0 = no cap.** Multi-leg deployments do not count toward it.
 
 > **Note:** Each deployment can also have its own limits; this one covers the whole account. Account-wide exposure limits (premium at risk, short volatility) live on [Portfolio Risk → Limits](risk#limits).`,
         },

@@ -15,51 +15,38 @@
  */
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
-import { ComposedChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine } from 'recharts';
 import { API_URL } from '../../config/api.js';
-import ZoomableChart from '../charts/ZoomableChart';
-import { useChartTheme } from '../../theme/chartTheme.js';
+import EquityChart from '../viz/EquityChart.jsx';
 import { StatusBadge, Chip, Segmented, Spinner, DataTable, Placeholder } from '../viz/primitives';
-import { inr, istDateTime, pnlTone, rupeeTick } from '../viz/tokens.js';
+import { inr, istDateTime, pnlTone } from '../viz/tokens.js';
 import { usePolling } from '../../hooks/usePolling.js';
 import useRemWidth from '../../hooks/useRemWidth.js';
 import DocLink from '../DocLink.jsx';
 import { RANGE_OPTIONS, verdictLevel, decidedCount, modeLabel, nNet, notFollowedTitle, ghostAiSummary } from './directionGateHistoryFormat.js';
 
-function ValueTooltip({ active, payload, ct }) {
-    if (!active || !Array.isArray(payload) || !payload.length) return null;
-    const r = payload[0]?.payload;
-    if (!r) return null;
+/** The tooltip body for one day (inside EquityChart's tooltip box). */
+function ValueTipBody({ row: r }) {
     return (
-        <div className="px-2 py-1 space-y-0.5" style={ct.tooltipStyle({ fontSize: ct.type['3xs'] })}>
+        <>
             <div className="font-semibold">{r.day} · {modeLabel(r.modes)}</div>
             <div>that day {inr(r.value, { sign: true })}</div>
             <div>cumulative {inr(r.cumulative, { sign: true })}</div>
             {r.wouldBlock.n > 0 && <div>would-block {nNet(r.wouldBlock)}</div>}
             {r.ghosts.n > 0 && <div>ghosts {nNet(r.ghosts)}</div>}
             {r.knockOn.n > 0 && <div>knock-on {nNet(r.knockOn)}</div>}
-        </div>
+        </>
     );
 }
 
 function ValueChart({ rows }) {
-    const ct = useChartTheme();
+    // that day's value is the point's own result: a dot's colour, a bar
+    const points = useMemo(() => rows.map((r) => ({ ...r, net: r.value })), [rows]);
     if (rows.length < 2) return null;
     return (
         <div data-testid="gate-value-chart">
             <p className="text-2xs uppercase tracking-wide text-fg-5 mb-1">Gate value, cumulative (above 0 = the gate made money)</p>
-            <ZoomableChart data={rows} height={180} controls={rows.length > 12}>
-                <ComposedChart margin={{ top: 6, right: 8, bottom: 0, left: 0 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke={ct.gridSoft} />
-                    <XAxis dataKey="day" tick={{ fontSize: ct.type['5xs'], fill: ct.text.secondary }} minTickGap={34} />
-                    <YAxis width={56} tick={{ fontSize: ct.type['5xs'], fill: ct.text.secondary }} tickFormatter={rupeeTick} />
-                    <Tooltip cursor={{ stroke: ct.mark.live, strokeDasharray: '3 3' }} content={<ValueTooltip ct={ct} />} />
-                    <ReferenceLine y={0} stroke={ct.axis} ifOverflow="extendDomain" />
-                    <Line type="monotone" dataKey="cumulative" name="cumulative value" stroke={ct.categorical[0]} strokeWidth={2}
-                        dot={rows.length <= 30 ? { r: 3, fill: ct.categorical[0], stroke: ct.surface, strokeWidth: 2 } : false}
-                        activeDot={{ r: 5, stroke: ct.surface, strokeWidth: 2 }} isAnimationActive={false} />
-                </ComposedChart>
-            </ZoomableChart>
+            <EquityChart rows={points} cumKey="cumulative" unit="day" xKey="day" height={180} controls={rows.length > 12}
+                storageKey="direction-gate" totalLabel="cumulative value" tooltip={ValueTipBody} />
         </div>
     );
 }

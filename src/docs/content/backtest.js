@@ -167,6 +167,24 @@ Applies the ticked changes and re-runs the backtest at once. The **before vs aft
 > **Note:** In testing on one year of data, the gate helped no strategy reliably — check the suggestion's out-of-sample result before trusting it.`,
         },
         {
+            id: 'market-state',
+            title: 'Results · Market state at entry (trend or sideways)',
+            md: `The same trades grouped by the market they were **entered** in, decided at the signal candle's close from that day's closed candles — exactly what the live engine decides (it is the same code):
+- **Trending up / down**: the index had moved at least **Trend Move** [priced days](glossary#priced-day) from the open (default 0.4) with at least **Trend One-Way Share** of the day's range one-way (default 50%).
+- **Sideways**: moved less than **Sideways Move** (default 0.2). **Two-way**: anything in between. **Too early**: before **Market State From** minutes after 09:15 (default 15).
+- **With / against the trend**: the direction is the signal's. A bullish (CE) signal on a day trending up is *with* the trend, on a day trending down *against* it; a bearish (PE) signal is the reverse. This holds whichever option is held: when a strategy sells options, a bullish signal sells the put.
+
+## The gate
+**Market State Gate** at the bottom of the strategy form:
+- **off** (default): measure and stamp every trade, never block.
+- **shadow**: also record which entries the rules would block, never block. The panel then shows what blocking those trades would have saved or cost.
+- **enforce**: block them. The live engine logs every block in the activity feed as *Market state — …*.
+
+The rules: **Block Against Trend** (on by default when the gate is on) and **Block Buying When Sideways** (off by default; it never blocks a sold option).
+
+> **Note:** On a year of our own single-leg trades the against-trend rule would have blocked almost nothing, and the sideways rule's effect changed sign with its threshold — noise. Use **shadow** first, and check any setting on a period it was not chosen on.`,
+        },
+        {
             id: 'stop-sweep',
             title: 'Results · Stop-loss that loses least',
             md: `**Find the stop-loss that loses least** re-runs this exact backtest once per stop level and compares the results. The stop it changes is **Max Single Loss (₹)** — per lot, the rule the live engine also applies: it tightens each trade's own stop so one lot risks at most that amount. Levels tried: ₹500 to ₹7,500 per lot, your current level, and **no cap** (each trade keeps its strategy's own stop). Only the stop changes; a tighter stop also changes which later signals can be taken, which these full re-runs include.

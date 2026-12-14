@@ -3,6 +3,7 @@ import useStableCallback from '../hooks/useStableCallback.js';
 import keepIfSame from '../utils/keepIfSame.js';
 import DeploymentsPanel from '../components/DeploymentsPanel';
 import DirectionConfidencePanel from '../components/risk/DirectionConfidencePanel';
+import SellersVsBuyersPanel from '../components/market/SellersVsBuyersPanel';
 import AttentionStrip from '../components/notify/AttentionStrip.jsx';
 import TradeDetailsModal from '../components/TradeDetailsModal';
 import RoundTripsTable from '../components/singleleg/RoundTripsTable.jsx';
@@ -24,6 +25,10 @@ import { pnlTone } from '../components/viz/tokens.js';
 // API Base URL
 
 // Shortens a Mongo ObjectId (24 hex chars) for display: last 6 chars, uppercased.
+// The live engine blocks new entries only when max_trades_per_day is above 0 (live/entry.js):
+// 0 or unset means no cap. These used to fall back to "5" and "20", showing a cap that did not exist.
+const tradesCap = (v) => (Number(v) > 0 ? Number(v) : null);
+
 const shortTradeId = (id) => ((!id || typeof id !== 'string') ? '—' : id.slice(-6).toUpperCase());
 
 /**
@@ -754,7 +759,7 @@ export default function Dashboard() {
               icon={Shield}
               storageKey="dash:globalDefaults"
               defaultOpen={false}
-              summary={`${globalConfig?.trade_start_time || "09:15"}–${globalConfig?.trade_end_time || "15:30"} · max loss ₹${(globalConfig?.max_daily_loss || 10000).toLocaleString('en-IN')} · ${globalConfig?.max_trades_per_day || 5}/day`}
+              summary={`${globalConfig?.trade_start_time || "09:15"}–${globalConfig?.trade_end_time || "15:30"} · max loss ₹${(globalConfig?.max_daily_loss || 10000).toLocaleString('en-IN')} · ${tradesCap(globalConfig?.max_trades_per_day) ? `${tradesCap(globalConfig?.max_trades_per_day)}/day` : 'no trade cap'}`}
               right={globalConfig?.kill_switch
                   ? <span className="text-2xs px-2 py-0.5 rounded-full bg-red-500/20 text-danger font-bold border border-red-500/40">⛔ KILL SWITCH</span>
                   : null}
@@ -766,7 +771,7 @@ export default function Dashboard() {
                     <StatTile label="Max daily loss" tone="negative"
                         value={`₹${(globalConfig?.max_daily_loss || 10000).toLocaleString('en-IN')}`}
                         hint="Trips the daily halt" />
-                    <StatTile label="Max trades / day" value={String(globalConfig?.max_trades_per_day || 5)} hint="Cap on new entries per session" />
+                    <StatTile label="Max trades / day" value={tradesCap(globalConfig?.max_trades_per_day) ? String(tradesCap(globalConfig?.max_trades_per_day)) : 'No cap'} hint="Cap on new single-leg entries per day (0 = no cap)" />
                     <StatTile label="Kill switch"
                         value={globalConfig?.kill_switch ? 'ENGAGED' : 'OFF'}
                         tone={globalConfig?.kill_switch ? 'negative' : 'neutral'}
@@ -785,6 +790,10 @@ export default function Dashboard() {
 
           {/* Direction confidence (CE vs PE) — pure-maths side confidence + the gate's shadow scorecard. */}
           <DirectionConfidencePanel />
+
+          {/* Who is winning today, the option sellers or the buyers: the multi-leg side's chain read
+              (sellers' ATM straddle vs time decay) and the index's trend/sideways state, per index. */}
+          <SellersVsBuyersPanel />
       </div>
 
       {/* Live Market Data Section — collapsible */}
@@ -860,7 +869,7 @@ export default function Dashboard() {
               const maxLoss = status?.max_daily_loss || globalConfig?.max_daily_loss || 10000;
               const lossPctUsed = maxLoss > 0 ? Math.max(0, Math.min(100, (-Math.min(0, combined) / maxLoss) * 100)) : 0;
               const tradesToday = pnl?.trades_count ?? 0;
-              const maxTrades = status?.strategy_params?.max_trades_per_day || 20;
+              const maxTrades = tradesCap(status?.strategy_params?.max_trades_per_day);
               const openPositions = pnl?.open_positions ?? positions.length ?? 0;
               const fmt = n => `${n >= 0 ? '+' : ''}₹${Math.round(n).toLocaleString()}`;
               const colorFor = n => n > 0 ? 'text-success' : n < 0 ? 'text-danger' : 'text-fg-3';
@@ -885,7 +894,7 @@ export default function Dashboard() {
                               <Activity className="w-3 h-3" /> Trades Today
                           </div>
                           <div className="text-2xl font-bold font-mono text-blue-300">
-                              {tradesToday}<span className="text-base text-fg-5 font-normal"> / {maxTrades}</span>
+                              {tradesToday}<span className="text-base text-fg-5 font-normal">{maxTrades ? ` / ${maxTrades}` : ' · no cap'}</span>
                           </div>
                           <div className="text-3xs text-fg-5 mt-0.5">
                               {openPositions > 0 ? `${openPositions} open now` : 'No open positions'}

@@ -75,7 +75,14 @@ The **costs** line says how much trading cost against what was made before costs
 
 Every tab adds up to the header total: trades with no deployment or strategy are shown under a label, never dropped.
 
-> **Note:** By exit reason: many stop-loss exits suggest entries are poor; many take-profit exits but a negative total suggests the stop is too wide.`,
+> **Note:** By exit reason: many stop-loss exits suggest entries are poor; many take-profit exits but a negative total suggests the stop is too wide.
+
+**The market each trade was entered in** (single-leg). At every entry the live engine records the day's [market state](backtest#market-state) — measured in [priced days](glossary#priced-day) — and the [sellers' straddle](dashboard#sellers-vs-buyers). Three tabs group the trades by it:
+- **Market at entry**: trending up, trending down, sideways, two-way, too early to judge, or unmeasured.
+- **With or against the trend**: a call on a rising day is *with* it, a put on a rising day *against* it — whichever option is held (a sold put is bullish). Days without a trend have their own row.
+- **Sellers at entry**: whether the ATM straddle's sellers were ahead or behind since 09:20 when the trade was entered.
+
+Open a row to see it per deployment, or pick a deployment at the top to see only its own split. Trades entered before the engine recorded the market state are one row of their own: *not recorded*. The rows say what happened in each kind of market. They show whether a rule such as "skip entries against the trend" would have paid on these trades, but they are no rule by themselves: test one in the Backtester with the Market State Gate on **shadow** first.`,
         },
         {
             id: 'excursions',

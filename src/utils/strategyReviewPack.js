@@ -222,6 +222,7 @@ export function settingsCatalog(tunable, tuning = null) {
             default: k in defaults ? defaults[k] : undefined,
             what: g?.what || STRATEGY_PARAM_HINTS[k] || null,
             _space: sp || null,
+            _options: sp?.type === 'enum' ? sp.options : (Array.isArray(g?.options) ? g.options : null),
         };
     });
 }
@@ -262,7 +263,8 @@ export function checkSuggestions(suggested, catalog) {
         }
         if (c.type === 'time' && !HHMM.test(String(value))) return { key, value, current: cur, status: 'invalid', note: 'not a time like 14:30' };
         const sp = c._space;
-        if (sp?.type === 'enum' && !sp.options.includes(String(value))) return { key, value, current: cur, status: 'invalid', note: `must be one of ${sp.options.join(', ')}` };
+        const opts = c._options || (sp?.type === 'enum' ? sp.options : null);
+        if (opts && !opts.includes(String(value))) return { key, value, current: cur, status: 'invalid', note: `must be one of ${opts.join(', ')}` };
         if (String(value) === String(cur)) return { key, value, current: cur, status: 'warn', note: 'same as now — no change' };
         if (sp && (sp.type === 'int' || sp.type === 'float') && (value < sp.min || value > sp.max)) {
             return { key, value, current: cur, status: 'warn', note: `outside the optimizer's range ${sp.min}–${sp.max} — untested territory` };

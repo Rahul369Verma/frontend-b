@@ -30,7 +30,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import axios from 'axios';
 import {
-    ComposedChart, Bar, Area, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, Legend,
+    ComposedChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine,
 } from 'recharts';
 import { RefreshCw, ChevronRight, ChevronDown } from 'lucide-react';
 import ZoomableChart from '../charts/ZoomableChart';
@@ -39,7 +39,7 @@ import { useChartTheme } from '../../theme/chartTheme.js';
 import { API_URL } from '../../config/api.js';
 import { num, fmt, rup, shortDate } from './builderFormat';
 import { Tile } from './builderUi';
-import { rupeeTick } from '../viz/tokens';
+import { rupeeTick, istDateTime } from '../viz/tokens';
 import { ROUTES } from '../../config/routes.js';
 import useLocalStorage from '../../hooks/useLocalStorage';
 import StrategyScorecard, { OpenNow } from './StrategyScorecard';
@@ -50,8 +50,16 @@ import ComboGridPanel from './ComboReplay.jsx';
 import TimingGridPanel from './TimingReplay.jsx';
 import useScorecard from './useScorecard';
 import DocLink from '../DocLink.jsx';
-import { Panel } from '../viz/primitives';
+import { Panel, Segmented } from '../viz/primitives';
 import { NameWithNewTab } from '../NewTabLink.jsx';
+import EquityChart from '../viz/EquityChart.jsx';
+
+const EQUITY_BY = [
+    { v: 'trade', label: 'Per trade', hint: 'A point for every booked structure, in exit order' },
+    { v: 'day', label: 'Per day', hint: 'A point for every exit day (IST)' },
+];
+const tradeTip = (r) => [`#${r.i}`, istDateTime(r.t), r.name, r.reason].filter(Boolean).join(' · ');
+const dayTip = (r) => `${r.date} · ${fmt(r.trades)} trade(s) · ${fmt(r.winRate)}% win`;
 
 // One deployment's own trades: the Results tab scoped to it. Works from the
 // Multi-Leg page and from Live Portfolio alike (MultiLeg reads ?deployment=).
@@ -251,6 +259,18 @@ export default function ResultsAnalytics({
         };
     }), [daily]);
 
+    // The equity curve, per booked structure (the API's compact `curve`: [exitMs, net, name
+    // index, exit reason]) or per exit day. An API without `curve` draws days only.
+    const hasCurve = Array.isArray(data?.curve?.rows) && data.curve.rows.length > 0;
+    const [byChoice, setEquityBy] = useLocalStorage('multileg:results:equityBy', 'trade', { validate: (v) => v === 'trade' || v === 'day' });
+    const equityBy = hasCurve ? byChoice : 'day';
+    const tradeRows = useMemo(() => {
+        if (!hasCurve) return [];
+        const names = Array.isArray(data.curve.names) ? data.curve.names : [];
+        return data.curve.rows.map(([t, n, k, reason]) => ({ t, net: num(n), name: names[k] ?? null, reason: reason || null }));
+    }, [data, hasCurve]);
+    const dayRows = useMemo(() => dailyRows.map((d) => ({ ...d, cum: d.equity })), [dailyRows]);
+
     // The tab strip is the breakdowns PLUS one synthetic tab. Calendar is not a
     // breakdown — it is the `daily` series drawn as a day grid — but it belongs in
     // the same strip because it answers the same question ("where did the P&L come
@@ -431,30 +451,21 @@ export default function ResultsAnalytics({
                     </ZoomableChart>
                 </div>
 
-                {/* 3 ── Equity + drawdown, one x-axis */}
+                {/* 3 ── Equity: per trade (a dot per booked structure, as on a deployment's
+                    card) or per exit day; Dots, Line, Drawdown, Area or Bars */}
                 <div>
                     <div className="text-2xs font-semibold text-fg-3 mb-1">
-                        Equity curve <span className="text-fg-5 font-normal">— cumulative net, with the drawdown from peak shaded beneath</span>
+                        Equity curve <span className="text-fg-5 font-normal">— the running net {equityBy === 'trade' ? 'after each booked structure, in exit order' : 'at the end of each exit day (IST)'}</span>
                     </div>
-                    <ZoomableChart data={dailyRows} height={230}>
-                        <ComposedChart margin={{ top: 6, right: 10, bottom: 2, left: 4 }}>
-                            <CartesianGrid strokeDasharray="3 3" stroke={ct.gridSoft} />
-                            <XAxis dataKey="label" tick={{ fontSize: ct.type['5xs'], fill: ct.text.secondary }} minTickGap={26} />
-                            <YAxis width={54} tick={{ fontSize: ct.type['5xs'], fill: ct.text.secondary }} tickFormatter={rupeeTick} />
-                            <Tooltip contentStyle={chartTip} formatter={(v, n) => (num(v) == null ? null : [rup(v), n])}
-                                labelFormatter={(l, p) => p?.[0]?.payload?.date || String(l)} />
-                            <Legend wrapperStyle={{ fontSize: ct.type['5xs'] }} />
-                            {/* baseValue={0}: drawdown is ≤ 0 and must hang from the
-                                zero line, not from the axis floor — otherwise the
-                                shading inverts on a book that never recovered. */}
-                            <ReferenceLine y={0} stroke={ct.axis} ifOverflow="extendDomain" />
-                            <Area type="monotone" name="drawdown" dataKey="drawdown" baseValue={0}
-                                stroke={ct.status.critical} strokeOpacity={0.45} strokeWidth={1}
-                                fill={ct.status.critical} fillOpacity={0.16} isAnimationActive={false} />
-                            <Line type="monotone" name="equity" dataKey="equity" stroke={ct.mark.equity}
-                                dot={false} strokeWidth={2} isAnimationActive={false} />
-                        </ComposedChart>
-                    </ZoomableChart>
+                    <EquityChart
+                        rows={equityBy === 'trade' ? tradeRows : dayRows}
+                        unit={equityBy === 'trade' ? 'structure' : 'day'}
+                        xKey={equityBy === 'trade' ? 'i' : 'label'}
+                        storageKey="multileg-results" title="Results — equity curve" height={230}
+                        tipLabel={equityBy === 'trade' ? tradeTip : dayTip}
+                        header={hasCurve && (
+                            <Segmented options={EQUITY_BY} value={equityBy} onChange={setEquityBy} />
+                        )} />
                 </div>
                     </Panel>
 

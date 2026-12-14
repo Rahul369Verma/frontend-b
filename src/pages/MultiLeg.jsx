@@ -9,6 +9,7 @@ import CompareDeployments from '../components/multileg/compare/CompareDeployment
 import StructureAttributionPanel from '../components/viz/StructureAttributionPanel';
 import StrategyBuilder from '../components/multileg/StrategyBuilder';
 import ResultsAnalytics from '../components/multileg/ResultsAnalytics';
+import EquityChart from '../components/viz/EquityChart.jsx';
 import { TradeStopReplay } from '../components/multileg/StopReplay.jsx';
 import { deploymentEditBody, editBlocker, changeLine, stableJson, runKeyOf, entryParamsOf, compareLine } from '../components/multileg/deploymentEditFormat.js';
 import { EditSource, EditChanges, BacktestCompare } from '../components/multileg/DeploymentEditPanel.jsx';
@@ -19,6 +20,7 @@ import ZoomableChart from '../components/charts/ZoomableChart';
 import { PageHeader, Tabs, Panel, Segmented } from '../components/viz/primitives';
 import { ConsistencyBadge, MarketMix, ConsistencyCheckBar } from '../components/multileg/ConsistencyView.jsx';
 import { orderRows, verdictFor } from '../components/multileg/consistencyFormat.js';
+import ChampionEvidence from '../components/multileg/ChampionEvidence.jsx';
 import { ROUTES } from '../config/routes.js';
 import { riskOpenMin, riskCloseMin } from '../config/marketSession.js';
 import { HELP } from '../data/multilegHelp';
@@ -57,6 +59,7 @@ import TodayStory from '../components/multileg/TodayStory.jsx';
 import { failedLegRows } from '../components/multileg/tradeStoryFormat.js';
 import EngineJournal from '../components/multileg/EngineJournal';
 import RegimePanel from '../components/multileg/RegimePanel';
+import LegStopFollowPanel from '../components/multileg/LegStopFollowPanel.jsx';
 import { PromoteDialog } from '../components/golive/goLiveShared.jsx';
 import LotsDialog from '../components/multileg/LotsDialog.jsx';
 import SafetyStopDialog from '../components/multileg/SafetyStopDialog.jsx';
@@ -64,6 +67,7 @@ import { chipText as safetyChipText, stateLine as safetyStateLine } from '../com
 import { cardLots, tradeLots } from '../components/multileg/lotsFormat.js';
 import DocLink from '../components/DocLink.jsx';
 import NewTabLink from '../components/NewTabLink.jsx';
+import { IvSourceLine } from '../components/multileg/PricingLines';
 
 /** One deployment's Results, as a full path — for the new-tab icon beside its name. */
 const resultsHref = (id) => `${ROUTES.multiLeg}?tab=results&deployment=${encodeURIComponent(String(id))}`;
@@ -1389,8 +1393,8 @@ export default function MultiLeg() {
 
     const equity = useMemo(() => {
         if (!result?.trades?.length) return [];
-        let acc = 0;
-        return result.trades.map((t, i) => { acc += t.netPnl; return { i: i + 1, equity: Math.round(acc) }; });
+        // own net and exit per trade, so the chart can colour each dot and name it (EquityChart)
+        return result.trades.map((t, i) => ({ i: i + 1, net: Math.round(Number(t.netPnl) || 0), t: t.exitTime || null, reason: t.reason || null }));
     }, [result]);
 
     const a = preview?.analysis;
@@ -1413,9 +1417,10 @@ export default function MultiLeg() {
 
     const ChainSourceInputs = (
         <div className="mb-3 text-xs">
-            <label className="text-fg-4" title="broker: candles from the broker + the kernel's synthetic Black-Scholes option prices (any dates; an upper bound for short premium). archive: the real option-chain archive — actual bid/ask every ~60 s, shorts sold at bid, stops and targets on the real path (from 15 Sep 2026). quote tape: every live quote tick, and the live multileg engine itself replayed on them — its own 10-second loop and one-second stop check, strike choice, stops and square-off, filling as live paper trades fill (from the day the tape was deployed).">Option prices
+            <label className="text-fg-4" title="broker: candles from the broker + the kernel's synthetic Black-Scholes option prices (any dates; an upper bound for short premium). archive: the real option-chain archive — actual bid/ask every ~60 s, shorts sold at bid, stops and targets on the real path (from 15 Sep 2026). quote tape: every live quote tick, and the live multileg engine itself replayed on them — its own 10-second loop and one-second stop check, strike choice, stops and square-off, filling as live paper trades fill (from the day the tape was deployed). stitched: the model over the whole range, with every day the archive recorded replaced by the archive replay on real quotes (NSE/BSE, clock entries).">Option prices
                 <select value={chainSource} onChange={e => setChainSource(e.target.value)} className={inputCls}>
                     <option value="broker">Broker candles + model chain (any dates · synthetic option prices)</option>
+                    <option value="stitched">Stitched: model before the archive, real quotes after (any dates · NSE/BSE)</option>
                     <option value="archive">Live option-chain archive (real bid/ask · from 15 Sep 2026)</option>
                     <option value="tape">Live engine replay (every tick from the quote tape · archive minutes before it)</option>
                 </select>
@@ -2019,10 +2024,11 @@ export default function MultiLeg() {
                                 <div className="text-3xs text-fg-5 mt-1">{saveMsg || 'Saves template + all params + entry trigger to the DB — load or deploy it from the Deploy tab.'}</div>
                             </div>
                             {result?.chainSource && (
-                                <div className={`mt-3 rounded border p-2 text-2xs ${result.chainSource === 'tape' || result.chainSource === 'delta-marks' ? 'border-green-700/50 bg-green-950/20 text-success' : result.chainSource === 'archive' ? 'border-sky-700/50 bg-sky-950/20 text-sky-200' : 'border-amber-700/50 bg-amber-950/20 text-warning'}`}>
-                                    <div className="font-semibold mb-1">{result.chainSource === 'tape' ? 'The live engine, replayed on every recorded quote' : result.chainSource === 'archive' ? 'Real option quotes — archive replay' : result.chainSource === 'delta-marks' ? 'Delta\'s real option prices — every leg at the venue\'s own mark' : 'Synthetic option prices — read this as an UPPER BOUND, not a forecast'}</div>
+                                <div className={`mt-3 rounded border p-2 text-2xs ${result.chainSource === 'tape' || result.chainSource === 'delta-marks' ? 'border-green-700/50 bg-green-950/20 text-success' : result.chainSource === 'archive' || result.chainSource === 'stitched' ? 'border-sky-700/50 bg-sky-950/20 text-sky-200' : 'border-amber-700/50 bg-amber-950/20 text-warning'}`}>
+                                    <div className="font-semibold mb-1">{result.chainSource === 'tape' ? 'The live engine, replayed on every recorded quote' : result.chainSource === 'archive' ? 'Real option quotes — archive replay' : result.chainSource === 'stitched' ? 'Stitched — the model before the archive, real option quotes on the days it recorded' : result.chainSource === 'delta-marks' ? 'Delta\'s real option prices — every leg at the venue\'s own mark' : 'Synthetic option prices — read this as an UPPER BOUND, not a forecast'}</div>
                                     {result.pricing?.contracts != null && <div data-testid="pricing-coverage">• {fmt(result.pricing.contracts)} contracts priced from Delta\'s stored marks (settling {result.pricing.firstSettle} → {result.pricing.lastSettle}){result.pricing.empty ? ` · ${result.pricing.empty} contract(s) Delta keeps no marks for` : ''}.</div>}
                                     {result.pricing?.reason && <div className="text-danger" data-testid="pricing-reason">• Not on real prices: {result.pricing.reason}.</div>}
+                                    <IvSourceLine iv={result.pricing?.iv} intrabar={result.pricing?.intrabar} />
                                     {(result.caveats || []).map((c, i) => <div key={i}>• {c}</div>)}
                                     {result.chainSource === 'tape' && result.coverage && (
                                         <div className="mt-1 text-fg-5" data-testid="tape-result-coverage">
@@ -2031,7 +2037,14 @@ export default function MultiLeg() {
                                             {result.coverage.openAtEnd ? ' · a position was still open at the end (not in the trades)' : ''}
                                         </div>
                                     )}
-                                    {result.chainSource !== 'tape' && result.coverage && (
+                                    {result.chainSource === 'stitched' && result.stitch && (
+                                        <div className="mt-1 text-fg-5" data-testid="stitch-coverage">
+                                            Stitched {result.stitch.mode}: {result.stitch.realTrades} trade(s) on real quotes{result.stitch.cutover ? ` (${result.stitch.cutover} → ${result.stitch.lastRecorded}, ₹${fmt(result.stitch.realNet)})` : ''} · {result.stitch.modelTrades} modelled (₹{fmt(result.stitch.modelNet)})
+                                            {result.modelMetrics ? ` · model alone: ₹${fmt(result.modelMetrics.netPnl)} over ${result.modelMetrics.n} trades` : ''}
+                                            {result.stitch.fellBack?.length ? ` · ${result.stitch.fellBack.length} recorded day(s) kept the model` : ''}
+                                        </div>
+                                    )}
+                                    {result.chainSource !== 'tape' && result.chainSource !== 'stitched' && result.coverage && (
                                         <div className="mt-1 text-fg-5">
                                             Coverage: {result.coverage.sessions} sessions ({result.coverage.firstDay} → {result.coverage.lastDay}) · entered {result.coverage.entered} · finder declined {result.coverage.declinedDays} day(s)
                                             {result.coverage.truncated ? ` · truncated to the last ${result.coverage.sessions} of ${result.coverage.daysAvailable} available` : ''}
@@ -2080,16 +2093,8 @@ export default function MultiLeg() {
                     {result?.trades?.length > 0 && (
                         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 mt-4">
                             <Panel title="Equity (net, ₹)" docs="multi-leg#backtest-tab">
-                                <ZoomableChart data={equity} height={300}>
-                                    <LineChart >
-                                        <CartesianGrid strokeDasharray="3 3" stroke={ct.gridSoft} />
-                                        <XAxis dataKey="i" tick={{ fill: ct.text.secondary, fontSize: ct.type['3xs'] }} />
-                                        <YAxis tick={{ fill: ct.text.secondary, fontSize: ct.type['3xs'] }} />
-                                        <Tooltip contentStyle={ct.tooltipStyle()} />
-                                        <ReferenceLine y={0} stroke={ct.axis} />
-                                        <Line type="monotone" dataKey="equity" stroke={ct.categorical[0]} dot={false} strokeWidth={2} />
-                                    </LineChart>
-                                </ZoomableChart>
+                                <EquityChart rows={equity} unit="trade" storageKey="multileg-backtest" height={300} title="Backtest — equity"
+                                    tipLabel={(r) => [`trade #${r.i}`, r.t ? istDateTime(r.t) : null, r.reason].filter(Boolean).join(' · ')} />
                             </Panel>
                             <Panel title={`Trades (${result.trades.length})`} docs="multi-leg#backtest-tab" bodyClassName="overflow-x-auto">
                                 <div className="max-h-[21.25rem] overflow-y-auto">
@@ -2413,7 +2418,7 @@ export default function MultiLeg() {
                                         {autoState.status === 'done' && autoState.result?.stages && (
                                             <div className="mt-2 text-fg-5">
                                                 {autoState.result.stages.map(s => s.stage === 4
-                                                    ? `S4 ${s.name}: ${s.combos ?? 0} champions full-tested${s.aiCalls ? ` · ${s.aiCalls} AI calls` : ''}`
+                                                    ? `S4 ${s.name}: ${s.combos ?? 0} full tests${s.evidence ? ` (${s.evidence.backtests} of them neighbours and finalists for the evidence)` : ''}${s.aiCalls ? ` · ${s.aiCalls} AI calls` : ''}`
                                                     : `S${s.stage} ${s.name}: ${s.combos ?? 0} combos → kept ${s.kept ?? 0}`).join(' · ')}
                                                 {` · total ${autoState.result.totalCombos} backtests`}
                                             </div>
@@ -2548,6 +2553,9 @@ export default function MultiLeg() {
                                                 ● Priced on Delta's real option prices{ch.full.pricing.entriesNoMark ? ` · ${ch.full.pricing.entriesNoMark} entr${ch.full.pricing.entriesNoMark === 1 ? 'y' : 'ies'} refused for want of a price` : ''}
                                             </div>
                                         )}
+                                        {ch.full?.pricing?.iv && (
+                                            <IvSourceLine iv={ch.full.pricing.iv} intrabar={ch.full.pricing.intrabar} testId="champion-iv-source" className={`text-2xs mb-1 ${ch.full.pricing.iv.source === 'index' ? 'text-sky-300' : 'text-fg-5'}`} />
+                                        )}
                                         {ch.realCheck && (ch.realCheck.error
                                             ? <div className="text-2xs mb-1 text-warning" data-testid="champion-real-check">Real-quote check could not run: {ch.realCheck.error}</div>
                                             : !ch.realCheck.trades
@@ -2557,7 +2565,13 @@ export default function MultiLeg() {
                                                     {' '}({ch.realCheck.realWins} won) vs ₹{fmt(ch.realCheck.modelNet)} modelled{ch.realCheck.premiumRatio != null ? ` — the market paid ${Math.round(100 * ch.realCheck.premiumRatio)}% of the modelled premium` : ''}
                                                     {ch.realCheck.refused ? <span data-testid="champion-real-check-refused">{` · ${ch.realCheck.refused} more ${ch.realCheck.refused === 1 ? 'entry' : 'entries'} live would not make (the book was too wide to send the order; the model's ₹${fmt(ch.realCheck.refusedModelNet)} on ${ch.realCheck.refused === 1 ? 'that day' : 'those days'} is left out of both nets)`}</span> : null}
                                                 </div>)}
+                                        {ch.stitched && (ch.stitched.error && !ch.stitched.metrics
+                                            ? <div className="text-2xs mb-1 text-warning" data-testid="champion-stitched">Stitched record could not run: {ch.stitched.error}</div>
+                                            : <div className={`text-2xs mb-1 ${ch.stitched.metrics.netPnl > 0 ? 'text-success' : 'text-danger'}`} data-testid="champion-stitched" title={`The model's trades before ${ch.stitched.stitch?.cutover || 'the archive'}, the archive replay on real quotes from then (${ch.stitched.stitch?.realDays || 0} recorded days). Champions are ordered by this record${ch.modelRank ? `; the model alone ranked this one #${ch.modelRank}` : ''}.`}>
+                                                Stitched: net ₹{fmt(ch.stitched.metrics.netPnl)} over {ch.stitched.metrics.n} trades — {ch.stitched.stitch?.realTrades || 0} on real quotes (₹{fmt(ch.stitched.stitch?.realNet)}) vs ₹{fmt(ch.full?.netPnl)} modelled{ch.modelRank ? ` · model rank #${ch.modelRank}` : ''}
+                                            </div>)}
                                         <ConsistencyBadge v={cv} />
+                                        <ChampionEvidence evidence={ch.evidence} preStabilityRank={ch.preStabilityRank} />
                                         <div className="grid grid-cols-3 gap-1 text-2xs mb-2">
                                             <Tile label="Val net" help="oos-validation" value={`₹${fmt(ch.val?.netPnl)}`} good={ch.val?.netPnl > 0} bad={ch.val?.netPnl < 0} />
                                             <Tile label="Train net" value={`₹${fmt(ch.train?.netPnl)}`} good={ch.train?.netPnl > 0} bad={ch.train?.netPnl < 0} />
@@ -2636,6 +2650,9 @@ export default function MultiLeg() {
                 <>
                     {/* Market regime & structure fit — pure-maths read, SHADOW verdicts per structure */}
                     <RegimePanel />
+
+                    {/* Leg-stop follow — a short leg losing → a PAPER buy of that option, every exit recorded */}
+                    <LegStopFollowPanel />
 
                     <SavedStrategiesPanel
                         open={savedPanelOpen} onOpenChange={setSavedPanelOpen}
@@ -3201,31 +3218,19 @@ export default function MultiLeg() {
                                                         <div className="text-3xs text-fg-5 py-3 text-center">{activityData?.data?.error ? 'could not load activity' : 'loading activity…'}</div>
                                                     ) : actSeries.length === 0 ? (
                                                         <div className="text-3xs text-fg-5 py-3 text-center">No booked trades yet — the equity curve appears after the first exit.</div>
-                                                    ) : (<>
-                                                        <div className="flex items-center justify-between text-3xs text-fg-4 mb-1 flex-wrap gap-x-3">
-                                                            <span className="flex items-center gap-2">
-                                                                <span className="text-violet-300">━ cumulative P&L</span>
-                                                                <span className="text-fg-5">{act.summary.trades} trades · {act.summary.winRate}% win</span>
-                                                                <span className={pnlTone(act.summary.realized)}>realized ₹{fmt(act.summary.realized)}</span>
-                                                                {act.summary.openMtm != null && <span className={pnlTone(act.summary.openMtm)}>+ open ₹{fmt(act.summary.openMtm)} → ₹{fmt(act.summary.withOpen)}</span>}
-                                                            </span>
-                                                            <span className="text-fg-5">best ₹{fmt(act.summary.best)} · worst ₹{fmt(act.summary.worst)}</span>
-                                                        </div>
-                                                        <ZoomableChart data={actSeries} height={230}>
-                                                            <LineChart margin={{ top: 8, right: 12, bottom: 2, left: 8 }}>
-                                                                <CartesianGrid strokeDasharray="3 3" stroke={ct.gridSoft} />
-                                                                <XAxis dataKey="i" type="number" domain={['dataMin', 'dataMax']} tick={{ fontSize: ct.type['4xs'], fill: ct.text.secondary }} tickFormatter={(v) => `#${v}`} />
-                                                                <YAxis tick={{ fontSize: ct.type['4xs'], fill: ct.text.secondary }} width={54} tickFormatter={(v) => `₹${Math.round(v / 1000)}k`} />
-                                                                <Tooltip contentStyle={ct.tooltipStyle({ fontSize: ct.type['2xs'] })} cursor={{ stroke: ct.mark.equity, strokeDasharray: '3 3' }}
-                                                                    formatter={(v, _n, _p) => [`₹${fmt(v)}`, 'cumulative']}
-                                                                    labelFormatter={(l, pl) => { const pt = pl && pl[0] && pl[0].payload; return pt ? `trade #${pt.i} · ${istStr(pt.t, { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })} · ${pt.open ? 'OPEN' : pt.reason} · this ₹${fmt(pt.net)}` : `#${l}`; }} />
-                                                                <ReferenceLine y={0} stroke={ct.axis} />
-                                                                <Line type="monotone" dataKey="cum" stroke={ct.mark.equity} strokeWidth={2}
-                                                                    dot={(props) => { const { cx, cy, payload } = props; const col = payload.open ? ct.mark.live : (payload.net >= 0 ? ct.diverging.positive : ct.diverging.negative); return <circle key={payload.i} cx={cx} cy={cy} r={payload.open ? 4 : 3} fill={col} stroke={ct.background} strokeWidth={1} />; }} />
-                                                            </LineChart>
-                                                        </ZoomableChart>
-                                                        <div className="text-3xs text-fg-5 mt-0.5">Each dot = one booked structure (green win / red loss); the line is running net P&L. {act.openPoint ? <span className="text-sky-300">Blue dot = current open structure’s unrealized MTM.</span> : ''}</div>
-                                                    </>)}
+                                                    ) : (
+                                                        <EquityChart rows={actSeries} unit="structure" storageKey="deploy-card" height={230}
+                                                            title={`${d.name} — P&L`}
+                                                            tipLabel={(pt) => `trade #${pt.i} · ${istStr(pt.t, { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })} · ${pt.open ? 'OPEN' : pt.reason}`}
+                                                            header={(
+                                                                <span className="flex items-center gap-x-2 flex-wrap">
+                                                                    <span className="text-fg-3">{act.summary.trades} trades · {act.summary.winRate}% win</span>
+                                                                    <span className={pnlTone(act.summary.realized)}>realized ₹{fmt(act.summary.realized)}</span>
+                                                                    {act.summary.openMtm != null && <span className={pnlTone(act.summary.openMtm)}>+ open ₹{fmt(act.summary.openMtm)} → ₹{fmt(act.summary.withOpen)}</span>}
+                                                                    <span className="text-fg-5">best ₹{fmt(act.summary.best)} · worst ₹{fmt(act.summary.worst)}</span>
+                                                                </span>
+                                                            )} />
+                                                    )}
                                                 </div>
                                             )}
                                             {/* Entry timing + position detail (the trade's story) */}

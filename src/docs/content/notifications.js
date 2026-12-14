@@ -46,7 +46,9 @@ A failure is raised as a notification and sent to Telegram. A **real** review th
 - structures stuck open or holding expired legs;
 - the market-rules sync;
 - the go-live gate;
-- every recent multi-leg trade's contract and lot.
+- every recent multi-leg trade's contract and lot;
+- each multi-leg deployment's last 30 days against the backtest model with the same settings, by kind of day (expiry, opening gap, event). Each deployment's line is listed under Findings; one warning says how many deployments with 10 or more shared days the model gets wrong by ₹1,500 a lot or more;
+- the age of the measured model constants (vol ratios, smiles, stop overshoot). In the first week of each month they are re-measured and the changes listed; nothing is changed until someone applies them.
 
 19:30 is after the 18:45 market-rules sync and while the broker login is still valid. If the server restarts later that evening, it catches up.
 

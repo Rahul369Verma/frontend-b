@@ -28,6 +28,20 @@ const istTime = (iso) => {
     return Number.isFinite(d.getTime()) ? `${istDayLabel(d.toISOString().slice(0, 10), { year: false })} ${d.toISOString().slice(11, 19)}` : '—';
 };
 const Tone = ({ v, children }) => <span className={pnlTone(v)}>{children ?? signed(v)}</span>;
+const NOTE_PARTS = [['brokerage', 'Brokerage'], ['stt', 'STT'], ['exchangeCharges', 'Exchange'], ['sebiFees', 'SEBI'], ['stampDuty', 'Stamp'], ['gst', 'GST']];
+/** One day's contract-note check (reconcile.noteCheck): the parts that differ, or why the day can't be compared. */
+export function NoteParts({ n }) {
+    if (!n) return '—';
+    const why = Object.entries(n.notPriced?.why || {}).map(([w, c]) => `${c} × ${w}`).join('; ');
+    const caveats = [
+        n.otherFills ? `${n.otherFills} broker fill${n.otherFills === 1 ? '' : 's'} not from a LIVE multi-leg order` : null,
+        n.notPriced?.count ? `${n.notPriced.count} order${n.notPriced.count === 1 ? '' : 's'} not priced` : null,
+    ].filter(Boolean);
+    const label = n.note == null ? <span className="text-fg-5">no note</span>
+        : n.flagged.length ? <span className="text-danger">{n.flagged.map((k) => (NOTE_PARTS.find(([x]) => x === k) || [k, k])[1]).join(', ')} differ</span>
+            : <span className="text-success">all match</span>;
+    return <span data-testid="note-parts-cell" title={why || undefined}>{label}{caveats.length ? <span className="text-fg-5"> · {caveats.join(' · ')}</span> : null}</span>;
+}
 const errText = (e) => e?.response?.data?.error || e?.message || 'request failed';
 
 /** GET once per params key while mounted; `reload()` asks again. */
@@ -442,10 +456,22 @@ function ReconcileBody() {
                     { key: 'flagged', header: 'Differ', align: 'right', render: (d) => <span className={d.flagged ? 'text-danger' : ''}>{d.flagged}</span> },
                     { key: 'unchecked', header: 'Unchecked', align: 'right' },
                     { key: 'unclaimedFills', header: 'Unclaimed fills', align: 'right' },
-                    { key: 'ours', header: 'Our charges', align: 'right', render: (d) => plain(d.charges?.ours) },
-                    { key: 'note', header: 'Contract note', align: 'right', render: (d) => plain(d.charges?.note) },
-                    { key: 'diff', header: 'Note − ours', align: 'right', render: (d) => (d.charges?.diff == null ? '—' : <Tone v={-d.charges.diff}>{signed(d.charges.diff)}</Tone>) },
+                    { key: 'ours', header: 'Our charges', align: 'right', render: (d) => <span title="This day's LIVE multi-leg orders, each priced on the day it executed with that day's rate card (a positional trade's entry is on its entry day's note)">{plain(d.noteCheck?.ours ?? d.charges?.ours)}</span> },
+                    { key: 'note', header: 'Contract note', align: 'right', render: (d) => plain(d.noteCheck?.note ?? d.charges?.note) },
+                    { key: 'diff', header: 'Note − ours', align: 'right', render: (d) => { const v = d.noteCheck ? d.noteCheck.diff : d.charges?.diff; return v == null ? '—' : <Tone v={-v}>{signed(v)}</Tone>; } },
+                    { key: 'parts', header: 'Parts', render: (d) => <NoteParts n={d.noteCheck} /> },
                 ]} />
+            )}
+            {data.noteCheck?.some((n) => n.note != null) && (
+                <details data-testid="note-parts">
+                    <summary className="text-2xs text-fg-4 cursor-pointer">Contract notes part by part ({data.noteCheck.filter((n) => n.note != null).length} days) — {data.noteTolerance}</summary>
+                    <DataTable dense maxHeight={260} rows={data.noteCheck.filter((n) => n.note != null).map((n) => ({ ...n, _key: n.day }))} columns={[
+                        { key: 'day', header: 'Day', render: (n) => istDayLabel(n.day, { year: false }) },
+                        ...NOTE_PARTS.map(([k, label]) => ({ key: k, header: label, align: 'right', render: (n) => { const p = n.parts[k]; return p.note == null ? <span className="text-fg-5">{inr(p.ours, { dp: 2 })} / —</span> : <span className={n.flagged.includes(k) ? 'text-danger' : ''} title={`ours ${inr(p.ours, { dp: 2 })} · note ${inr(p.note, { dp: 2 })}`}>{inr(p.ours, { dp: 2 })} / {inr(p.note, { dp: 2 })}</span>; } })),
+                        { key: 'otherCharges', header: 'Other (note)', align: 'right', render: (n) => (n.otherCharges == null ? '—' : inr(n.otherCharges, { dp: 2 })) },
+                    ]} />
+                    <p className="text-3xs text-fg-5 mt-1">Each cell is ours / the note's. A day whose broker fills include ones no LIVE multi-leg order claims (a single-leg or manual trade) is marked: the note carries those too.</p>
+                </details>
             )}
             {data.rows?.some((r) => r.checked && !r.ok) && (
                 <div>

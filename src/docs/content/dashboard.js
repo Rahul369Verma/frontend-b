@@ -182,6 +182,33 @@ A table of every ghost: when it was blocked, strategy, contract, side, entry and
 > **Note:** Ghosts are never orders, never in your P&L and never in Telegram. Once closed they DO count toward the gate's confidence while *Blocked trades count toward confidence* is on (the default); a ghost settled at its last price after a restart never does. A deployment can hold at most one ghost at a time.`,
         },
         {
+            id: 'sellers-vs-buyers',
+            title: 'Sellers vs buyers',
+            where: 'Folding card under Direction confidence',
+            md: `Who is being paid today on each index: the option **sellers** or the option **buyers**, and is the index **trending** or going nowhere. It links the two engines: the multi-leg side's option-chain read is shown next to the single-leg side's question, "is buying worth it now?".
+
+## The columns
+| Column | Meaning |
+|---|---|
+| **Market** | **Trending up / down**: the index has moved at least 0.4 [priced days](glossary#priced-day) from the open, with at least half of the day's high–low range one-way. **Sideways**: under 0.2 priced days from the open. **Two-way**: in between, or big swings both ways. **Too early**: the first 15 minutes are not judged. |
+| **Move vs priced day** | How far the index is from today's open, in the one-day move sellers priced in (India VIX at yesterday's close × the index's measured IV ratio ÷ √252). +1.0× = exactly the move sellers expected for the whole day. |
+| **One-way** | (last − open) ÷ (high − low): 100% = one straight line, near 0% = it went up and came back. |
+| **Sellers since 09:20** | The P&L of someone who **sold** the ATM straddle (call + put at the strike nearest the index) of the nearest expiry at 09:20, marked at mid-price now. Next to it: **time decay**, what that straddle should have lost by now from the clock alone. Sellers losing faster than time decay pays them = the move is paying buyers. The small line is the day so far. |
+| **Last 30 min** | The same straddle's change over the last ~30 minutes: are sellers losing **right now**? |
+| **ATM IV** | Implied volatility of that straddle now, and its change since 09:20, in vol points. |
+| **Our multi-leg** | Our own multi-leg deployments on that index: open positions (seller or buyer structures), their open P&L, and what was booked today, PAPER and LIVE together. |
+
+Outside market hours the card shows the **last recorded session** from the option-chain archive, and the chip in its header says which day it is.
+
+## What it does and does not tell you
+Measured on 57 recorded sessions (6 indices) and checked on a separate year of index data:
+- **Sellers losing does not, by itself, mean buyers win from here.** A straddle bought when sellers were losing did no better afterwards than one bought when they were winning; after the bid–ask spread, buying the straddle lost 4–7% on average in every group.
+- **What did carry information is the direction of the day.** On the recorded sessions, a strong one-way morning tended to continue, and buying *against* it lost; the effect was much weaker on the separate year, so it is a tendency, not a rule.
+- On our own single-leg trades, entries **against** the direction the index had moved so far that day lost money (33 trades, −₹9,366) while entries with it made money. But on the 143 trades whose day could be measured, none came on a day that counts as *trending*, so the against-trend rule would have blocked none of them: those losses came on days that had not moved far, or not one way.
+
+That is why this card **informs** and never trades: the only automatic use is the optional [market state gate](backtest#market-state) on single-leg strategies, which is **off** by default.`,
+        },
+        {
             id: 'market-data',
             title: 'Live Market Data (BANKNIFTY)',
             where: 'Folding card',

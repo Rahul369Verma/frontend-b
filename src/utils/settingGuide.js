@@ -137,6 +137,15 @@ export const GENERAL_SETTINGS = {
     use_vix_filter: { label: 'India VIX Filter', group: 'Market filters', type: 'bool', allowed: 'true / false', what: 'Only trade when the previous close of India VIX is inside [vix_min, vix_max].' },
     vix_min: { label: 'VIX Min', group: 'Market filters', type: 'float', allowed: 'float 0–40 (0 = no floor)', what: 'Lowest India VIX at which to trade.' },
     vix_max: { label: 'VIX Max', group: 'Market filters', type: 'float', allowed: 'float 0–60 (0 = no ceiling)', what: 'Highest India VIX at which to trade.' },
+    // Market-state gate (backend src/domain/market/marketState.js): is the index trending or going
+    // nowhere today, measured in the one-day move option sellers priced (India VIX prev close).
+    market_state_gate: { label: 'Market State Gate', group: 'Market filters', type: 'enum', options: ['off', 'shadow', 'enforce'], allowed: 'one of off, shadow, enforce', what: 'off = only measure and stamp each trade; shadow = also record which entries the rules below would block, never block; enforce = block them.' },
+    ms_block_against_trend: { label: 'Block Against Trend', group: 'Market filters', type: 'bool', allowed: 'true / false', what: 'When the gate is on: skip a call entry on a day trending down, or a put entry on a day trending up.' },
+    ms_block_sideways: { label: 'Block Buying When Sideways', group: 'Market filters', type: 'bool', allowed: 'true / false', what: 'When the gate is on: skip BUYING an option while the index has moved less than ms_sideways_move today. Sold options are never blocked by this.' },
+    ms_trend_move: { label: 'Trend Move (× priced day)', group: 'Market filters', type: 'float', allowed: 'float 0.1–5', what: 'How far from the open, in one-day implied moves, the index must be to count as trending.' },
+    ms_trend_efficiency: { label: 'Trend One-Way Share', group: 'Market filters', type: 'float', allowed: 'float 0.1–1', what: 'Share of the day\'s high–low range that must be one-way (|last − open| ÷ range) to count as trending.' },
+    ms_sideways_move: { label: 'Sideways Move (× priced day)', group: 'Market filters', type: 'float', allowed: 'float 0.05–2', what: 'Below this distance from the open (in one-day implied moves) the day counts as sideways.' },
+    ms_min_minutes: { label: 'Market State From (min)', group: 'Market filters', type: 'int', allowed: 'int 0–375 minutes after 09:15', what: 'The gate does not judge entries earlier than this; they pass and are counted.' },
 };
 
 /** One-line meanings for strategy settings that many strategies share. */

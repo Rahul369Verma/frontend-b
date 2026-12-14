@@ -194,7 +194,19 @@ To guard against overfitting, the app splits history in two: settings are chosen
 
 **Keyboard:** click a chart (or Tab to it), then use **+ − ← → 0** and **F** for full screen.
 
-Zoomed axes get round tick labels, and time axes tick on whole IST minutes. The small trend lines on cards (sparklines) have no axes, so they have no zoom.`,
+Zoomed axes get round tick labels, and time axes tick on whole IST minutes. The small trend lines on cards (sparklines) have no axes, so they have no zoom.
+
+**Equity charts** (a running total: a deployment card's activity, Results, the multi-leg backtest, a strategy's page, Live Portfolio, Tick results, the direction gate's history, the AI backtest) can be drawn five ways. Pick one above the chart; each place remembers its own pick.
+
+| Type | Shows |
+|---|---|
+| **Dots** (the default) | The running total with a dot on every trade or day, coloured by its own result. The line under the chart counts the wins and losses; an open structure's dot is its live mark, not a booked result. |
+| **Line** | The running total only. |
+| **Drawdown** | The running total, with how far it sits below its previous peak shaded beneath. |
+| **Area** | The running total, filled down to where it started. |
+| **Bars** | Each trade's or day's own result as a bar, with the running total over it on the same ₹ scale. |
+
+On Multi-Leg → Results, **Per trade** puts a point on every booked structure in exit order; **Per day** puts one on every exit day. The AI backtest's curve is a balance per bar, so it opens on **Line**.`,
         },
     ],
 };

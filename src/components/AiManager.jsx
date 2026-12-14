@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { FaRobot, FaBrain, FaChartLine, FaPlay, FaSync, FaExclamationTriangle, FaStop, FaChevronDown, FaChevronUp, FaPlus } from 'react-icons/fa';
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
-import ZoomableChart from './charts/ZoomableChart';
+import EquityChart from './viz/EquityChart.jsx';
 
 const API_URL  = `${API_BASE}/api/ai`;
 
@@ -1526,15 +1525,10 @@ const AiManager = () => {
                         <ResultCard label="Drawdown"      value={`₹${backtestResult.max_drawdown?.toFixed(2)}`}  color="text-danger" />
                     </div>
                     <div className="w-full bg-slate-900 rounded-lg p-4">
-                        <ZoomableChart data={backtestResult.equity_curve} height={'14rem'} title="AI backtest equity">
-                            <LineChart>
-                                <CartesianGrid strokeDasharray="3 3" stroke={ct.grid} />
-                                <XAxis dataKey="timestamp" hide />
-                                <YAxis stroke={ct.axis} tick={{ fill: ct.text.secondary }} />
-                                <Tooltip contentStyle={ct.tooltipStyle({ borderRadius: 8 })} itemStyle={{ color: ct.tooltip.text }} />
-                                <Line type="monotone" dataKey="equity" stroke={ct.categorical[0]} strokeWidth={2} dot={false} />
-                            </LineChart>
-                        </ZoomableChart>
+                        {/* a balance per bar, not per trade: it starts at Line (a dot on every bar says nothing) */}
+                        <EquityChart rows={backtestResult.equity_curve} cumKey="equity" base={Number(backtestResult.equity_curve?.[0]?.equity) || 0}
+                            unit="bar" storageKey="ai-backtest" defaultType="line" height="14rem" title="AI backtest equity"
+                            color={ct.categorical[0]} totalLabel="balance" tipLabel={(r) => (r.timestamp ? String(r.timestamp) : `#${r.i}`)} />
                     </div>
                 </div>
             )}

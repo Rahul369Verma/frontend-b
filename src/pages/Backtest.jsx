@@ -15,6 +15,8 @@ import { FlaskConical as BacktestIcon } from 'lucide-react';
 import AttributionPanel from '../components/viz/AttributionPanel';
 import VixBreakdownPanel from '../components/viz/VixBreakdownPanel';
 import DirectionGateBacktestPanel, { DirectionGateControls } from '../components/viz/DirectionGateBacktestPanel';
+import MarketStatePanel from '../components/viz/MarketStatePanel';
+import { stateMeta } from '../components/market/marketStateFormat';
 import StopLossSweepPanel from '../components/viz/StopLossSweepPanel';
 import { GATE_DEFAULTS, gateParams, DECISION_TONE, pct0 as gatePct } from '../components/viz/directionGateFormat.js';
 import { useChartTheme } from '../theme/chartTheme.js';
@@ -42,6 +44,14 @@ const STRATEGY_PARAM_OPTIONS = {
     ichimoku_kumo:       { speed_preset: ['half', 'classic', 'custom'], signal_mode: ['trend', 'fade'], sl_mode: ['kijun', 'cloud'], exit_mode: ['kijun', 'none'] },
     rl_agent:            { signal_type: ['BUY', 'SELL'] },
     signal_combiner:     { rule: ['quorum', 'weighted', 'primary_confirm', 'primary_veto', 'priority'], sl_mode: ['widest', 'latest', 'tightest', 'primary'], tp_mode: ['voter', 'rr'] },
+};
+
+// Settings every strategy carries (backend strategyMapper SHARED_DEFAULTS: the India VIX filter
+// and the market-state gate). Same finite sets the backend accepts; default first.
+const SHARED_PARAM_OPTIONS = {
+    vix_source: ['prev_close', 'intraday'],
+    sim_iv_source: ['vix', 'fixed'],
+    market_state_gate: ['off', 'shadow', 'enforce'],
 };
 
 // Council Ensemble `members` is a comma-separated list of member strategy ids —
@@ -88,9 +98,13 @@ import { STRATEGY_CLASS_TO_ID } from '../utils/strategyJson.js';
 // Fallback model list — used only if /api/ai-confirmation/models fails.
 // Live list comes from Python's MODEL_REGISTRY via the API.
 const FALLBACK_GEMINI_MODELS = [
-    { id: 'gemini-3-flash-preview',         label: 'Gemini 3 Flash Preview ⭐',  quota: '1.5K/day', group: '⭐ Recommended (1.5K RPD + JSON)' },
-    { id: 'gemini-3.1-flash-lite-preview',  label: 'Gemini 3.1 Flash Lite ⭐',   quota: '1.5K/day', group: '⭐ Recommended (1.5K RPD + JSON)' },
-    { id: 'gemini-2.5-flash',               label: 'Gemini 2.5 Flash ⭐',        quota: '1.5K/day', group: '⭐ Recommended (1.5K RPD + JSON)' },
+    // 9-Dec-2026: stable ids first — Google refuses *-preview ids on API v1 (prod's client), and 2.5 is closed to new keys
+    { id: 'gemini-3.5-flash-lite',          label: 'Gemini 3.5 Flash Lite ⭐',   quota: '1.5K/day', group: '⭐ Recommended (1.5K RPD + JSON)' },
+    { id: 'gemini-3.1-flash-lite',          label: 'Gemini 3.1 Flash Lite ⭐',   quota: '1.5K/day', group: '⭐ Recommended (1.5K RPD + JSON)' },
+    { id: 'gemini-3.5-flash',               label: 'Gemini 3.5 Flash (slow)',    quota: '250/day',  group: '🚀 Gemini 3' },
+    { id: 'gemini-3-flash-preview',         label: 'Gemini 3 Flash Preview (refused on API v1)', quota: '1.5K/day', group: '🚀 Gemini 3' },
+    { id: 'gemini-3.1-flash-lite-preview',  label: 'Gemini 3.1 Flash Lite Preview (refused on API v1)', quota: '1.5K/day', group: '🚀 Gemini 3' },
+    { id: 'gemini-2.5-flash',               label: 'Gemini 2.5 Flash (closed to new keys)', quota: '1.5K/day', group: '✨ Gemini 2.5' },
     { id: 'gemini-2.5-flash-lite',          label: 'Gemini 2.5 Flash Lite',      quota: '1K/day',   group: '✨ Gemini 2.5' },
     { id: 'gemma-4-31b-it',                 label: 'Gemma 4 31B IT',             quota: '132/day',  group: '🔥 Gemma 4 (verbose JSON)' },
     { id: 'claude-haiku-4-5-20251001',      label: 'Claude Haiku 4.5 ⚡',        quota: 'unlimited', group: '🤖 Claude (Anthropic)' },
@@ -109,7 +123,7 @@ const FALLBACK_GEMINI_MODELS = [
 // Group resolver — maps model ID prefix → user-friendly group label.
 function modelGroupFor(id) {
     if (id.startsWith('claude-')) return '🤖 Claude (Anthropic)';
-    if (id === 'gemini-3-flash-preview' || id === 'gemini-3.1-flash-lite-preview' || id === 'gemini-2.5-flash') {
+    if (id === 'gemini-3.5-flash-lite' || id === 'gemini-3.1-flash-lite') {
         return '⭐ Recommended (1.5K RPD + JSON)';
     }
     if (id.endsWith('-latest')) return '🔄 Alias models';
@@ -768,7 +782,7 @@ export default function Backtest() {
           fields: {
               results_summary: buildStrategyReviewSummary(split ? shown : null),
               evidence: buildEvidence(shown),
-              settings_catalog: catalog.map(({ _space, ...c }) => c),
+              settings_catalog: catalog.map(({ _space, _options, ...c }) => c),
               assumptions: assumptionsOf(shown),
               strategy_profile: tuning ? { label: tuning.label, edge: tuning.profile?.edge || null, fails_when: tuning.profile?.fails_when || null } : null,
               ...(split ? { holdout: { hidden_from: split.cutoffDate, hidden_trades: split.hidden.length } } : {
@@ -782,14 +796,14 @@ export default function Backtest() {
   /**
    * Resolve which AI model to use for the optimization call.
    * Preference: user's explicit pick from the modal → currently-active AI Risk
-   * Filter model (claude-web/gemini-web/api). Falls back to gemini-2.0-flash.
+   * Filter model (claude-web/gemini-web/api). Falls back to gemini-3.5-flash-lite (the engine's default).
    */
   const resolveAskAiModel = (explicitPick) => {
       if (explicitPick) return explicitPick;
       if (params.use_claude_web_session) return params.claude_web_model || 'claude-web/claude-sonnet-4-6';
       if (params.use_gemini_web_session) return params.gemini_web_model || 'gemini-web/gemini-2.5-pro';
       const list = Array.isArray(params.ai_models) ? params.ai_models : [];
-      return list[0] || 'gemini-2.0-flash';
+      return list[0] || 'gemini-3.5-flash-lite';
   };
 
   /**
@@ -3165,7 +3179,7 @@ export default function Backtest() {
 
                         const label = key.split('_').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
                         const isBool = typeof val === 'boolean';
-                        const enumOpts = STRATEGY_PARAM_OPTIONS[params.strategy]?.[key];
+                        const enumOpts = STRATEGY_PARAM_OPTIONS[params.strategy]?.[key] || SHARED_PARAM_OPTIONS[key];
 
                         // Council Ensemble members: multi-checkbox over the fixed member registry.
                         if (params.strategy === 'council_ensemble' && key === 'members') {
@@ -3373,6 +3387,30 @@ export default function Backtest() {
                   </span>}
                 >
                   <DirectionGateBacktestPanel data={result.directionGate} onApply={(g) => setDirGate(prev => ({ ...prev, ...g }))} />
+                </CollapsibleCard>
+              )}
+
+              {/* P&L by the market each trade was entered in (trending / two-way / sideways, with or
+                  against the trend): the live engine's market-state read, on this run's own trades.
+                  The gate itself is the market_state_* params at the bottom of the strategy form. */}
+              {result.marketState && (
+                <CollapsibleCard docs="backtest#market-state"
+                  title="Market state at entry (trend or sideways)"
+                  icon={Activity}
+                  storageKey="backtest:marketstate"
+                  defaultOpen
+                  bodyClassName="px-4 pb-4 pt-0"
+                  summary={<span className="text-xs text-fg-5">
+                    {(() => {
+                      const ms = result.marketState;
+                      const top = Object.entries(ms.byState || {}).filter(([, b]) => b.trades > 0)
+                        .sort((a, b) => b[1].trades - a[1].trades).slice(0, 2)
+                        .map(([k, b]) => `${stateMeta(k).label.toLowerCase()} ${b.trades}`).join(' · ');
+                      return `gate ${ms.mode}${top ? ` · ${top}` : ''}`;
+                    })()}
+                  </span>}
+                >
+                  <MarketStatePanel data={result.marketState} />
                 </CollapsibleCard>
               )}
 
@@ -4154,9 +4192,9 @@ export default function Backtest() {
                                           <option value="gemini-web/gemini-2.5-flash">Gemini 2.5 Flash (web) — legacy</option>
                                       </optgroup>
                                       <optgroup label="🔌 API (pay per call)">
-                                          <option value="gemini-2.0-flash">Gemini 2.0 Flash (API)</option>
-                                          <option value="gemini-2.5-flash">Gemini 2.5 Flash (API)</option>
-                                          <option value="gemini-2.5-pro">Gemini 2.5 Pro (API)</option>
+                                          <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash Lite (API) — fast, recommended</option>
+                                          <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash Lite (API) — fast</option>
+                                          <option value="gemini-3.5-flash">Gemini 3.5 Flash (API) — slow</option>
                                           <option value="claude-sonnet-4-6">Claude Sonnet 4.6 (API)</option>
                                           <option value="claude-opus-4-7">Claude Opus 4.7 (API)</option>
                                           <option value="claude-opus-4-8">Claude Opus 4.8 (API)</option>

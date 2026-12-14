@@ -43,7 +43,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import axios from 'axios';
 import {
-    ComposedChart, Area, Bar, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, } from 'recharts';
+    ComposedChart, Bar, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, } from 'recharts';
 import {
     RefreshCw, Zap, ExternalLink, AlertTriangle, Scissors, ChevronDown, ChevronUp, X, CheckSquare, Square,
 } from 'lucide-react';
@@ -53,8 +53,12 @@ import {
 } from '../components/viz/primitives';
 import { inr, useChartTheme, rupeeTick } from '../components/viz/tokens';
 import ZoomableChart from '../components/charts/ZoomableChart';
+import EquityChart from '../components/viz/EquityChart.jsx';
 import PnlCalendar from '../components/charts/PnlCalendar.jsx';
 import { API_URL } from '../config/api.js';
+
+/** The equity chart's tooltip heading for one exit day. */
+const dayTip = (r) => [r.date, r.trades != null ? `${r.trades} trade(s)` : null].filter(Boolean).join(' · ');
 
 // ── formatting ───────────────────────────────────────────────────────────────
 // Same gate as the single-leg hub: a finite number or null, and null renders '—'.
@@ -373,18 +377,9 @@ function StrategyPanel({ g, color, onClose }) {
                             </ComposedChart>
                         </ZoomableChart>
                     </Card>
-                    <Card docs="tick-results#strategies" title="Equity curve" subtitle="Cumulative net with drawdown shaded beneath.">
-                        <ZoomableChart data={rows} height={180}>
-                            <ComposedChart margin={{ top: 6, right: 10, bottom: 2, left: 4 }}>
-                                <CartesianGrid strokeDasharray="3 3" stroke={ct.gridSoft} />
-                                <XAxis dataKey="label" tick={axisTick} minTickGap={26} />
-                                <YAxis width={54} tick={axisTick} tickFormatter={rupeeTick} />
-                                <Tooltip contentStyle={chartTip} formatter={(v, name) => (n(v) == null ? null : [inr(v), name])} labelFormatter={(l, p) => p?.[0]?.payload?.date || String(l)} />
-                                <ReferenceLine y={0} stroke={ct.axis} ifOverflow="extendDomain" />
-                                <Area type="monotone" name="drawdown" dataKey="drawdown" baseValue={0} stroke={ct.status.critical} strokeOpacity={0.45} strokeWidth={1} fill={ct.status.critical} fillOpacity={0.16} isAnimationActive={false} />
-                                <Line type="monotone" name="equity" dataKey="equity" stroke={color} dot={false} strokeWidth={2} isAnimationActive={false} />
-                            </ComposedChart>
-                        </ZoomableChart>
+                    <Card docs="tick-results#strategies" title="Equity curve" subtitle="Cumulative net by exit day.">
+                        <EquityChart rows={rows} cumKey="equity" unit="day" xKey="label" height={180}
+                            storageKey="tick-results-strategy" color={color} totalLabel="equity" tipLabel={dayTip} />
                     </Card>
                 </div>
 
@@ -698,18 +693,9 @@ export default function TickResults() {
                                 </ComposedChart>
                             </ZoomableChart>
                         </Card>
-                        <Card docs="tick-results#summary" title="Equity curve" subtitle="Cumulative net with drawdown shaded beneath.">
-                            <ZoomableChart data={daily} height={200}>
-                                <ComposedChart margin={{ top: 6, right: 10, bottom: 2, left: 4 }}>
-                                    <CartesianGrid strokeDasharray="3 3" stroke={ct.gridSoft} />
-                                    <XAxis dataKey="label" tick={axisTick} minTickGap={26} />
-                                    <YAxis width={54} tick={axisTick} tickFormatter={rupeeTick} />
-                                    <Tooltip contentStyle={chartTip} formatter={(v, name) => (n(v) == null ? null : [inr(v), name])} labelFormatter={(l, p) => p?.[0]?.payload?.date || String(l)} />
-                                    <ReferenceLine y={0} stroke={ct.axis} ifOverflow="extendDomain" />
-                                    <Area type="monotone" name="drawdown" dataKey="drawdown" baseValue={0} stroke={ct.status.critical} strokeOpacity={0.45} strokeWidth={1} fill={ct.status.critical} fillOpacity={0.16} isAnimationActive={false} />
-                                    <Line type="monotone" name="equity" dataKey="equity" stroke={ct.mark?.equity || ct.categorical?.[0]} dot={false} strokeWidth={2} isAnimationActive={false} />
-                                </ComposedChart>
-                            </ZoomableChart>
+                        <Card docs="tick-results#summary" title="Equity curve" subtitle="Cumulative net by exit day.">
+                            <EquityChart rows={daily} cumKey="equity" unit="day" xKey="label" height={200}
+                                storageKey="tick-results" color={ct.mark?.equity || ct.categorical?.[0]} totalLabel="equity" tipLabel={dayTip} />
                         </Card>
                     </div>
 

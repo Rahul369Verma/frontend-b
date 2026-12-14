@@ -55,8 +55,15 @@ A typical path: find an idea in **Scan** or **Auto**, check it in **Backtest**, 
 ### Volatility and realism
 - **Min / max IVP** — only sell premium when volatility is rich, or only buy when it is cheap ([IVP](glossary#ivp)).
 - **Delta alert** — warn when a "neutral" structure has drifted directional.
-- **Spread model** (backtest only) — a minimum ₹ cost per leg and wider spreads further from the money, so backtests pay realistic costs.
-- **IV multiplier** — model prices use recent realised volatility × this number. **Calibrate** sets it from today's live chain so backtest premiums match what the live engine sees.
+- **Spread model** (backtest only) — a minimum ₹ cost per leg and wider spreads further from the money, so backtests pay realistic costs. The spread also follows the time of day as measured on recorded quotes: wider at the open and on expiry afternoons (\`spread_shape: flat\` turns it off). An order larger than the measured depth at the best price pays one more price level for each extra block (\`depth_impact: off\`). Entries go through live's own order rule: a leg sold with no bid waits for the next bar, and a price more than 10% worse than decided is not sent and the day stands down (\`entry_order_rules: off\`).
+- **Charges by date** — each trade pays the rates in force that day: STT 0.15% on option sales from 1-Apr-2026 (0.1% before), NSE's fee 0.03553%, BSE's 0.0325%, ₹20 per order. Enter your broker's contract notes under Results → reconcile and each day is compared part by part (brokerage, STT, exchange, SEBI, stamp, GST).
+- **Volatility source** — model prices use the volatility index known at that moment: India VIX for NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY, SENSEX and BANKEX; the CBOE gold and oil indices (GVZ, OVX) for MCX gold and crude. Each is scaled by a ratio measured on real option prices, separately for expiry day and for each hour of the session. On real straddles this lands 6–11% from the market price, against 12–37% for the old realised-vol estimate. Each result says which source priced it. Strikes away from the money are priced on the smile measured on real options for that underlying, so a sold strike the market runs to gets dearer as it really does. Where no vol index exists (natural gas), a multiplier measured on real straddles replaces the default. Each result also says how many recorded days its ratio rests on; MCX has few, so read its premiums as a band. Against real quotes (Sep–Dec 2026) the model made 1.01× real on NIFTY short straddles and 0.93× on BANKNIFTY, but it still overstates NIFTY expiry days (₹6,568 against ₹625 real over 12 days) and understates ordinary days a little. It is neither an upper nor a lower bound: use the real-quote check, or the stitched source, as the number to trust. The nightly audit compares each deployment's real days with the model by kind of day. A close anchor (\`anchor: on\`) prices premiums nearer the exchange's close but made day-by-day results less like real, so it is off by default.
+- **Stops inside bars** — a backtest bar shows only its open, high, low and close; live watches every second. So each bar is checked in order: its open (a gap fills at the open's price), then the worst its high or low could do (leg stops, then the structure stop and the rupee stop), then the take-profit, then the close. Where the broker's 1-minute bars agree with the bar, the bar is walked minute by minute, in order, so a take-profit reached before the stop counts as the take-profit. Only a minute (or a bar with no agreeing minutes) that touched both counts as the stop. A stop fills past its level by what live's own stops paid since its 1-second watch began: about 0.6% on an ordinary day and 1% on expiry days, more for a fast or cheap option, plus the half-spread. Each result counts what fired inside bars and how many bars were walked by the minute. \`intrabar_stops: close\` restores the old close-only check; \`intrabar_path: range\` reads each bar whole.
+- **IV multiplier** — used only where no index is measured (silver, natural gas, stocks, Delta): recent realised volatility × this number. **Calibrate** sets it from today's live chain.
+- **Option forward** (backtest only) — index options are priced off the index **future**, as the market prices them, not the index × an interest rate (measured 14-Dec-2026: 22 points from the real forward on BANKNIFTY and 12 on NIFTY, against 88 and 19). \`forward: rate\` gives the old rule.
+- **MCX contract switch** (backtest only) — MCX options trade on a futures contract, and in the days between an option's expiry and its future's they sit on the **next** contract. Those bars are priced at the next contract's level, so the jump in the broker's continuous series at the switch (natural gas +9% to +14%) is not taken as a move that stops structures out. \`contract_switch: raw\` reads the series as it is.
+- **Unconfirmed highs/lows** — a bar whose high or low sticks far out past its neighbours is counted, with any stop it fired, but kept: the largest measured were real. \`bad_ticks: clamp\` cuts them.
+- **Account capital (funds check)** — with \`capital\` set, each backtest entry is checked as live checks a LIVE one: margin plus what the broker holds for the safety stops, against capital plus the net so far. Fewer lots when fewer fit; none, and the day stands down. The result says how many entries were resized or skipped.
 
 ### Parameters
 Every structure setting (profit target, stop loss, hold days, entry time, …) is listed and editable. In the Optimizer each one can be given a range to sweep.`,
@@ -203,6 +210,14 @@ Auto also tries a later [expiry-day entry](#expiry-day-times) (10:30 against the
 2. **Trial on PAPER** puts the expiry-day time on the [PAPER twin](#deploy-twins) of each LIVE deployment that runs the same structure on the same index, once the check has run. The LIVE deployment is not changed. With no such LIVE deployment, save the champion as a strategy and deploy it: a new deployment trades on PAPER until the Go-Live gates pass.
 
 A signal-entry champion has no recorded check: the replay moves clock entries only.
+
+### Evidence chips on each champion
+Stage 4 also measures how much of a champion's result could be luck, and shows it as chips under its settings (**Evidence in numbers** opens them):
+- **Range** — its net over 2,000 resamplings of its own days (5th to 95th percentile). A range that crosses zero is flagged.
+- **Deflated Sharpe** — its Sharpe after allowing for how many settings the run tried. Shown at every combination tried and at the distinct strategies of stage 1; the truth sits between. 0.95 or more survives.
+- **Walk-forward** — picking the best result of the last 60 days, then trading it for the next 20, over and over. A loss is flagged.
+- **Neighbours** — the same settings with the leg stop ±0.1 and the entry ±15 minutes. If a neighbour loses, the champion is an **isolated peak** and moves to the end of the list (the card says what rank it had).
+- **Day types** — its net by expiry day, opening gap and event day (including the weekly US oil and gas inventory reports on MCX). One that earns it all on one kind of day is flagged.
 
 ### Consistency: rising, falling and sideways markets
 Validation alone cannot tell a strategy that wins in **any** market from one that only wins in a **falling** one when the training and validation windows come from the same year. So every result is also split two ways:
@@ -376,6 +391,28 @@ The LIVE events that explain a day's difference are listed on that day, and so a
 - **Would acting on it have helped?** — real trades grouped by the verdict they had, and what halving HALF trades or skipping STAND ASIDE trades would have changed.
 
 > **Note:** The replay uses model option prices (one volatility per day): trust the *ordering* of quiet/normal/wild more than the exact ₹ amounts. The direction lean is display only — it failed to predict in testing.`,
+        },
+        {
+            id: 'deploy-leg-stop-follow',
+            title: 'Deploy · Leg-stop follow (PAPER)',
+            where: 'Deploy tab, under the market regime card',
+            md: `When a short leg is losing, the sellers on that side are losing. This card tests whether **buying that same option** then makes money. It runs on **PAPER only: no order is ever placed**, and it does not count toward any cap, margin, daily loss or halt.
+
+**When a follow opens.** On any deployment, PAPER or LIVE, a short leg that:
+- reaches **1.2×**, **1.3×** or **1.4×** what it was sold for. These are only checked below that deployment's own leg stop.
+- has its **leg stop** fire.
+
+Each one opens a 1-lot paper **buy** of that option at the ask. There is one follow per option, per trigger, per day. Other deployments reaching the same option are listed on it as **+N more**.
+
+**What it records.** Each follow is **booked at a +15% target**; if that is never reached, it is sold at 15:10. On the recorded leg stops, this quick target won 69% of the time at +₹232 a lot. The 60-minute exit made more per trade (+₹404), but won only 48%.
+
+Every other exit is recorded on the same trade: 15, 30 and 60 minutes, held to 15:10, +30% target / −20% stop, and +50% / −25%. The option's price is saved every 15 s up to 15:10. **Any target, stop or time limit can be re-run** on those saved prices, and the card shows the best ones so far.
+
+**Tags, not filters.** A follow on an **expiry day**, or one **after 13:30**, is marked. Both were weak in the study, so they are measured rather than skipped. A trigger the rule does not take is counted under **Not followed**, with its reason.
+
+**The study** runs the same rule over every short leg of every recorded multileg trade, priced on the option-chain archive. It only uses a leg's price while the leg was still held, so nothing from later in the day leaks in. It compares each trigger with a **control**: the at-the-money option of the same side, bought at the same time of day on every day with no trigger. Exits are ranked by the **worse half** of the period, so an exit must hold up in both halves.
+
+> **Note:** fewer than half of the trades win at the time exits. The money comes from trend days. Judge it on the new trades as they collect, and go LIVE only by your own decision.`,
         },
         {
             id: 'deploy-saved-strategies',
