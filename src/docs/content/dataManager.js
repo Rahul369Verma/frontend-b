@@ -6,6 +6,24 @@ export default {
     summary: 'Backtests, the optimizer and the AI models all need past prices. The broker only gives limited history (and none for options that have already expired), so the app keeps its own archive. This page shows the live option-chain recorder and lets you download and store more history.',
     sections: [
         {
+            id: 'inventory',
+            title: 'What data we have',
+            md: `The first panel lists **every dataset the platform holds**, measured live: what it is, how fine it is, what it covers, the first and last moment stored, how many market sessions, how much is stored and its size, and how long it is kept. **Show per instrument** splits a row by index, commodity or coin. It measures again every 15 minutes, or when you press **Measure again**.
+
+**How fine is each kind of data?**
+
+| Resolution | Meaning | Where we have it |
+|---|---|---|
+| **Every tick** | each price change the broker sent, several a second | NSE/BSE index options near the money: the **quote tape**, since 2-Nov-2026 |
+| **About 1 minute** | a snapshot of the whole option chain each minute | NSE/BSE chains since 15-Sep-2026; MCX chains since 18-Nov-2026; Delta options since 28-Oct-2026 |
+| **5 minutes** | Delta's mark price of expired options | every BTC/ETH option near the money since January 2024 |
+| **Daily** | one candle per contract per session | NSE/BSE index options (bhavcopy) since January 2024; MCX options and futures from Fyers' expired-data service; NSE stocks since March 2020 |
+
+**The five groups.** *Recorded by the platform*: production saves these while markets are open (dev reads them, read-only, through the database tunnel). *Downloaded history*: fetched once for research. *CSV files*: downloads made on this page. *Asked from the broker when needed*: nothing is kept; every backtest asks again. *Trading records*: what the engines did.
+
+**Broker plan.** The table under the datasets shows Fyers' published limits on our plan (**Standard**) next to **Prime**: requests per second, minute and day, live-feed symbols, how far back candles go, expired-contract data, brokerage and price. Below it, **Limit replies from Fyers** counts the days production was refused because it sent more requests in a minute than the plan allows. A row shows **Could not measure** with the reason when a store cannot be reached (on dev, usually the database tunnel is not running).`,
+        },
+        {
             id: 'data-health',
             title: 'Data health',
             md: `The top panel answers four questions: is every recorder saving, is what it saved intact, did last night's backup reach the off-site bucket, and how long until the server disk or the bucket fills up? It checks every 15 minutes. **Check now** runs it at once.

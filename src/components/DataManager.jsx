@@ -8,6 +8,7 @@ import DocLink from './DocLink.jsx';
 import DeltaOptionDataPanel from './DeltaOptionDataPanel.jsx';
 import QuoteTapePanel from './QuoteTapePanel.jsx';
 import DataHealthPanel from './DataHealthPanel.jsx';
+import DataInventoryPanel from './data/DataInventoryPanel.jsx';
 
 /**
  * Archive repair: fill the recorder's missing minutes from the broker's 1-minute candles
@@ -567,6 +568,7 @@ const DataManager = () => {
                 <DocLink to="data-manager" label="Guide" className="text-xs" />
             </h1>
 
+            <DataInventoryPanel />
             <DataHealthPanel />
             {OptionArchivePanel}
             <QuoteTapePanel />
