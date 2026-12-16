@@ -69,7 +69,8 @@ export default function QuoteTapePanel() {
                             <ul className="space-y-0.5 text-fg-3 mt-1">
                                 {st.tape.days.map((d) => <li key={d._id}><span className="text-fg-2">{d._id}</span> · {num(d.ticks)} ticks · {mb(d.bytes)}{d.raw ? ` (${(d.raw / Math.max(1, d.bytes)).toFixed(1)}× compressed)` : ''}</li>)}
                             </ul>
-                        ) : <p className="text-fg-5">Nothing recorded yet.</p>}
+                        ) : <p className="text-fg-5">{st.tape.measuring > 0 ? 'Measuring the recorded days…' : 'Nothing recorded yet.'}</p>}
+                        {st.tape.measuring > 0 && <p className="text-2xs text-fg-5 mt-1" data-testid="tape-measuring">Still measuring {num(st.tape.measuring)} day(s) in the background — each past day is measured once, then shown here.</p>}
                         <p className="text-2xs text-fg-5 mt-1">
                             Stored {mb(st.tape.storage?.storageSizeBytes)} on disk · {num(st.tape.storage?.documents)} chunks
                             {rec?.metrics?.errors ? ` · ${rec.metrics.errors} error(s) (last: ${rec.metrics.lastError})` : ''}

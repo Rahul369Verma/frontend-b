@@ -9,6 +9,7 @@ import DeltaOptionDataPanel from './DeltaOptionDataPanel.jsx';
 import QuoteTapePanel from './QuoteTapePanel.jsx';
 import DataHealthPanel from './DataHealthPanel.jsx';
 import DataInventoryPanel from './data/DataInventoryPanel.jsx';
+import MarketDataHomePanel from './data/MarketDataHomePanel.jsx';
 
 /**
  * Archive repair: fill the recorder's missing minutes from the broker's 1-minute candles
@@ -541,7 +542,7 @@ const DataManager = () => {
                         </tr></thead>
                         <tbody>
                             {(oa.coverage || []).length === 0 ? (
-                                <tr><td colSpan={7} className="py-3 text-center text-fg-5">No snapshots recorded yet — press “Snapshot now” to verify the pipeline, or wait for market hours in production.</td></tr>
+                                <tr><td colSpan={7} className="py-3 text-center text-fg-5">{oa.measuring > 0 ? 'Measuring the recorded days…' : 'No snapshots recorded yet — press “Snapshot now” to verify the pipeline, or wait for market hours in production.'}</td></tr>
                             ) : oa.coverage.map((c) => (
                                 <tr key={c.symbol} className="border-b border-line-0/70">
                                     <td className="py-1 text-fg-2">{String(c.symbol).split(':')[1]?.replace('-INDEX', '') || c.symbol}</td>
@@ -556,6 +557,7 @@ const DataManager = () => {
                         </tbody>
                     </table>
                 </div>
+                {oa.measuring > 0 && <div className="text-2xs mt-1 text-fg-5">Still measuring {fmtNum(oa.measuring)} day(s) in the background: the totals above leave them out until they are counted.</div>}
                 {optArchMsg && <div className="text-xs mt-3 text-fg-3">{optArchMsg}</div>}
             </>)}
         </div>
@@ -569,6 +571,7 @@ const DataManager = () => {
             </h1>
 
             <DataInventoryPanel />
+            <MarketDataHomePanel />
             <DataHealthPanel />
             {OptionArchivePanel}
             <QuoteTapePanel />

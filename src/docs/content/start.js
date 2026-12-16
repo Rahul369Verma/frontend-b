@@ -79,7 +79,7 @@ At the bottom of the rail are the **Appearance** settings (theme, text size, con
             id: 'time-and-sessions',
             title: 'Times, sessions and "stale" data',
             md: `- **All times are Indian Standard Time (IST)**, shown on a 24-hour clock (14:10 = 2:10 pm).
-- A **session** is one trading day. Indian equity and index markets open at **09:15** and close at **15:30** IST on weekdays, except exchange holidays (listed on [Market Rules](market-rules)). Some calculations use **15:40**, when the closing session of the derivatives market ends.
+- A **session** is one trading day. Indian equity and index markets open at **09:15** and close at **15:30** IST on weekdays, except exchange holidays (listed on [Market Rules](market-rules)). Futures and options trade a little longer: until **15:45** since 7-Dec-2026 (15:40 before that), so positions are watched until then.
 - Outside market hours prices do not move. The app then shows the **last known** value and usually marks it as **stale** (for example "mark 8h old"). A stale number is a snapshot, not a live reading.
 - "Today" always means the current IST trading day.`,
         },

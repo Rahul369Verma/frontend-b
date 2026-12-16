@@ -27,6 +27,7 @@ import { usePolling } from '../../hooks/usePolling.js';
 import { useConfirm } from '../confirmContext.js';
 import { toast } from '../toastStore.js';
 import { sideState, sideMeaning, gateVerdict, MODE_LINE } from './directionState.js';
+import { derivativesCloseOn } from '../../config/marketSession.js';
 import DirectionGateHistory from './DirectionGateHistory.jsx';
 import BlockedTrades from './BlockedTrades.jsx';
 import GateDecisions from './GateDecisions.jsx';
@@ -140,7 +141,7 @@ function Details({ data }) {
                     columns={[
                         { key: 'date', header: 'Session', render: r => (r.at
                             ? <span title={r.live ? 'Session still open — this is the reading so far, not the close' : 'Measured at the session close'}>{istDateTime(r.at)}{r.live ? ' (so far)' : ''}</span>
-                            : `${r.date}, 15:40`) },
+                            : `${r.date}, ${derivativesCloseOn('NSE', r.date)}`) },
                         { key: 'CE', header: 'CE', align: 'right', render: r => `${pct0(r.CE)} (${r.ceN})` },
                         { key: 'PE', header: 'PE', align: 'right', render: r => `${pct0(r.PE)} (${r.peN})` },
                     ]} />

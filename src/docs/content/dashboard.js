@@ -117,7 +117,7 @@ Over roughly the last 4 weeks:
 The **badge** on the right is the verdict. Its icon matters: **✓** = blocking would have made money, **✕** = blocking would have cost money, **i** = information only — there are not yet enough blocked trades to judge (it needs 10 or more).
 
 ## Confidence at each session close
-One row per trading day: each side's confidence measured at that day's **15:40 IST close** (the time is shown), with the number of trades counted in brackets. Today's row says **(so far)** until the session ends, because the day is not over. Read it as a history: watching a side's confidence fall below the floor and recover is how you see the gate "think".
+One row per trading day: each side's confidence measured at that day's derivatives close (**15:45 IST**, 15:40 before 7-Dec-2026; the time is shown), with the number of trades counted in brackets. Today's row says **(so far)** until the session ends, because the day is not over. Read it as a history: watching a side's confidence fall below the floor and recover is how you see the gate "think".
 
 ## Is it helping?
 One sentence on whether blocking has made or cost money over roughly the last 4 weeks. Until 10 or more trades have been blocked it says **too few to judge** — a handful of trades can go either way by luck.

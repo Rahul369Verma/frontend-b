@@ -12,8 +12,10 @@
  * different bell from the engine is how a card ends up promising a close that
  * never happens — which is exactly what it did before this existed.
  *
- * THE DAY, AS OF 3 AUGUST 2026 (SEBI closing-auction framework):
- *   DERIVATIVES  09:15 → 15:40   index/stock futures & options. Every position
+ * THE DAY, AS OF 3 AUGUST 2026 (SEBI closing-auction framework; later changes are
+ * DATED in SESSION_CHANGES, exactly as in the backend):
+ *   DERIVATIVES  09:15 → 15:40   index/stock futures & options (15:45 from
+ *                                7-Dec-2026). Every position
  *                                this platform holds lives here, so this is the
  *                                window for anything about managing risk.
  *   INDEX        09:15 → 15:30   the index tape (continuous to 15:15, then an
@@ -24,16 +26,23 @@
 
 export const SEGMENTS = { DERIVATIVES: 'DERIVATIVES', INDEX: 'INDEX', CASH: 'CASH' };
 
+/** Dated changes, oldest first — the backend's src/domain/time/session CHANGES. */
+export const SESSION_CHANGES = [
+    { from: '2026-12-07', exchange: 'NSE', segment: 'DERIVATIVES', close: '15:45' },
+    { from: '2026-12-07', exchange: 'BSE', segment: 'DERIVATIVES', close: '15:45' },
+];
+
+/** TODAY's table (every change applied) — what the server's GET /api/market-session returns. */
 export const SESSION_TABLE = {
     NSE: {
         // expiryInstant = when a contract SETTLES (15:30); close = the last instant
-        // it can be TRADED (15:40). Mirrors the backend's separation of the two.
-        DERIVATIVES: { open: '09:15', close: '15:40', expiryInstant: '15:30' },
+        // it can be TRADED (15:45 from 7-Dec-2026). Mirrors the backend's separation of the two.
+        DERIVATIVES: { open: '09:15', close: '15:45', expiryInstant: '15:30' },
         INDEX: { open: '09:15', close: '15:30' },
         CASH: { open: '09:15', close: '15:15', auctionEnd: '15:35' },
     },
     BSE: {
-        DERIVATIVES: { open: '09:15', close: '15:40', expiryInstant: '15:30' },
+        DERIVATIVES: { open: '09:15', close: '15:45', expiryInstant: '15:30' },
         INDEX: { open: '09:15', close: '15:30' },
         CASH: { open: '09:15', close: '15:15', auctionEnd: '15:35' },
     },
@@ -80,6 +89,19 @@ export function sessionFor(symbolOrOpts, segmentHint = null) {
     const s = byEx[segment] || byEx[SEGMENTS.DERIVATIVES];
     const openMin = toMin(s.open), closeMin = toMin(s.close);
     return { exchange, segment, open: s.open, close: s.close, openMin, closeMin, minutes: closeMin - openMin, auctionEnd: s.auctionEnd || null };
+}
+
+/**
+ * The derivatives close in force on an IST day ('YYYY-MM-DD'): a dated change applies from its
+ * day on; before the first one the close is the 3-Aug-2026 one (15:40).
+ */
+export function derivativesCloseOn(exchange = 'NSE', day = null) {
+    const today = sessionFor({ exchange, segment: SEGMENTS.DERIVATIVES }).close;
+    const changes = SESSION_CHANGES.filter((c) => c.exchange === exchange && c.segment === SEGMENTS.DERIVATIVES && c.close);
+    if (!day || !changes.length) return today;
+    let close = '15:40';
+    for (const c of changes) if (String(day).slice(0, 10) >= c.from) close = c.close;
+    return close;
 }
 
 /** The outer bound for anything about MANAGING risk — always the derivatives close. */

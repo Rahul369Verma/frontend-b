@@ -465,8 +465,14 @@ Changes of state are also saved permanently in the journal, so "why didn't it tr
         {
             id: 'deploy-toolbar',
             title: 'Deploy · Filters, bulk actions and book exposure',
-            md: `- **Filter** — all books, LIVE only, PAPER only, **Open only** (deployments holding a structure).
-- **Sort** — by state, MTM, total P&L or name.
+            md: `The filter row above the cards (each choice is remembered on this browser):
+- **Book** — all books, LIVE only, PAPER only, **Open only** (deployments holding a structure).
+- **Structure** — one structure (Short Straddle, Long Straddle, Iron Condor…), each with how many cards it has.
+- **Market** — index options (NSE/BSE), commodities (MCX) or crypto (Delta), or one underlying (NIFTY50, CRUDEOIL, GOLDM…). CRUDEOIL does not include its mini, CRUDEOILM.
+- **Consistency**, on the deployment's **own booked trades**: the score from 0 to 100 that Results → Strategies shows (the share of profitable months, or weeks under 120 days, × how straight the equity line is). **Steady** is 60 or more; 50 is the bar the live check uses. Under **10 trades** a deployment is not scored and counts as *too few trades to tell*.
+- **Consistency**, as the **Auto tier**: the backtest's steadiness verdict its saved strategy was deployed with. **A**: profitable in rising, falling and flat markets and out-of-sample. **B**: one steadiness check. **C**: a tier-A strategy's settings copied to the mini contract. Strategies saved by hand have no tier.
+- **Sort** — by state, MTM, total P&L, consistency, win % or name. LIVE cards always come first; cards without the number (no trades yet) go last.
+- **Clear N filters · M hidden** — appears when a filter is set, and says how many cards it hides. The panel title shows *shown/total*.
 - **Stop all** stops every deployment from entering (open structures are still managed). **Close all** closes every open structure now. Both ask for confirmation; if any LIVE structure is open, Close all also makes you type **CLOSE ALL**.
 - **Book exposure** — the whole book's greeks against the engine's limits: Δ (₹ per index point), V (₹ per volatility point — **short vega** is what the vega cap limits) and Θ (₹ per day).
 - **live · updated hh:mm:ss** — the cards are **pushed** by the server. Each open structure's MTM updates every second from live prices, and an entry, exit or leg stop shows the moment it happens. The page also re-reads everything once a minute, so nothing missed stays missed. Without the **live** label the push is not connected, and the cards refresh every 5 seconds as before.
@@ -482,6 +488,10 @@ The engine runs its full check every **10 seconds** (every 4 seconds while a str
 ### Header
 Name, mode (PAPER / LIVE), status (ACTIVE / STOPPED) and position state (IDLE, ENTERING, OPEN, EXITING). Buttons:
 - **📈 chart** — the live risk graph (next section). **📊 activity** — its equity curve. **journal** — its own engine events. **🧾 results** — opens the [Results tab](#results-tab) showing only this deployment. **details** — full order detail.
+
+Under the name: structure, underlying, lots, entry, then:
+- **consistency 69 · win 71% · 56 trades · checks 7/8**: its consistency score, win rate and trade count, and how many of the live checks it passes (hover for the failing ones). These are the Results → Strategies numbers and are refreshed every 2 minutes. Under 10 trades it reads *too few trades to tell (N)* or *no trades yet*.
+- **Auto tier A/B/C**: the steadiness tier its saved strategy was deployed with (see the filters above).
 
 ### Tiles
 - **MTM net** — what you would keep if you closed now, after charges. When the market is closed it is marked with its age ("⚠ … 9.6h old") because it is a snapshot that may pre-date the closing prices; opening details re-prices it from the broker.

@@ -131,6 +131,9 @@ export default function BrokerAccounts({ onMessage }) {
         act(`${a.id}:activate`, () => axios.post(`${API_URL}/broker-accounts/${a.id}/activate`), (d) => loginResult(d.session, a.label));
     };
     const login = (a) => act(`${a.id}:login`, () => axios.post(`${API_URL}/broker-accounts/${a.id}/login`), (d) => loginResult(d.session, a.label));
+    // an account that is not active logs in for research downloads only; the platform's session stays where it is
+    const dataLogin = (a) => act(`${a.id}:datalogin`, () => axios.post(`${API_URL}/broker-accounts/${a.id}/login`),
+        () => say('success', `"${a.label}" is logged in for downloads. The platform still uses the active account.`));
     const browserLogin = async () => {
         try {
             const r = await axios.get(`${API_URL}/auth/fyers/url`);
@@ -214,10 +217,16 @@ export default function BrokerAccounts({ onMessage }) {
                                         </button>
                                     </>
                                 ) : (
-                                    <button type="button" className={btnPrimary} onClick={() => activate(a)} disabled={!!busy || !keyOk || liveOpen > 0}
-                                        title={liveOpen > 0 ? 'Close the open LIVE positions first' : 'Use this account for prices and orders'}>
-                                        <LogIn className={`w-4 h-4 ${b('activate') ? 'animate-pulse' : ''}`} aria-hidden="true" />Make active
-                                    </button>
+                                    <>
+                                        <button type="button" className={btnPrimary} onClick={() => activate(a)} disabled={!!busy || !keyOk || liveOpen > 0}
+                                            title={liveOpen > 0 ? 'Close the open LIVE positions first' : 'Use this account for prices and orders'}>
+                                            <LogIn className={`w-4 h-4 ${b('activate') ? 'animate-pulse' : ''}`} aria-hidden="true" />Make active
+                                        </button>
+                                        <button type="button" className={btnPlain} onClick={() => dataLogin(a)} disabled={!!busy || !keyOk}
+                                            title="Log in this account for research downloads only (Data Manager → Fyers accounts for downloads). Prices and orders stay on the active account.">
+                                            <RefreshCw className={`w-4 h-4 ${b('datalogin') ? 'animate-spin' : ''}`} aria-hidden="true" />Log in for downloads
+                                        </button>
+                                    </>
                                 )}
                                 <button type="button" className={btnPlain} disabled={!!busy || !keyOk}
                                     onClick={() => setForm({ mode: 'edit', id: a.id, initial: { ...EMPTY, label: a.label, appId: a.appId, redirectUrl: a.redirectUrl, clientId: '' }, saved: a.saved, errors: null })}>
@@ -245,7 +254,8 @@ export default function BrokerAccounts({ onMessage }) {
                     <li><strong>Whitelist this server's IP</strong> on the Fyers app (for production: <span className="font-mono">140.245.27.120</span>). Fyers refuses orders from any other address.</li>
                     <li><strong>Add it here:</strong> Add Fyers account → fill every field → Save account. The first account becomes active and logs in straight away; the card shows whether the login worked and, if not, which step failed.</li>
                     <li><strong>To switch accounts</strong>, close all LIVE positions, then press <em>Make active</em> on the other account. Prices and orders move to it within seconds.</li>
-                    <li><strong>One server per Fyers account.</strong> Two servers (prod, dev, the optimizer box) logged in with the same account keep logging each other out. Give each server its own account.</li>
+                    <li><strong>One server per Fyers app.</strong> Fyers keeps one session per account <em>per app</em>: two servers logged in through the same app keep logging each other out. The same Fyers account can be used by two servers if each has its own API app.</li>
+                    <li><strong>More accounts = faster downloads.</strong> Every saved account that is not active is used for research downloads only (Data Manager → Fyers accounts for downloads), each at its own Fyers limits, and logs in once a day by itself. Production's accounts are borrowed read-only — this server never logs in an app production uses.</li>
                 </ol>
             </Card>
 

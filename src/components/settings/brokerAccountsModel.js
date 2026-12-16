@@ -24,7 +24,10 @@ export function sessionLine(account, session) {
         }
         return { tone: 'critical', text: session.tokenExpired ? 'Token expired — log in again' : 'Not logged in' };
     }
-    if (account.token && !account.token.expired && account.token.expiresAt) return { tone: 'neutral', text: `Saved token valid until ${istDateTime(account.token.expiresAt)}` };
+    if (account.token && !account.token.expired && account.token.expiresAt) {
+        return { tone: 'neutral', text: account.active ? `Saved token valid until ${istDateTime(account.token.expiresAt)}` : `Logged in for downloads — token valid until ${istDateTime(account.token.expiresAt)}` };
+    }
+    if (!account.active) return { tone: 'muted', text: 'Used for downloads once logged in' };
     return { tone: 'muted', text: 'Not in use' };
 }
 

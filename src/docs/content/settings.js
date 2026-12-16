@@ -60,7 +60,9 @@ The secret key, PIN and TOTP key are **encrypted on the server** and are never s
 
 **Switching accounts.** Press **Make active** on another account. The data feed and every order move to it within seconds. This is **refused while a LIVE position is open**, because that position's orders and stop-loss belong to the account that opened it. Close it first. Deleting the active account has the same rule.
 
-> **Warning:** Use one Fyers account per server. Two servers (production, a dev machine, the optimizer box) logged in with the same account keep logging each other out. Live orders also need the server's IP address whitelisted in the Fyers dashboard. A successful [broker drill](go-live#drills) proves everything works.`,
+**Accounts that are not active: downloads only.** A saved account that is not active never trades and never feeds prices. Research downloads use it, spreading their requests over every connected account (see [What data we have](data-manager#inventory)). Press **Log in for downloads** to log it in now; downloads also log it in once a day by themselves. The platform's session stays on the active account.
+
+> **Warning:** Fyers keeps **one session per account per app**. Two servers (production, a dev machine, the optimizer box) logged in through the same app keep logging each other out. The same Fyers account can serve two servers if each has **its own API app**: create a second app on that account and save it on the second server. A dev server never logs in the app production trades on (production logs in only its active account). It borrows production's token, read-only, for downloads. Downloads use the trading account only at night (weekdays 00:00–08:30 IST, all weekend), never in market hours. You can switch any account off in [What data we have](data-manager#inventory). Live orders also need the server's IP address whitelisted in the Fyers dashboard. A successful [broker drill](go-live#drills) proves everything works.`,
         },
         {
             id: 'angel',

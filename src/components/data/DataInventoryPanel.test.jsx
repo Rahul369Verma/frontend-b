@@ -76,6 +76,59 @@ describe('What data we have (inventory panel)', () => {
         expect(await screen.findByText('Measure again')).toBeTruthy();   // the second measurement landed
     });
 
+    it('lists the Fyers accounts downloads use: borrowed or own token, plan, pace now and today\'s use', async () => {
+        const accounts = {
+            asOf: '2026-12-16T00:10:00Z', prodError: null, download: { running: false },
+            rules: ['Every Fyers user is one budget, whichever app its token is from.'],
+            rows: [
+                { id: 'a1', refusesOld: false, label: 'Main (dev app)', client: 'YR…37', shared: 'this stack', token: { origin: 'this stack', label: 'Main (dev app)', appId: 'X-100', validUntil: '2026-12-17T00:30:00Z' }, plan: 'standard', pacePerMin: 15, today: { requests: 12, expiredIntraday: 10, expiredIntradayCap: 10, allowanceUsed: true, strikes: 0, retired: null } },
+                { id: 'b2', label: 'sonia (production)', client: 'FA…89', shared: 'production', token: { origin: 'production', label: 'sonia', appId: 'Y-200', validUntil: '2026-12-17T00:30:00Z' }, plan: 'prime', declaredPlan: 'prime', noDailyCapDay: '2026-12-16', pacePerMin: 250, today: { requests: 900, expiredIntraday: 880, expiredIntradayCap: null, strikes: 0, retired: null } },
+                { label: 'Spare', client: 'AB…45', shared: null, token: null, why: 'no valid token', plan: null, pacePerMin: 45, today: { requests: 0 } },
+            ],
+        };
+        axios.get.mockImplementation((url) => Promise.resolve({ data: /fyers-accounts/.test(url) ? accounts : payload }));
+        render(<DataInventoryPanel />);
+        const sec = await screen.findByTestId('fyers-download-accounts');
+        await screen.findAllByTestId('fyers-account-row');
+        const rows = screen.getAllByTestId('fyers-account-row');
+        expect(rows).toHaveLength(3);
+        expect(rows[0].textContent).toMatch(/expired-intraday allowance used/);
+        expect(rows[1].textContent).toMatch(/borrowed from production \("sonia"\)/);
+        expect(rows[1].textContent).toMatch(/Prime \(proven 2026-12-16\)/);
+        expect(rows[0].textContent).toMatch(/Standard/);
+        axios.put = vi.fn().mockResolvedValue({ data: { id: 'a1', declaredPlan: 'prime' } });
+        fireEvent.change(screen.getByLabelText('Plan of Main (dev app)'), { target: { value: 'prime' } });
+        expect(axios.put).toHaveBeenCalledWith(expect.stringMatching(/\/data\/fyers-accounts\/a1\/plan$/), { plan: 'prime' });
+        expect(rows[1].textContent).toMatch(/trading account of production/);
+        expect(rows[1].textContent).toMatch(/up to 250 a minute now/);
+        expect(rows[2].textContent).toMatch(/not usable/);
+        expect(sec.textContent).toMatch(/2 of 3 usable now/);
+    });
+
+    it('a trading account downloads only at night, an account switched off says so, and the switch turns downloads off or on', async () => {
+        const accounts = {
+            asOf: '2026-12-16T02:00:00Z', prodError: null, download: { running: false }, rules: [],
+            rows: [
+                { id: 'm1', label: 'Main (dev app)', client: 'YR…37', shared: 'this stack + production', off: null, nightOnly: true, night: false, downloads: null, token: { origin: 'this stack', label: 'Main (dev app)', appId: 'X-100', validUntil: '2026-12-17T00:30:00Z' }, plan: 'standard', pacePerMin: 0, today: { requests: 0 } },
+                { id: 's1', label: 'sonia', client: 'FA…89', shared: null, off: null, nightOnly: false, downloads: null, token: { origin: 'this stack', label: 'sonia', appId: 'Y-200', validUntil: '2026-12-17T00:30:00Z' }, plan: 'standard', pacePerMin: 45, today: { requests: 3 } },
+                { id: 'x1', label: 'Spare', client: 'AB…45', shared: null, off: 'turned off for downloads', nightOnly: false, downloads: false, token: { origin: 'this stack', label: 'Spare', appId: 'Z-200', validUntil: '2026-12-17T00:30:00Z' }, plan: 'standard', pacePerMin: 0, today: { requests: 0 } },
+            ],
+        };
+        axios.get.mockImplementation((url) => Promise.resolve({ data: /fyers-accounts/.test(url) ? accounts : payload }));
+        render(<DataInventoryPanel />);
+        const sec = await screen.findByTestId('fyers-download-accounts');
+        const rows = await screen.findAllByTestId('fyers-account-row');
+        expect(rows[0].textContent).toMatch(/trading account — downloads only at night \(weekdays 00:00–08:30 IST, all weekend\)/);
+        expect(rows[1].textContent).toMatch(/up to 45 a minute now/);
+        expect(rows[2].textContent).toMatch(/not used for downloads: turned off for downloads/);
+        expect(sec.textContent).toMatch(/1 of 3 usable now/);
+        axios.put = vi.fn().mockResolvedValue({ data: { id: 'x1', downloads: true } });
+        fireEvent.click(screen.getByLabelText('Start downloads on Spare'));
+        expect(axios.put).toHaveBeenCalledWith(expect.stringMatching(/\/data\/fyers-accounts\/x1\/downloads$/), { on: true });
+        fireEvent.click(screen.getByLabelText('Stop downloads on sonia'));
+        expect(axios.put).toHaveBeenLastCalledWith(expect.stringMatching(/\/data\/fyers-accounts\/s1\/downloads$/), { on: false });
+    });
+
     it('formats bytes and both kinds of dates', () => {
         expect(bytes(2.09e9)).toBe('2.09 GB');
         expect(bytes(34e6)).toBe('34 MB');

@@ -13,7 +13,7 @@
  *                       mark, and 0 throughout when the trade has no path)
  *   t ≥ exit          → bookedNet (the booked result, costs included)
  *
- * Day D's window is [D 09:15 IST, D 15:40 IST], widened to take in every event
+ * Day D's window is [D 09:15 IST, D's close IST (15:40; 15:45 from 7-Dec-2026)], widened to take in every event
  * dated D (an entry, an exit, or a path mark inside a trade's life). Trade i's
  * CONTRIBUTION to D at t is value_i(t) − baseline_i,D, where the baseline is
  * 0 for a trade opened inside D's window and, for a position carried in, the
@@ -52,12 +52,19 @@
  * Cost ≈ Σ(points while open) + Σ(marks), not days × trades × points.
  */
 
+import { derivativesCloseOn } from '../config/marketSession.js';
+
 const MIN_MS = 60000;
+
 const DAY_MS = 86400000;
 /** IST is a fixed UTC+05:30 — India has no daylight saving. */
 const IST_OFFSET_MS = 330 * MIN_MS;
 const SESSION_OPEN_MS = (9 * 60 + 15) * MIN_MS;
-const SESSION_CLOSE_MS = (15 * 60 + 40) * MIN_MS;
+// that day's own derivatives close: 15:40, and 15:45 from 7-Dec-2026 (config/marketSession SESSION_CHANGES)
+const sessionCloseMs = (dayNum) => {
+    const [h, m] = derivativesCloseOn('NSE', new Date(dayNum * DAY_MS).toISOString().slice(0, 10)).split(':').map(Number);
+    return (h * 60 + m) * MIN_MS;
+};
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const PATH_SOURCES = new Set(['recorded', 'archive']);
 
@@ -423,7 +430,7 @@ export function buildDayCurves(normTrades, { stepMin = 1 } = {}) {
             n: d.n,
             open,
             startMs: Math.min(open, d.lo),
-            endMs: Math.max(midnight + SESSION_CLOSE_MS, d.hi),
+            endMs: Math.max(midnight + sessionCloseMs(d.n), d.hi),
             members: [],
         };
     });

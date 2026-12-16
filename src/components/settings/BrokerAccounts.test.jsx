@@ -108,6 +108,14 @@ describe('Broker accounts', () => {
     it('sessionLine: an expired token on the active account reads as such', () => {
         expect(sessionLine(MAIN, { authenticated: true, tokenExpired: true }).text).toMatch(/Token expired/);
         expect(sessionLine(MAIN, { authenticated: false }).tone).toBe('critical');
-        expect(sessionLine(FAMILY, SESSION).text).toBe('Not in use');
+        expect(sessionLine(FAMILY, SESSION).text).toBe('Used for downloads once logged in');
+    });
+
+    it('an account that is not active can log in for downloads; the reply keeps the platform on the active account', async () => {
+        render(<BrokerAccounts />);
+        const btn = await screen.findByRole('button', { name: /Log in for downloads/ });
+        expect(btn).toBeTruthy();
+        expect(screen.getAllByRole('button', { name: /Log in for downloads/ })).toHaveLength(1);   // not on the active card
+        expect(sessionLine({ ...FAMILY, token: { expired: false, expiresAt: '2026-11-10T00:30:00Z' } }, SESSION).text).toMatch(/^Logged in for downloads — token valid until/);
     });
 });

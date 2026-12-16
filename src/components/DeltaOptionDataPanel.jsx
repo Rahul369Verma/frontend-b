@@ -63,7 +63,8 @@ export default function DeltaOptionDataPanel() {
                                     <li key={c.underlying}><span className="text-fg-2">{c.underlying}</span> · {c.snapshots} snapshots ({c.fullSnapshots} whole-chain) · {when(c.firstAt)} → {when(c.lastAt)} · ~{c.avgContracts} contracts each</li>
                                 ))}
                             </ul>
-                        ) : <p className="text-fg-5">Nothing recorded yet.</p>}
+                        ) : <p className="text-fg-5">{d.measuring > 0 ? 'Measuring the recorded days…' : 'Nothing recorded yet.'}</p>}
+                        {d.measuring > 0 && <p className="text-2xs text-fg-5 mt-1">Still measuring {d.measuring} day(s) in the background: the totals above leave them out until they are counted.</p>}
                         <p className="text-2xs text-fg-5 mt-1">Stored {mb(d.storage?.storageSizeBytes)} on disk ({mb(d.storage?.dataSizeBytes)} raw) · kept {d.retentionDays} days{rec?.metrics?.failures ? ` · ${rec.metrics.failures} failed passes (last: ${rec.metrics.lastError})` : ''}</p>
                     </section>
                 </div>

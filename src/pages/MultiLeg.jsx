@@ -19,6 +19,7 @@ import { estimateStageSizes, sizesForRequest, runSummary, useRunTracker } from '
 import ZoomableChart from '../components/charts/ZoomableChart';
 import { PageHeader, Tabs, Panel, Segmented } from '../components/viz/primitives';
 import { ConsistencyBadge, MarketMix, ConsistencyCheckBar } from '../components/multileg/ConsistencyView.jsx';
+import { passesDeployFilters, deployFilterOptions, sortDeployments, consistencyOfRow, activeDeployFilterCount, DEPLOY_SORTS, DEFAULT_DEPLOY_FILTERS } from '../components/multileg/deployFilters.js';
 import { orderRows, verdictFor } from '../components/multileg/consistencyFormat.js';
 import ChampionEvidence from '../components/multileg/ChampionEvidence.jsx';
 import { ROUTES } from '../config/routes.js';
@@ -337,6 +338,12 @@ export default function MultiLeg() {
     const [pending, setPending] = useState({});             // per-action pending flags (button spinners)
     const [depSort, setDepSort] = useLocalStorage('ml_dep_sort', 'state');   // state|mtm|pnl|name
     const [depFilter, setDepFilter] = useLocalStorage('ml_dep_filter', 'all'); // all|LIVE|PAPER|open
+    // the cards' other filters (components/multileg/deployFilters.js): structure, market, consistency
+    const [depType, setDepType] = useLocalStorage('ml_dep_type', 'all');
+    const [depMarket, setDepMarket] = useLocalStorage('ml_dep_market', 'all');
+    const [depCons, setDepCons] = useLocalStorage('ml_dep_cons', 'all');
+    // each deployment's scorecard row (consistency, win %, live check) — GET /multileg/scorecard?lite=1
+    const [depScores, setDepScores] = useState({ rows: null, error: null });
     const [lastPoll, setLastPoll] = useState({ at: null, ok: true });        // deploy-tab freshness/connection
     const [saveName, setSaveName] = useState('');
     const [saveMsg, setSaveMsg] = useState(null);
@@ -827,6 +834,16 @@ export default function MultiLeg() {
         setLastPoll({ at: Date.now(), ok: true });
     }, [refreshMlTrades, refreshToday]);
     const streaming = useLiveRoom('multileg', { multileg_marks: onLiveMarks, multileg_book: onLiveBook }, { enabled: mode === 'deploy' });
+    // the cards' consistency and win % (the Results → Strategies numbers): they change only when a
+    // structure exits, so a slow poll
+    const refreshDepScores = useCallback(() => axios.get(`${API_URL}/multileg/scorecard`, { params: { lite: 1 }, timeout: 30000 })
+        .then(r => setDepScores({ rows: Array.isArray(r.data?.rows) ? r.data.rows : [], error: null }))
+        .catch(e => setDepScores(s => ({ rows: s.rows, error: e.response?.data?.error || e.message }))), []);
+    useEffect(() => {
+        if (mode !== 'deploy') return undefined;
+        const stop = pollInterval(refreshDepScores, 120000, { immediate: true });
+        return () => { stop?.(); };
+    }, [mode, refreshDepScores]);
     useEffect(() => {
         if (mode !== 'deploy') return;
         refreshSaved(); refreshDeployments(); refreshTwins(); refreshToday();
@@ -1869,18 +1886,19 @@ export default function MultiLeg() {
     ];
 
     // Deployments filtered + sorted for the panel (LIVE always first — real money on top).
-    const visibleDeps = useMemo(() => {
-        const isOpen = (d) => ['OPEN', 'ENTERING', 'EXITING'].includes(d.position?.state);
-        let list = (mlDeps.deployments || []).filter(d =>
-            depFilter === 'all' ? true : depFilter === 'open' ? isOpen(d) : d.trade_mode === depFilter);
-        const key = { state: (d) => (isOpen(d) ? 0 : d.status === 'ACTIVE' ? 1 : 2), mtm: (d) => -(d.position?.lastMtmRupees || 0), pnl: (d) => -(d.totals?.netPnl || 0), name: (d) => d.name };
-        const k = key[depSort] || key.state;
-        list = [...list].sort((a, b) => {
-            if ((a.trade_mode === 'LIVE') !== (b.trade_mode === 'LIVE')) return a.trade_mode === 'LIVE' ? -1 : 1; // LIVE first
-            const ka = k(a), kb = k(b); return typeof ka === 'string' ? ka.localeCompare(kb) : ka - kb;
-        });
-        return list;
-    }, [mlDeps.deployments, depFilter, depSort]);
+    // Book, structure, market and consistency: components/multileg/deployFilters.js
+    const depFilters = useMemo(() => ({ ...DEFAULT_DEPLOY_FILTERS, book: depFilter, type: depType, market: depMarket, consistency: depCons }),
+        [depFilter, depType, depMarket, depCons]);
+    const depCtx = useMemo(() => ({
+        rowById: new Map((depScores.rows || []).filter(r => r.deploymentId).map(r => [String(r.deploymentId), r])),
+        // the Auto steadiness tier its saved strategy was deployed with (logic/multileg/paperTiers.js)
+        tierById: new Map((mlDeps.deployments || []).map(d => [String(d._id), savedList.find(s => String(s._id) === String(d.strategyId))?.optimizer?.paperTier || null]).filter(([, t]) => t)),
+    }), [depScores.rows, mlDeps.deployments, savedList]);
+    const visibleDeps = useMemo(() => sortDeployments((mlDeps.deployments || []).filter(d => passesDeployFilters(d, depFilters, depCtx)), depSort, depCtx),
+        [mlDeps.deployments, depFilters, depSort, depCtx]);
+    const depFilterOpts = useMemo(() => deployFilterOptions(mlDeps.deployments || [], depFilters, depCtx, (k) => templates.find(t => t.key === k)?.name),
+        [mlDeps.deployments, depFilters, depCtx, templates]);
+    const clearDepFilters = () => { setDepFilter('all'); setDepType('all'); setDepMarket('all'); setDepCons('all'); };
     // engine-health severity for the top banner
     const engineHealth = useMemo(() => {
         if (!mlStatus) return null;
@@ -2813,12 +2831,6 @@ export default function MultiLeg() {
                                     <span className={`w-1.5 h-1.5 rounded-full ${!lastPoll.ok ? 'bg-red-500' : 'bg-emerald-500 animate-pulse'}`} />
                                     {streaming ? 'live · ' : ''}{lastPoll.at ? `updated ${istTime(lastPoll.at)}` : '…'}{!lastPoll.ok ? ' (offline)' : ''}
                                 </span>
-                                <select value={depFilter} onChange={e => setDepFilter(e.target.value)} className="bg-slate-800 border border-line rounded p-1 text-fg-3" aria-label="Filter deployments">
-                                    <option value="all">All books</option><option value="LIVE">LIVE</option><option value="PAPER">PAPER</option><option value="open">Open only</option>
-                                </select>
-                                <select value={depSort} onChange={e => setDepSort(e.target.value)} className="bg-slate-800 border border-line rounded p-1 text-fg-3" aria-label="Sort deployments">
-                                    <option value="state">Sort: state</option><option value="mtm">Sort: MTM</option><option value="pnl">Sort: total P&L</option><option value="name">Sort: name</option>
-                                </select>
                                 <button onClick={() => bulkAction('stop-all')} disabled={pending.bulk} className="px-2 py-1 rounded border border-amber-700/50 bg-amber-900/20 text-warning hover:bg-amber-900/40 disabled:opacity-40">Stop all</button>
                                 <button onClick={() => bulkAction('close-all')} disabled={pending.bulk} className="px-2 py-1 rounded border border-red-700/50 bg-red-900/25 text-danger hover:bg-red-900/45 disabled:opacity-40">Close all</button>
                             </div>}>
@@ -2836,10 +2848,64 @@ export default function MultiLeg() {
                                 <span className="text-fg-5">LIVE day ₹{fmt(mlStatus.dayPnl?.LIVE)} · PAPER day ₹{fmt(mlStatus.dayPnl?.PAPER)}</span>
                             </div>
                         )}
+                        {mlDeps.deployments.length > 0 && (() => {
+                            const sel = 'bg-slate-800 border border-line rounded p-1 text-fg-3 max-w-[15rem]';
+                            // a remembered choice the current list no longer has still shows as chosen (at 0), never as another option
+                            const missing = (v, known) => (v !== 'all' && !known.includes(v) ? <option value={v}>{v.replace(/^u:/, '')} (0)</option> : null);
+                            const nFilters = activeDeployFilterCount(depFilters);
+                            return (
+                                <div className="flex flex-wrap items-center gap-2 text-2xs mb-3" data-testid="deploy-filters">
+                                    <select value={depFilter} onChange={e => setDepFilter(e.target.value)} className={sel} aria-label="Filter deployments by book">
+                                        <option value="all">All books</option><option value="LIVE">LIVE</option><option value="PAPER">PAPER</option><option value="open">Open only</option>
+                                    </select>
+                                    <select value={depType} onChange={e => setDepType(e.target.value)} className={sel} aria-label="Filter deployments by structure">
+                                        <option value="all">All structures</option>
+                                        {depFilterOpts.types.map(t => <option key={t.key} value={t.key}>{t.label} ({t.n})</option>)}
+                                        {missing(depType, depFilterOpts.types.map(t => t.key))}
+                                    </select>
+                                    <select value={depMarket} onChange={e => setDepMarket(e.target.value)} className={sel} aria-label="Filter deployments by market">
+                                        <option value="all">All markets</option>
+                                        <optgroup label="Market">
+                                            {depFilterOpts.marketGroups.map(g => <option key={g.key} value={g.key}>{g.label} ({g.n})</option>)}
+                                        </optgroup>
+                                        {depFilterOpts.underlyings.map(g => (
+                                            <optgroup key={g.group} label={g.label}>
+                                                {g.items.map(i => <option key={i.key} value={i.key}>{i.label} ({i.n})</option>)}
+                                            </optgroup>
+                                        ))}
+                                        {missing(depMarket, [...depFilterOpts.marketGroups.map(g => g.key), ...depFilterOpts.underlyings.flatMap(g => g.items.map(i => i.key))])}
+                                    </select>
+                                    <select value={depCons} onChange={e => setDepCons(e.target.value)} className={sel} aria-label="Filter deployments by consistency"
+                                        title="Consistency 0–100 on the deployment's own booked trades (the Results → Strategies number): the share of profitable months × how straight its equity line is. Under 10 trades it is not scored. The Auto tier is the backtest's steadiness verdict its saved strategy was deployed with.">
+                                        <option value="all">Any consistency</option>
+                                        <optgroup label="On its own trades">
+                                            {depFilterOpts.consistency.filter(o => o.on === 'own').map(o => <option key={o.key} value={o.key}>{o.label} ({o.n})</option>)}
+                                        </optgroup>
+                                        {depFilterOpts.consistency.some(o => o.on === 'tier') && (
+                                            <optgroup label="Auto steadiness (backtest)">
+                                                {depFilterOpts.consistency.filter(o => o.on === 'tier').map(o => <option key={o.key} value={o.key}>{o.label} ({o.n})</option>)}
+                                            </optgroup>
+                                        )}
+                                        {missing(depCons, depFilterOpts.consistency.map(o => o.key))}
+                                    </select>
+                                    <select value={depSort} onChange={e => setDepSort(e.target.value)} className={sel} aria-label="Sort deployments">
+                                        {DEPLOY_SORTS.map(s => <option key={s.k} value={s.k}>{s.label}</option>)}
+                                    </select>
+                                    {nFilters > 0 && (
+                                        <button type="button" onClick={clearDepFilters} className="px-2 py-1 rounded border border-line-2 text-fg-3 hover:text-fg" data-testid="deploy-filters-clear">
+                                            Clear {nFilters} filter{nFilters === 1 ? '' : 's'} · {(mlDeps.deployments || []).length - visibleDeps.length} hidden
+                                        </button>
+                                    )}
+                                    {depScores.error
+                                        ? <span className="text-warning" data-testid="deploy-scores-error">Consistency could not be read: {depScores.error}. Consistency filters and sorts treat every card as unmeasured.</span>
+                                        : !depScores.rows && <span className="text-fg-5">reading consistency…</span>}
+                                </div>
+                            );
+                        })()}
                         {mlDeps.deployments.length === 0 ? (
                             <div className="text-xs text-fg-5 py-4 text-center">No structure runners yet — deploy a saved strategy above (Paper first, always).</div>
                         ) : visibleDeps.length === 0 ? (
-                            <div className="text-xs text-fg-5 py-4 text-center">No deployments match this filter.</div>
+                            <div className="text-xs text-fg-5 py-4 text-center">No deployments match these filters ({(mlDeps.deployments || []).length} hidden). <button type="button" onClick={clearDepFilters} className="underline hover:text-fg">Clear filters</button></div>
                         ) : (
                             <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
                                 {visibleDeps.map(d => {
@@ -3042,6 +3108,23 @@ export default function MultiLeg() {
                                                     </button>
                                                 )}
                                                 <span>{d.entry_mode === 'signal' ? ` · signal: ${d.signal_strategy}` : ' · time entry'}</span>
+                                                {depScores.rows && (() => {
+                                                    const row = depCtx.rowById.get(String(d._id)) || null;
+                                                    const c = consistencyOfRow(row);
+                                                    const tone = c.band === 'min60' ? 'border-emerald-700 text-success' : c.band === 'fair' ? 'border-line-2 text-fg-3' : c.band === 'below50' ? 'border-amber-700 text-warning' : 'border-line text-fg-5';
+                                                    return (
+                                                        <span data-testid="card-consistency" className={`ml-1 text-3xs px-1.5 py-0.5 rounded border ${tone}`}
+                                                            title={`Consistency 0–100 on this deployment's own booked trades, as Results → Strategies shows it: the share of profitable months (weeks under 120 days) × how straight the equity line is. Under 10 trades it is not scored.${row?.readiness ? `\nLive check: ${row.readiness.passed} of ${row.readiness.total} checks pass${row.readiness.failing?.length ? ` (failing: ${row.readiness.failing.join(', ')})` : ''}.` : ''}`}>
+                                                            {c.text}{row?.readiness && c.score != null ? ` · checks ${row.readiness.passed}/${row.readiness.total}` : ''}
+                                                        </span>
+                                                    );
+                                                })()}
+                                                {depCtx.tierById.get(String(d._id)) && (
+                                                    <span data-testid="card-auto-tier" className="ml-1 text-3xs px-1.5 py-0.5 rounded border border-sky-800 text-sky-300"
+                                                        title={{ A: 'Auto tier A: its backtest was profitable in rising, falling and flat markets, and out-of-sample.', B: 'Auto tier B: its backtest passed one steadiness check only.', C: 'Auto tier C: a tier-A strategy\'s settings on the mini contract; no optimizer ran on it.' }[depCtx.tierById.get(String(d._id))] || 'Auto steadiness tier'}>
+                                                        Auto tier {depCtx.tierById.get(String(d._id))}
+                                                    </span>
+                                                )}
                                                 {feed && d.entry_mode === 'signal' && !open && (
                                                     <span className={`ml-1 ${feed.ok ? 'text-success' : 'text-warning'}`} title={`Feed: ${feed.note}${feed.bars != null ? ` · ${feed.bars} bars` : ''} · last check ${istTimeSec(feed.at)} IST`}>
                                                         ● {feed.ok ? 'feed ok' : feed.note}

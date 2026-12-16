@@ -9,6 +9,8 @@
  *             blocked it: the script time and its biggest script (bundle chunk, function,
  *             what started it), plus the style/layout time. A bare "froze 506 ms" on
  *             21-Oct-2026 could not say whether it was a render, a chart or a layout.
+ *             A frame that spans a moment the page was HIDDEN (background tab, closed
+ *             lid) is not reported: the browser simply did not paint an unseen page.
  *   api       an API answer took ≥ 5 s end to end (network + server), axios or fetch —
  *             with the server's OWN time for it (its Server-Timing header, app;dur=N), so a
  *             slow page can be told apart: a slow server, or a fast answer that sat in the
@@ -85,10 +87,36 @@ function serverTimingOf(headers) {
     } catch { return null; }
 }
 
-export function installSlownessReporter({ axios, apiUrl, fetchImpl = null, getPath = () => window.location.pathname, now = () => performance.now(), PerfObserver = typeof PerformanceObserver !== 'undefined' ? PerformanceObserver : null, every = FLUSH_MS } = {}) {
+/**
+ * Was the page hidden at any moment of [start, end]? A frame that spans a hidden
+ * stretch (a background tab, a closed lid) is the browser not painting an unseen
+ * page, not the app freezing: 16-Dec-2026 a "125 s frozen screen" carried 54 ms of
+ * script. `spans` are closed [from, to] stretches; `hiddenAt` an open one, or null.
+ * Pure: all times on the performance.now() clock.
+ */
+export function overlapsHidden(start, end, spans, hiddenAt) {
+    const s = Number(start) || 0;
+    const e = Math.max(s, Number(end) || 0);
+    if (hiddenAt != null && e >= hiddenAt) return true;
+    return (spans || []).some(([a, b]) => s <= b && e >= a);
+}
+
+export function installSlownessReporter({ axios, apiUrl, fetchImpl = null, getPath = () => window.location.pathname, now = () => performance.now(), PerfObserver = typeof PerformanceObserver !== 'undefined' ? PerformanceObserver : null, every = FLUSH_MS, doc = typeof document !== 'undefined' ? document : null } = {}) {
     const queue = [];
     const push = (s) => { if (queue.length < MAX_QUEUE) queue.push(s); };
     const isOwn = (url) => /\/telemetry\/slow/.test(String(url || ''));
+
+    // 0. when the page was hidden — frames across those stretches are not freezes
+    const hiddenSpans = [];
+    let hiddenAt = doc && doc.visibilityState === 'hidden' ? 0 : null;   // hidden since load
+    const onVisibility = () => {
+        if (doc.visibilityState === 'hidden') { if (hiddenAt == null) hiddenAt = now(); return; }
+        if (hiddenAt == null) return;
+        hiddenSpans.push([hiddenAt, now()]);
+        if (hiddenSpans.length > 20) hiddenSpans.shift();
+        hiddenAt = null;
+    };
+    try { if (doc && doc.addEventListener) doc.addEventListener('visibilitychange', onVisibility); } catch { /* no document */ }
 
     // 1. frozen screens — attributed when the browser can say what blocked them
     try {
@@ -97,6 +125,7 @@ export function installSlownessReporter({ axios, apiUrl, fetchImpl = null, getPa
             new PerfObserver((list) => {
                 for (const e of list.getEntries()) {
                     if (e.duration < LONGTASK_MS) continue;
+                    if (overlapsHidden(e.startTime, (Number(e.startTime) || 0) + e.duration, hiddenSpans, hiddenAt)) continue;
                     push({ type: 'longtask', route: routeKey(getPath()), ms: Math.round(e.duration), ...(loaf ? { what: describeFrame(e) } : {}) });
                 }
             }).observe({ type: loaf ? 'long-animation-frame' : 'longtask', buffered: true });
@@ -138,5 +167,9 @@ export function installSlownessReporter({ axios, apiUrl, fetchImpl = null, getPa
         return samples.length;
     }
     const timer = every ? setInterval(() => { flush(); }, every) : null;
-    return { flush, queue, fetch: wrappedFetch, stop: () => timer && clearInterval(timer) };
+    const stop = () => {
+        if (timer) clearInterval(timer);
+        try { if (doc && doc.removeEventListener) doc.removeEventListener('visibilitychange', onVisibility); } catch { /* no document */ }
+    };
+    return { flush, queue, fetch: wrappedFetch, stop };
 }

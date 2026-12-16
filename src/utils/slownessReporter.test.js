@@ -3,7 +3,7 @@
  * slow API answers are queued per PAGE and sent to the server, never its own call.
  */
 import { describe, it, expect, vi } from 'vitest';
-import { installSlownessReporter, routeKey, apiKey, describeFrame, chunkName, serverMsFrom } from './slownessReporter.js';
+import { installSlownessReporter, routeKey, apiKey, describeFrame, chunkName, serverMsFrom, overlapsHidden } from './slownessReporter.js';
 
 function fakeAxios() {
     const req = [], res = [];
@@ -82,5 +82,38 @@ describe('slownessReporter', () => {
         expect(describeFrame({ duration: 600, scripts: [] })).toBe('no script attributed (rendering/browser work)');
         expect(chunkName('https://h/assets/DayEquityCurves-abcdef12.js?v=3')).toBe('DayEquityCurves');
         expect(chunkName('')).toBe(null);
+    });
+
+    it('never reports a "freeze" that spans a moment the page was hidden (16-Dec-2026: 125 s, 54 ms of script)', () => {
+        const clock = { t: 0 };
+        let observe = null;
+        class PO { constructor(cb) { observe = cb; } observe() {} }
+        PO.supportedEntryTypes = ['long-animation-frame'];
+        const listeners = {};
+        const doc = { visibilityState: 'visible', addEventListener: (k, f) => { listeners[k] = f; }, removeEventListener: vi.fn() };
+        const r = installSlownessReporter({ axios: fakeAxios(), apiUrl: 'x', getPath: () => '/multi-leg', now: () => clock.t, PerfObserver: PO, every: 0, doc });
+        const flip = (state, at) => { clock.t = at; doc.visibilityState = state; listeners.visibilitychange(); };
+        flip('hidden', 10_000);
+        flip('visible', 135_000);
+        observe({ getEntries: () => [
+            { duration: 125_500, startTime: 9_800, scripts: [{ duration: 54 }] },   // across the hidden stretch → dropped
+            { duration: 700, startTime: 140_000, scripts: [{ duration: 650 }] },    // a real freeze after → kept
+            { duration: 600, startTime: 2_000, scripts: [{ duration: 590 }] },      // a real freeze before → kept
+        ] });
+        expect(r.queue.map((s) => s.ms)).toEqual([700, 600]);
+        flip('hidden', 200_000);                                                    // hidden NOW: a frame ending after it is dropped
+        observe({ getEntries: () => [{ duration: 900, startTime: 199_500 }, { duration: 900, startTime: 150_000 }] });
+        expect(r.queue.map((s) => s.ms)).toEqual([700, 600, 900]);
+        r.stop();
+        expect(doc.removeEventListener).toHaveBeenCalledWith('visibilitychange', listeners.visibilitychange);
+        // a page opened in a background tab is hidden from its first frame
+        let observe2 = null;
+        class PO2 { constructor(cb) { observe2 = cb; } observe() {} }
+        const r2 = installSlownessReporter({ axios: fakeAxios(), apiUrl: 'x', getPath: () => '/', now: () => 0, PerfObserver: PO2, every: 0, doc: { visibilityState: 'hidden', addEventListener() {} } });
+        observe2({ getEntries: () => [{ duration: 3000, startTime: 0 }] });
+        expect(r2.queue).toHaveLength(0);
+        expect(overlapsHidden(0, 10, [[11, 20]], null)).toBe(false);
+        expect(overlapsHidden(0, 11, [[11, 20]], null)).toBe(true);
+        expect(overlapsHidden(5, 6, [], 7)).toBe(false);
     });
 });
