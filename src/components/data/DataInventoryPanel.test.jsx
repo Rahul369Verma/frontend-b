@@ -118,7 +118,7 @@ describe('What data we have (inventory panel)', () => {
         render(<DataInventoryPanel />);
         const sec = await screen.findByTestId('fyers-download-accounts');
         const rows = await screen.findAllByTestId('fyers-account-row');
-        expect(rows[0].textContent).toMatch(/trading account — downloads only at night \(weekdays 00:00–08:30 IST, all weekend\)/);
+        expect(rows[0].textContent).toMatch(/trading account — downloads only after market hours \(weekdays 00:00–08:30 IST, all weekend\)/);
         expect(rows[1].textContent).toMatch(/up to 45 a minute now/);
         expect(rows[2].textContent).toMatch(/not used for downloads: turned off for downloads/);
         expect(sec.textContent).toMatch(/1 of 3 usable now/);
@@ -127,6 +127,28 @@ describe('What data we have (inventory panel)', () => {
         expect(axios.put).toHaveBeenCalledWith(expect.stringMatching(/\/data\/fyers-accounts\/x1\/downloads$/), { on: true });
         fireEvent.click(screen.getByLabelText('Stop downloads on sonia'));
         expect(axios.put).toHaveBeenLastCalledWith(expect.stringMatching(/\/data\/fyers-accounts\/s1\/downloads$/), { on: false });
+    });
+
+    it('an account that may not download now shows the server\'s reason; a measured trading account says weekday nights are allowed (17-Dec-2026)', async () => {
+        const tok = (label) => ({ origin: 'this stack', label, appId: 'X-100', validUntil: '2026-12-17T00:30:00Z' });
+        const accounts = {
+            asOf: '2026-12-17T01:00:00Z', prodError: null, download: { running: false }, rules: [],
+            rows: [
+                { id: 'm1', label: 'Main', client: 'YR…37', shared: 'production', off: null, nightOnly: true, downloads: null, token: tok('Main'), plan: 'standard', pacePerMin: 0, today: { requests: 0 },
+                    paceWhy: 'trading account: a weekday night spends that day\'s 5,000-request cap, which its trades need — waits for the weekend (no day measured yet in which Fyers did not cap it)' },
+                { id: 'm2', label: 'Main2', client: 'YR…38', shared: 'production', off: null, nightOnly: true, downloads: null, token: tok('Main2'), plan: 'standard', pacePerMin: 45, today: { requests: 9 }, uncappedDay: '2026-12-16' },
+                { id: 's1', label: 'sonia', client: 'FA…89', shared: null, off: null, nightOnly: false, downloads: null, token: tok('sonia'), plan: 'standard', pacePerMin: 0, today: { requests: 0 },
+                    paceWhy: 'downloads run only after market hours (weekdays 00:00–08:30 IST, all weekend)' },
+            ],
+        };
+        axios.get.mockImplementation((url) => Promise.resolve({ data: /fyers-accounts/.test(url) ? accounts : payload }));
+        render(<DataInventoryPanel />);
+        const rows = await screen.findAllByTestId('fyers-account-row');
+        expect(rows[0].textContent).toMatch(/spends that day's 5,000-request cap, which its trades need — waits for the weekend/);
+        expect(rows[1].textContent).toMatch(/up to 45 a minute now/);
+        expect(rows[1].textContent).toMatch(/no Fyers daily cap measured \(its server sent more than the plan's daily cap on 2026-12-16\) — weekday nights allowed/);
+        expect(rows[2].textContent).toMatch(/downloads run only after market hours/);
+        expect(rows[2].textContent).not.toMatch(/daily cap measured/);
     });
 
     it('formats bytes and both kinds of dates', () => {

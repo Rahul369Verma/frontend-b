@@ -3,8 +3,10 @@
  * spread their requests over (backend logic/services/fyersPool.js, GET /api/data/fyers-accounts), the token each would
  * use (this server's own, or production's borrowed read-only), its plan, its pace right now and today's use.
  * Accounts are added in Settings → Broker accounts. Here: the plan mark, and whether an account downloads at all —
- * every account downloads by default; a server's trading account (e.g. Main) only at night — weekdays 00:00–08:30 IST
- * and all weekend (user, 16-Dec-2026: "at night only we should use all fyers connected account … exhaust all the limits").
+ * every account downloads by default, only after market hours (weekdays 00:00–08:30 IST, all weekend) and only on
+ * production while no LIVE position is open; a server's trading account (e.g. Main) keeps its day's cap for its
+ * trades — weekday nights only once a day without a Fyers daily cap is measured (user, 17-Dec-2026). The row's
+ * status shows the server's own reason (`paceWhy`) when an account may not download now.
  */
 import React, { useCallback, useEffect, useState } from 'react';
 import axios from 'axios';
@@ -36,7 +38,8 @@ function statusText(r) {
     if (r.off) return { tone: 'text-fg-4', text: `not used for downloads: ${r.off}` };
     if (!r.token) return { tone: 'text-fg-5', text: 'not usable' };
     if (r.today && r.today.retired) return { tone: 'text-danger', text: `retired for today: ${r.today.retired}` };
-    if (r.pacePerMin === 0 && r.nightOnly) return { tone: 'text-fg-4', text: 'trading account — downloads only at night (weekdays 00:00–08:30 IST, all weekend)' };
+    if (r.pacePerMin === 0 && r.paceWhy) return { tone: 'text-fg-4', text: r.paceWhy };
+    if (r.pacePerMin === 0 && r.nightOnly) return { tone: 'text-fg-4', text: 'trading account — downloads only after market hours (weekdays 00:00–08:30 IST, all weekend)' };
     if (r.pacePerMin === 0) return { tone: 'text-fg-4', text: 'resting — no budget for downloads right now' };
     return { tone: 'text-fg-3', text: `up to ${num(r.pacePerMin, 0)} a minute now` };
 }
@@ -48,6 +51,7 @@ function Notes({ r }) {
             {r.loginBlocked && <div className="text-2xs text-fg-5">not logged in here: production trades on that same app ({r.loginBlocked.join(', ')})</div>}
             {r.refusesOld && <div className="text-2xs text-fg-5">refused data older than 2 years today — not asked for it</div>}
             {r.noDailyCapDay && r.plan !== 'prime' && <div className="text-2xs text-fg-5">no daily cap on expired intraday (served more than 10 on {r.noDailyCapDay})</div>}
+            {r.nightOnly && r.uncappedDay && <div className="text-2xs text-fg-5">no Fyers daily cap measured (its server sent more than the plan's daily cap on {r.uncappedDay}) — weekday nights allowed</div>}
             {r.lastError && <div className="text-2xs text-fg-5 break-all" title={r.lastError}>last refusal: {r.lastError.slice(0, 90)}</div>}
         </>
     );
@@ -56,7 +60,7 @@ function Notes({ r }) {
 /** On/off for downloads. `downloads` null = the default rule: every account on (a trading account only at night). */
 function DownloadsSwitch({ r, onSet, busy }) {
     const on = !r.off;
-    const tip = on ? 'Stop using this account for research downloads.' : 'Use this account for research downloads. A server\'s trading account downloads only at night (weekdays 00:00–08:30 IST, all weekend).';
+    const tip = on ? 'Stop using this account for research downloads.' : 'Use this account for research downloads. Downloads run only after market hours (weekdays 00:00–08:30 IST, all weekend); a server\'s trading account keeps its day\'s cap for its trades.';
     return (
         <span className="inline-flex items-center gap-2 mt-1">
             <button type="button" disabled={busy} onClick={() => onSet(r, !on)} title={tip}
@@ -66,7 +70,7 @@ function DownloadsSwitch({ r, onSet, busy }) {
             </button>
             {r.downloads != null && (
                 <button type="button" disabled={busy} onClick={() => onSet(r, null)} className="text-2xs text-primary-ink hover:underline"
-                    title="Forget your choice: every account downloads (a trading account only at night).">default</button>
+                    title="Forget your choice: every account downloads after market hours (a trading account keeps its day's cap for its trades).">default</button>
             )}
         </span>
     );

@@ -16,7 +16,7 @@ describe('Where market data lives', () => {
         axios.get.mockResolvedValue({ data: {
             role: 'mirror', source: 'production database (SSH tunnel), db trading_bot, read-only', jobsFrom: 'production (read-only)',
             mirror: { on: true, running: false, lastRun: { at: '2026-12-16T03:00:00Z', ok: true }, homeError: null },
-            jobs: [job({ lastEnd: '2026-12-16T02:00:00Z', lastOutcome: 'partial', lastMinutes: 330, next: 'downloads run at night (weekdays 00:00–08:30 IST, all weekend)' }),
+            jobs: [job({ lastEnd: '2026-12-16T02:00:00Z', lastOutcome: 'partial', lastMinutes: 330, next: 'downloads run only after market hours (weekdays 00:00–08:30 IST, all weekend)' }),
                 job({ id: 'delta-marks', label: 'Delta options — 5-minute marks', lane: 'public', lastOutcome: 'failed', lastEnd: '2026-12-16T01:00:00Z', lastError: 'Delta 503' })],
             rows: [coll({ home: { count: 900, newest: '2026-12-16T02:00:00Z' }, lastSyncAt: '2026-12-16T03:00:00Z', lastCopied: 12 }),
                 coll({ name: 'delta_option_marks', label: 'Delta option prices (5-minute marks)', backup: 'none', why: 'Delta keeps every listed option', local: { count: 145000, newest: '2026-12-16T00:00:00Z' }, home: { count: 145000, newest: '2026-12-16T00:00:00Z' } })],
@@ -54,5 +54,19 @@ describe('Where market data lives', () => {
         fireEvent.click(screen.getByLabelText('Run bhavcopy now'));
         expect(axios.post).toHaveBeenLastCalledWith(expect.stringMatching(/\/data\/home\/collector\/bhavcopy\/run$/));
         expect(screen.getAllByTestId('market-data-job')[1].textContent).toMatch(/complete — nothing left/);
+        expect(screen.getByTestId('market-data-home').textContent).not.toMatch(/LIVE position.* open now/);
+    });
+
+    it('on the home: says when open LIVE positions hold the downloads, or could not be read (17-Dec-2026)', async () => {
+        for (const [liveOpen, re] of [[2, /2 LIVE positions open now: downloads wait\./], [1, /1 LIVE position open now: downloads wait\./], [null, /Open LIVE positions could not be read: nothing starts until they can\./]]) {
+            axios.get.mockResolvedValue({ data: {
+                role: 'home', source: 'default connection', jobsFrom: 'this server', collector: { on: true, why: 'the home (production)', liveOpen },
+                jobs: [job({ next: 'waits: LIVE' })], rows: [coll()],
+            } });
+            const { unmount } = render(<MarketDataHomePanel />);
+            await screen.findByText(/HOME of downloaded market data/);
+            expect(screen.getByTestId('market-data-home').textContent).toMatch(re);
+            unmount();
+        }
     });
 });

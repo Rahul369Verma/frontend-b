@@ -16,13 +16,13 @@ import { istDateTime, num } from '../viz/tokens.js';
 
 const OUTCOME = {
     complete: { tone: 'text-success', text: 'complete — nothing left' },
-    partial: { tone: 'text-fg-3', text: 'stopped early (night ended or allowance used) — continues next night' },
+    partial: { tone: 'text-fg-3', text: 'stopped early (market hours began, a LIVE position opened, or an allowance was used) — continues next night' },
     refused: { tone: 'text-warning', text: 'waited: another download held the Fyers pool' },
     failed: { tone: 'text-danger', text: 'failed' },
 };
 
 function roleLine(d) {
-    if (d.role === 'home') return 'This server is the HOME of downloaded market data: it downloads it at night and keeps the only original.';
+    if (d.role === 'home') return 'This server is the HOME of downloaded market data: it downloads it after market hours and keeps the only original.';
     return 'This server MIRRORS production: it never downloads this data itself; it copies what production has into its own database, so backtests read it locally.';
 }
 
@@ -84,7 +84,7 @@ export default function MarketDataHomePanel() {
     const d = st.data;
     const mirror = d && d.role === 'mirror';
     const rows = (d && d.rows) || [];
-    const summary = d ? (mirror ? 'mirror of production' : 'home (downloads at night)') : null;
+    const summary = d ? (mirror ? 'mirror of production' : 'home (downloads after market hours)') : null;
     return (
         <div id="market-data-home">
         <Card variant="panel" className="mb-8" title="Where market data lives" icon={HardDrive} docs="data-manager#market-data-home" summary={summary}
@@ -99,8 +99,10 @@ export default function MarketDataHomePanel() {
 
                         <h3 className="text-sm font-semibold text-fg-2">Nightly collector {d.jobsFrom ? <span className="text-2xs font-normal text-fg-5">({d.jobsFrom})</span> : null}</h3>
                         <p className="text-2xs text-fg-5 mb-1">
-                            Downloads run at night only (weekdays 00:00–08:30 IST, all weekend) with every connected Fyers account; one MCX job at a time (one Fyers pool), Delta and the exchange files beside it.
+                            Downloads run only on production, after market hours (weekdays 00:00–08:30 IST, all weekend) and only while no LIVE position is open, with every connected Fyers account; one MCX job at a time (one Fyers pool), Delta and the exchange files beside it.
                             {d.collector && !d.collector.on && ` Not running here: ${d.collector.why}.`}
+                            {d.collector && d.collector.on && d.collector.liveOpen === null && ' Open LIVE positions could not be read: nothing starts until they can.'}
+                            {d.collector && d.collector.on && d.collector.liveOpen > 0 && ` ${d.collector.liveOpen} LIVE position${d.collector.liveOpen === 1 ? '' : 's'} open now: downloads wait.`}
                         </p>
                         {d.jobsError && <p className="text-2xs text-warning">Production's collector could not be read: {d.jobsError}</p>}
                         {d.jobs && d.jobs.length > 0 && (
