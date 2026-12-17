@@ -11,11 +11,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 
 let listReply;
+let poolReply = null;      // GET /api/data/fyers-accounts (the plan chip); null = the pool lists nothing
 const post = vi.fn();
 const put = vi.fn();
 vi.mock('axios', () => {
     const api = {
-        get: vi.fn(() => Promise.resolve({ data: listReply })),
+        get: vi.fn((url) => Promise.resolve({ data: String(url).endsWith('/data/fyers-accounts') ? (poolReply || { rows: [] }) : listReply })),
         post: (...a) => post(...a), put: (...a) => put(...a), delete: vi.fn(() => Promise.resolve({ data: {} })),
         defaults: { headers: { common: {} }, withCredentials: true },
         interceptors: { request: { use: vi.fn(), eject: vi.fn() }, response: { use: vi.fn(), eject: vi.fn() } },
@@ -24,7 +25,7 @@ vi.mock('axios', () => {
     return { default: api, ...api };
 });
 import BrokerAccounts from './BrokerAccounts.jsx';
-import { sessionLine } from './brokerAccountsModel.js';
+import { sessionLine, planLine } from './brokerAccountsModel.js';
 
 const MAIN = {
     id: 'a1', label: 'Main', appId: 'ABCD1234EF-100', redirectUrl: 'https://trading.example/', clientId: 'XY•••45', active: true,
@@ -36,6 +37,7 @@ const SESSION = { account: { id: 'a1', label: 'Main' }, authenticated: true, tok
 beforeEach(() => {
     post.mockReset(); put.mockReset();
     listReply = { accounts: [MAIN, FAMILY], session: SESSION, key: { ok: true }, liveOpen: { total: 0 } };
+    poolReply = null;
 });
 
 const card = async (label) => (await screen.findByText(label)).closest('li');
@@ -145,5 +147,35 @@ describe('Broker accounts', () => {
         dialog = await screen.findByRole('dialog');
         expect(within(dialog).getByRole('checkbox', { name: /Downloads only/ }).disabled).toBe(true);
         expect(dialog.textContent).toMatch(/This is the active account: make another account active first/);
+    });
+
+    it('shows each account\'s Fyers plan from the download pool: Prime only once proven, a marked-but-unproven Prime says so', async () => {
+        const row = (label, appId, extra) => ({ sources: [{ origin: 'this stack', label, appId }], today: { requests: 25878 }, pacePerMin: 450, ...extra });
+        poolReply = { rows: [row('Main', MAIN.appId, { plan: 'standard', declaredPlan: null, pacePerMin: 45 }), row('Family', FAMILY.appId, { plan: 'prime', declaredPlan: 'prime' })] };
+        render(<BrokerAccounts />);
+        const fam = await card('Family');
+        expect(await within(fam).findByText('Prime')).toBeTruthy();
+        expect(within(fam).getByText(/FYERS Prime — paced at 450\/min · 25,878 requests today/)).toBeTruthy();
+        const main = await card('Main');
+        expect(within(main).getByText('Standard plan')).toBeTruthy();
+    });
+});
+
+describe('planLine', () => {
+    const A = { label: 'mohit', appId: 'RBB-100' };
+    const r = (extra) => ({ sources: [{ origin: 'this stack', label: 'mohit', appId: 'RBB-100' }], today: { requests: 1 }, pacePerMin: 450, ...extra });
+    it('matches the account on this server by name and app; nothing when the pool does not list it', () => {
+        expect(planLine(A, [])).toBeNull();
+        expect(planLine(A, [{ ...r({ plan: 'prime' }), sources: [{ origin: 'production', label: 'mohit', appId: 'RBB-100' }] }])).toBeNull();
+        expect(planLine(A, [{ ...r({ plan: 'prime' }), sources: [{ origin: 'this stack', label: 'mohit', appId: 'OTHER-100' }] }])).toBeNull();
+    });
+    it('Prime / marked but not proven / Standard, with the pace, today\'s requests and a retirement', () => {
+        expect(planLine(A, [r({ plan: 'prime' })]).chip).toBe('Prime');
+        const unproven = planLine(A, [r({ plan: 'standard', declaredPlan: 'prime' })]);
+        expect(unproven.chip).toBe('Prime — not proven yet');
+        expect(unproven.tone).toBe('warning');
+        const std = planLine(A, [r({ plan: 'standard', pacePerMin: 0, today: { requests: 0, retired: 'refused at the per-minute limit 2× today' } })]);
+        expect(std.chip).toBe('Standard plan');
+        expect(std.text).toMatch(/not downloading now · 0 requests today · stopped for today: refused at the per-minute limit 2× today/);
     });
 });

@@ -31,3 +31,21 @@ export function sessionLine(account, session) {
     return { tone: 'muted', text: 'Not in use' };
 }
 
+
+/**
+ * The Fyers plan of a saved account, as the download pool knows it (GET /api/data/fyers-accounts, 18-Dec-2026):
+ * the pool row whose sources include this account on this server. `plan` is what the pool paces it at — Prime only
+ * once Fyers has proven it (more than 10 expired-intraday requests served in a day); `declaredPlan` is what was
+ * marked on the Data Manager page. null = the pool does not list this account (nothing to show).
+ */
+export function planLine(account, poolRows) {
+    const row = (poolRows || []).find((r) => (r.sources || []).some((s) => s.origin === 'this stack' && s.label === account.label && (!s.appId || !account.appId || s.appId === account.appId)));
+    if (!row) return null;
+    const today = row.today || {};
+    const used = Number(today.requests) || 0;
+    const pace = Number(row.pacePerMin) > 0 ? `paced at ${row.pacePerMin}/min` : 'not downloading now';
+    const tail = [pace, `${used.toLocaleString('en-IN')} request${used === 1 ? '' : 's'} today`, today.retired ? `stopped for today: ${today.retired}` : null].filter(Boolean).join(' · ');
+    if (row.plan === 'prime') return { tone: 'good', chip: 'Prime', text: `FYERS Prime — ${tail}`, title: 'Fyers serves this account at Prime limits (proven by its replies)' };
+    if (row.declaredPlan === 'prime') return { tone: 'warning', chip: 'Prime — not proven yet', text: `Marked Prime, paced as Standard until Fyers serves it more than 10 expired-intraday requests in a day — ${tail}`, title: 'Marked Prime on the Data Manager page; Fyers has not served it at Prime limits yet' };
+    return { tone: 'muted', chip: 'Standard plan', text: `Standard — ${tail}`, title: 'Set the plan on Data Manager → Fyers accounts for downloads' };
+}

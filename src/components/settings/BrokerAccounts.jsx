@@ -5,7 +5,7 @@ import { Card, Chip, Modal } from '../viz/primitives';
 import { API_URL } from '../../config/api.js';
 import { useConfirm } from '../confirmContext.js';
 import DocLink from '../DocLink.jsx';
-import { FIELDS, serverAddress, sessionLine } from './brokerAccountsModel.js';
+import { FIELDS, serverAddress, sessionLine, planLine } from './brokerAccountsModel.js';
 import { istDateTime } from '../viz/tokens';
 
 /**
@@ -86,6 +86,7 @@ export default function BrokerAccounts({ onMessage }) {
     const [loadError, setLoadError] = useState(null);
     const [busy, setBusy] = useState(null);
     const [form, setForm] = useState(null);   // { mode, id, initial, saved, errors }
+    const [pool, setPool] = useState(null);   // the download pool's rows: each account's Fyers plan (planLine)
 
     const load = useCallback(async () => {
         try {
@@ -95,6 +96,8 @@ export default function BrokerAccounts({ onMessage }) {
         } catch (e) {
             setLoadError(e.response?.data?.error || e.message);
         }
+        // the plan is extra: a failed read leaves the cards without it, never the page without accounts
+        axios.get(`${API_URL}/data/fyers-accounts`).then((r) => setPool(Array.isArray(r.data?.rows) ? r.data.rows : null)).catch(() => setPool(null));
     }, []);
     useEffect(() => { load(); }, [load]);
 
@@ -202,6 +205,7 @@ export default function BrokerAccounts({ onMessage }) {
             <ul className="space-y-3" aria-label="Fyers accounts">
                 {accounts.map((a) => {
                     const s = sessionLine(a, data?.session);
+                    const plan = planLine(a, pool);
                     const b = (k) => busy === `${a.id}:${k}`;
                     return (
                         <li key={a.id} className={`p-4 rounded-lg border ${a.active ? 'border-primary/40 bg-slate-900/60' : 'border-line bg-slate-900/30'}`}>
@@ -209,12 +213,14 @@ export default function BrokerAccounts({ onMessage }) {
                                 <span className="text-fg font-semibold">{a.label}</span>
                                 {a.active ? <Chip tone="live">Active</Chip> : <Chip tone="muted">Saved</Chip>}
                                 {a.downloadsOnly && <Chip tone="warning">Downloads only</Chip>}
+                                {plan && <Chip tone={plan.tone} title={plan.title}>{plan.chip}</Chip>}
                                 <Chip tone={s.tone}>{s.text}</Chip>
                             </div>
                             <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
                                 <dt className="text-fg-5">Client ID</dt><dd className="font-mono text-fg-3">{a.clientId}</dd>
                                 <dt className="text-fg-5">App ID</dt><dd className="font-mono text-fg-3 break-all">{a.appId}</dd>
                                 <dt className="text-fg-5">Redirect URL</dt><dd className="font-mono text-fg-3 break-all">{a.redirectUrl}</dd>
+                                {plan && <><dt className="text-fg-5">Plan</dt><dd className="text-fg-3">{plan.text}</dd></>}
                                 <dt className="text-fg-5">Last login</dt>
                                 <dd className={a.lastLoginOk === false ? 'text-danger' : 'text-fg-3'}>
                                     {a.lastLoginAt ? `${istDateTime(a.lastLoginAt)} — ${a.lastLoginOk ? 'worked' : `failed: ${a.lastLoginError || 'see the server log'}`}` : 'never'}
