@@ -60,7 +60,7 @@ The secret key, PIN and TOTP key are **encrypted on the server** and are never s
 
 **Switching accounts.** Press **Make active** on another account. The data feed and every order move to it within seconds. This is **refused while a LIVE position is open**, because that position's orders and stop-loss belong to the account that opened it. Close it first. Deleting the active account has the same rule.
 
-**Downloads only.** Tick it on an account someone else also uses (a relative's account, for example). The platform never makes it active, so it never trades or reads prices on it. Downloads use 90% of its per-minute limit and of its daily cap, and stop for the day at its first per-minute refusal. Give it **its own API app**: if that person logs in through the same app, each of this server's daily logins logs them out.
+**Downloads only.** Tick it on an account someone else also uses (a relative's account, for example). The platform never makes it active, so it never trades or reads prices on it. Downloads use 90% of its per-minute limit and of its daily cap; they pause at its first per-minute refusal and stop for the day at the second. Give it **its own API app**: if that person logs in through the same app, each of this server's daily logins logs them out.
 
 **Accounts that are not active: downloads only.** A saved account that is not active never trades and never feeds prices. Research downloads use it, spreading their requests over every connected account (see [What data we have](data-manager#inventory)). Press **Log in for downloads** to log it in now; downloads also log it in once a day by themselves. The platform's session stays on the active account.
 
