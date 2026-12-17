@@ -15,15 +15,18 @@ import { istDateTime } from '../viz/tokens';
  * it. The server refuses to switch or delete the active account while a LIVE position is open.
  *
  * Secrets never come back from the server: an edit shows "saved" and an empty field keeps it.
+ *
+ * "Downloads only" (17-Dec-2026): someone else also uses that Fyers account (e.g. a relative's Prime account). It is
+ * never made active (the server refuses), and research downloads leave room for that person's use.
  */
 
-const EMPTY = Object.fromEntries(FIELDS.map((f) => [f.key, '']));
+const EMPTY = { ...Object.fromEntries(FIELDS.map((f) => [f.key, ''])), downloadsOnly: false };
 const btn = 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed';
 const btnPrimary = `${btn} bg-primary hover:bg-red-600 text-on-primary`;
 const btnPlain = `${btn} bg-slate-700 hover:bg-slate-600 text-fg`;
 const btnDanger = `${btn} bg-red-500/10 hover:bg-red-500/20 text-danger border border-red-500/20`;
 
-function AccountForm({ open, mode, initial, saved, errors, busy, onCancel, onSave }) {
+function AccountForm({ open, mode, initial, saved, errors, busy, isActive, onCancel, onSave }) {
     // mounted fresh for each opening (keyed by the caller), so `initial` is read once
     const [values, setValues] = useState(initial);
     const uid = useId();
@@ -59,6 +62,18 @@ function AccountForm({ open, mode, initial, saved, errors, busy, onCancel, onSav
                         </div>
                     );
                 })}
+                <div>
+                    <label className="flex items-start gap-2 text-sm text-fg-3">
+                        <input type="checkbox" className="mt-1" checked={!!values.downloadsOnly} disabled={isActive}
+                            onChange={(e) => setValues((v) => ({ ...v, downloadsOnly: e.target.checked }))} aria-describedby={`${uid}-dlonly-help`} />
+                        <span><strong>Downloads only</strong> — someone else also uses this Fyers account</span>
+                    </label>
+                    <p id={`${uid}-dlonly-help`} className="text-xs text-fg-5 mt-1 ml-6">
+                        {isActive
+                            ? 'This is the active account: make another account active first.'
+                            : 'It is never made active, so the platform never trades on it. Downloads share its Fyers limits with that person, so they use at most 60% of its per-minute limit and half its daily cap, and stop for the day at its first per-minute refusal.'}
+                    </p>
+                </div>
                 <p className="text-xs text-fg-5">The secret key, PIN and TOTP key are encrypted on the server and are never shown again.</p>
             </form>
         </Modal>
@@ -113,7 +128,7 @@ export default function BrokerAccounts({ onMessage }) {
             return act('save', () => axios.post(`${API_URL}/broker-accounts`, values), (d) => {
                 setForm(null);
                 if (d.becameActive) loginResult(d.session, d.account.label);
-                else say('success', `"${d.account.label}" saved. Make it active to use it.`);
+                else say('success', d.account.downloadsOnly ? `"${d.account.label}" saved for downloads only.` : `"${d.account.label}" saved. Make it active to use it.`);
             });
         }
         // an edit sends only what changed; an empty secret keeps the saved one
@@ -193,6 +208,7 @@ export default function BrokerAccounts({ onMessage }) {
                             <div className="flex flex-wrap items-center gap-2">
                                 <span className="text-fg font-semibold">{a.label}</span>
                                 {a.active ? <Chip tone="live">Active</Chip> : <Chip tone="muted">Saved</Chip>}
+                                {a.downloadsOnly && <Chip tone="warning">Downloads only</Chip>}
                                 <Chip tone={s.tone}>{s.text}</Chip>
                             </div>
                             <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
@@ -218,10 +234,10 @@ export default function BrokerAccounts({ onMessage }) {
                                     </>
                                 ) : (
                                     <>
-                                        <button type="button" className={btnPrimary} onClick={() => activate(a)} disabled={!!busy || !keyOk || liveOpen > 0}
+                                        {!a.downloadsOnly && <button type="button" className={btnPrimary} onClick={() => activate(a)} disabled={!!busy || !keyOk || liveOpen > 0}
                                             title={liveOpen > 0 ? 'Close the open LIVE positions first' : 'Use this account for prices and orders'}>
                                             <LogIn className={`w-4 h-4 ${b('activate') ? 'animate-pulse' : ''}`} aria-hidden="true" />Make active
-                                        </button>
+                                        </button>}
                                         <button type="button" className={btnPlain} onClick={() => dataLogin(a)} disabled={!!busy || !keyOk}
                                             title="Log in this account for research downloads only (Data Manager → Fyers accounts for downloads). Prices and orders stay on the active account.">
                                             <RefreshCw className={`w-4 h-4 ${b('datalogin') ? 'animate-spin' : ''}`} aria-hidden="true" />Log in for downloads
@@ -229,7 +245,7 @@ export default function BrokerAccounts({ onMessage }) {
                                     </>
                                 )}
                                 <button type="button" className={btnPlain} disabled={!!busy || !keyOk}
-                                    onClick={() => setForm({ mode: 'edit', id: a.id, initial: { ...EMPTY, label: a.label, appId: a.appId, redirectUrl: a.redirectUrl, clientId: '' }, saved: a.saved, errors: null })}>
+                                    onClick={() => setForm({ mode: 'edit', id: a.id, active: !!a.active, initial: { ...EMPTY, label: a.label, appId: a.appId, redirectUrl: a.redirectUrl, clientId: '', downloadsOnly: !!a.downloadsOnly }, saved: a.saved, errors: null })}>
                                     <Pencil className="w-4 h-4" aria-hidden="true" />Edit
                                 </button>
                                 <button type="button" className={btnDanger} onClick={() => remove(a)} disabled={!!busy || (a.active && liveOpen > 0)}
@@ -237,6 +253,7 @@ export default function BrokerAccounts({ onMessage }) {
                                     <Trash2 className="w-4 h-4" aria-hidden="true" />Delete
                                 </button>
                             </div>
+                            {a.downloadsOnly && <p className="mt-2 text-xs text-fg-5">Someone else also uses this Fyers account: it is never made active, and downloads leave room for their use (at most 60% of its per-minute limit and half its daily cap).</p>}
                         </li>
                     );
                 })}
@@ -255,12 +272,13 @@ export default function BrokerAccounts({ onMessage }) {
                     <li><strong>Add it here:</strong> Add Fyers account → fill every field → Save account. The first account becomes active and logs in straight away; the card shows whether the login worked and, if not, which step failed.</li>
                     <li><strong>To switch accounts</strong>, close all LIVE positions, then press <em>Make active</em> on the other account. Prices and orders move to it within seconds.</li>
                     <li><strong>One server per Fyers app.</strong> Fyers keeps one session per account <em>per app</em>: two servers logged in through the same app keep logging each other out. The same Fyers account can be used by two servers if each has its own API app.</li>
+                    <li><strong>An account someone else also uses</strong> (a relative's, for example): tick <em>Downloads only</em>. It is never made active, and downloads leave room for that person. Give it its own API app: an app they log in through too would log them out each time this server logs in.</li>
                     <li><strong>More accounts = faster downloads.</strong> Every saved account that is not active is used for research downloads only (Data Manager → Fyers accounts for downloads), each at its own Fyers limits, and logs in once a day by itself. Production's accounts are borrowed read-only — this server never logs in an app production uses.</li>
                 </ol>
             </Card>
 
             {form && (
-                <AccountForm key={`${form.mode}:${form.id || 'new'}`} open mode={form.mode} initial={form.initial} saved={form.saved} errors={form.errors} busy={busy === 'save'}
+                <AccountForm key={`${form.mode}:${form.id || 'new'}`} open mode={form.mode} initial={form.initial} saved={form.saved} errors={form.errors} busy={busy === 'save'} isActive={!!form.active}
                     onCancel={() => setForm(null)} onSave={save} />
             )}
         </div>

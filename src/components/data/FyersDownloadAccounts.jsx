@@ -48,6 +48,7 @@ function Notes({ r }) {
     return (
         <>
             {r.shared && <div className="text-2xs text-warning">trading account of {r.shared} — shares its budget</div>}
+            {r.outsideUse && <div className="text-2xs text-warning">downloads only — someone else also uses it: at most 60% of its minute and half its daily cap; stops at its first per-minute refusal</div>}
             {r.loginBlocked && <div className="text-2xs text-fg-5">not logged in here: production trades on that same app ({r.loginBlocked.join(', ')})</div>}
             {r.refusesOld && <div className="text-2xs text-fg-5">refused data older than 2 years today — not asked for it</div>}
             {r.noDailyCapDay && r.plan !== 'prime' && <div className="text-2xs text-fg-5">no daily cap on expired intraday (served more than 10 on {r.noDailyCapDay})</div>}

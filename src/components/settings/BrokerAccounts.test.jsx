@@ -118,4 +118,32 @@ describe('Broker accounts', () => {
         expect(screen.getAllByRole('button', { name: /Log in for downloads/ })).toHaveLength(1);   // not on the active card
         expect(sessionLine({ ...FAMILY, token: { expired: false, expiresAt: '2026-11-10T00:30:00Z' } }, SESSION).text).toMatch(/^Logged in for downloads — token valid until/);
     });
+
+    it('Downloads only (17-Dec-2026): the card says so and offers no Make active; the edit sends only the switch; the active account cannot take it', async () => {
+        const MOHIT = { ...FAMILY, id: 'a3', label: 'mohit', clientId: 'FA•••94', downloadsOnly: true };
+        listReply = { ...listReply, accounts: [MAIN, FAMILY, MOHIT] };
+        put.mockResolvedValueOnce({ data: { account: { ...MOHIT, downloadsOnly: false }, loginChanged: false, accounts: [MAIN, FAMILY, { ...MOHIT, downloadsOnly: false }], session: SESSION } });
+        render(<BrokerAccounts onMessage={() => {}} />);
+        const mohit = await card('mohit');
+        expect(within(mohit).getByText('Downloads only')).toBeTruthy();
+        expect(mohit.textContent).toMatch(/Someone else also uses this Fyers account: it is never made active/);
+        expect(within(mohit).queryByRole('button', { name: /Make active/ })).toBeNull();
+        expect(within(mohit).getByRole('button', { name: /Log in for downloads/ })).toBeTruthy();
+        expect(within(await card('Family')).getByRole('button', { name: /Make active/ })).toBeTruthy();
+        fireEvent.click(within(mohit).getByRole('button', { name: /Edit/ }));
+        let dialog = await screen.findByRole('dialog');
+        const box = within(dialog).getByRole('checkbox', { name: /Downloads only/ });
+        expect(box.checked).toBe(true);
+        fireEvent.click(box);
+        fireEvent.click(within(dialog).getByRole('button', { name: /Save changes/ }));
+        await waitFor(() => expect(put).toHaveBeenCalled());
+        expect(put.mock.calls[0][0]).toMatch(/\/broker-accounts\/a3$/);
+        expect(put.mock.calls[0][1]).toEqual({ downloadsOnly: false });
+        // the active account: the switch is disabled and says why
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+        fireEvent.click(within(await card('Main')).getByRole('button', { name: /Edit/ }));
+        dialog = await screen.findByRole('dialog');
+        expect(within(dialog).getByRole('checkbox', { name: /Downloads only/ }).disabled).toBe(true);
+        expect(dialog.textContent).toMatch(/This is the active account: make another account active first/);
+    });
 });

@@ -137,6 +137,7 @@ describe('What data we have (inventory panel)', () => {
                 { id: 'm1', label: 'Main', client: 'YR…37', shared: 'production', off: null, nightOnly: true, downloads: null, token: tok('Main'), plan: 'standard', pacePerMin: 0, today: { requests: 0 },
                     paceWhy: 'trading account: a weekday night spends that day\'s 5,000-request cap, which its trades need — waits for the weekend (no day measured yet in which Fyers did not cap it)' },
                 { id: 'm2', label: 'Main2', client: 'YR…38', shared: 'production', off: null, nightOnly: true, downloads: null, token: tok('Main2'), plan: 'standard', pacePerMin: 45, today: { requests: 9 }, uncappedDay: '2026-12-16' },
+                { id: 'o1', label: 'mohit (production)', client: 'FA…94', shared: null, outsideUse: true, off: null, nightOnly: false, downloads: null, token: tok('mohit'), plan: 'prime', pacePerMin: 300, today: { requests: 0 } },
                 { id: 's1', label: 'sonia', client: 'FA…89', shared: null, off: null, nightOnly: false, downloads: null, token: tok('sonia'), plan: 'standard', pacePerMin: 0, today: { requests: 0 },
                     paceWhy: 'downloads run only after market hours (weekdays 00:00–08:30 IST, all weekend)' },
             ],
@@ -147,8 +148,10 @@ describe('What data we have (inventory panel)', () => {
         expect(rows[0].textContent).toMatch(/spends that day's 5,000-request cap, which its trades need — waits for the weekend/);
         expect(rows[1].textContent).toMatch(/up to 45 a minute now/);
         expect(rows[1].textContent).toMatch(/no Fyers daily cap measured \(its server sent more than the plan's daily cap on 2026-12-16\) — weekday nights allowed/);
-        expect(rows[2].textContent).toMatch(/downloads run only after market hours/);
-        expect(rows[2].textContent).not.toMatch(/daily cap measured/);
+        expect(rows[2].textContent).toMatch(/up to 300 a minute now/);
+        expect(rows[2].textContent).toMatch(/downloads only — someone else also uses it: at most 60% of its minute and half its daily cap/);
+        expect(rows[3].textContent).toMatch(/downloads run only after market hours/);
+        expect(rows[3].textContent).not.toMatch(/daily cap measured|someone else/);
     });
 
     it('formats bytes and both kinds of dates', () => {
