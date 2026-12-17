@@ -99,7 +99,7 @@ export default function MarketDataHomePanel() {
 
                         <h3 className="text-sm font-semibold text-fg-2">Nightly collector {d.jobsFrom ? <span className="text-2xs font-normal text-fg-5">({d.jobsFrom})</span> : null}</h3>
                         <p className="text-2xs text-fg-5 mb-1">
-                            Downloads run only on production, after market hours (weekdays 00:00–08:30 IST, all weekend) and only while no LIVE position is open, with every connected Fyers account; one MCX job at a time (one Fyers pool), Delta and the exchange files beside it.
+                            Downloads run only on production, after market hours (weekdays 15:50–08:30 IST, all weekend) and only while no LIVE position is open, with every connected Fyers account; one MCX job at a time (one Fyers pool), Delta and the exchange files beside it.
                             {d.collector && !d.collector.on && ` Not running here: ${d.collector.why}.`}
                             {d.collector && d.collector.on && d.collector.liveOpen === null && ' Open LIVE positions could not be read: nothing starts until they can.'}
                             {d.collector && d.collector.on && d.collector.liveOpen > 0 && ` ${d.collector.liveOpen} LIVE position${d.collector.liveOpen === 1 ? '' : 's'} open now: downloads wait.`}

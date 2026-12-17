@@ -3,7 +3,7 @@
  * spread their requests over (backend logic/services/fyersPool.js, GET /api/data/fyers-accounts), the token each would
  * use (this server's own, or production's borrowed read-only), its plan, its pace right now and today's use.
  * Accounts are added in Settings → Broker accounts. Here: the plan mark, and whether an account downloads at all —
- * every account downloads by default, only after market hours (weekdays 00:00–08:30 IST, all weekend) and only on
+ * every account downloads by default, only after market hours (weekdays 15:50–08:30 IST, all weekend; a trading account from midnight) and only on
  * production while no LIVE position is open; a server's trading account (e.g. Main) keeps its day's cap for its
  * trades — weekday nights only once a day without a Fyers daily cap is measured (user, 17-Dec-2026). The row's
  * status shows the server's own reason (`paceWhy`) when an account may not download now.
@@ -39,7 +39,7 @@ function statusText(r) {
     if (!r.token) return { tone: 'text-fg-5', text: 'not usable' };
     if (r.today && r.today.retired) return { tone: 'text-danger', text: `retired for today: ${r.today.retired}` };
     if (r.pacePerMin === 0 && r.paceWhy) return { tone: 'text-fg-4', text: r.paceWhy };
-    if (r.pacePerMin === 0 && r.nightOnly) return { tone: 'text-fg-4', text: 'trading account — downloads only after market hours (weekdays 00:00–08:30 IST, all weekend)' };
+    if (r.pacePerMin === 0 && r.nightOnly) return { tone: 'text-fg-4', text: 'trading account — downloads only at night (weekdays 00:00–08:30 IST, all weekend)' };
     if (r.pacePerMin === 0) return { tone: 'text-fg-4', text: 'resting — no budget for downloads right now' };
     return { tone: 'text-fg-3', text: `up to ${num(r.pacePerMin, 0)} a minute now` };
 }
@@ -48,7 +48,7 @@ function Notes({ r }) {
     return (
         <>
             {r.shared && <div className="text-2xs text-warning">trading account of {r.shared} — shares its budget</div>}
-            {r.outsideUse && <div className="text-2xs text-warning">downloads only — someone else also uses it: at most 60% of its minute and half its daily cap; stops at its first per-minute refusal</div>}
+            {r.outsideUse && <div className="text-2xs text-warning">downloads only — someone else also uses it: 90% of its minute and of its daily cap; stops at its first per-minute refusal</div>}
             {r.loginBlocked && <div className="text-2xs text-fg-5">not logged in here: production trades on that same app ({r.loginBlocked.join(', ')})</div>}
             {r.refusesOld && <div className="text-2xs text-fg-5">refused data older than 2 years today — not asked for it</div>}
             {r.noDailyCapDay && r.plan !== 'prime' && <div className="text-2xs text-fg-5">no daily cap on expired intraday (served more than 10 on {r.noDailyCapDay})</div>}
@@ -61,7 +61,7 @@ function Notes({ r }) {
 /** On/off for downloads. `downloads` null = the default rule: every account on (a trading account only at night). */
 function DownloadsSwitch({ r, onSet, busy }) {
     const on = !r.off;
-    const tip = on ? 'Stop using this account for research downloads.' : 'Use this account for research downloads. Downloads run only after market hours (weekdays 00:00–08:30 IST, all weekend); a server\'s trading account keeps its day\'s cap for its trades.';
+    const tip = on ? 'Stop using this account for research downloads.' : 'Use this account for research downloads. Downloads run only after market hours (weekdays 15:50–08:30 IST, all weekend; a trading account from midnight); a server\'s trading account keeps its day\'s cap for its trades.';
     return (
         <span className="inline-flex items-center gap-2 mt-1">
             <button type="button" disabled={busy} onClick={() => onSet(r, !on)} title={tip}

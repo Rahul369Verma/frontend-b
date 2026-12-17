@@ -71,7 +71,7 @@ function AccountForm({ open, mode, initial, saved, errors, busy, isActive, onCan
                     <p id={`${uid}-dlonly-help`} className="text-xs text-fg-5 mt-1 ml-6">
                         {isActive
                             ? 'This is the active account: make another account active first.'
-                            : 'It is never made active, so the platform never trades on it. Downloads share its Fyers limits with that person, so they use at most 60% of its per-minute limit and half its daily cap, and stop for the day at its first per-minute refusal.'}
+                            : 'It is never made active, so the platform never trades on it. Downloads use 90% of its per-minute limit and of its daily cap, and stop for the day at its first per-minute refusal, so that person is never blocked by our requests.'}
                     </p>
                 </div>
                 <p className="text-xs text-fg-5">The secret key, PIN and TOTP key are encrypted on the server and are never shown again.</p>
@@ -253,7 +253,7 @@ export default function BrokerAccounts({ onMessage }) {
                                     <Trash2 className="w-4 h-4" aria-hidden="true" />Delete
                                 </button>
                             </div>
-                            {a.downloadsOnly && <p className="mt-2 text-xs text-fg-5">Someone else also uses this Fyers account: it is never made active, and downloads leave room for their use (at most 60% of its per-minute limit and half its daily cap).</p>}
+                            {a.downloadsOnly && <p className="mt-2 text-xs text-fg-5">Someone else also uses this Fyers account: it is never made active, and downloads use 90% of its limits and stop at its first per-minute refusal.</p>}
                         </li>
                     );
                 })}

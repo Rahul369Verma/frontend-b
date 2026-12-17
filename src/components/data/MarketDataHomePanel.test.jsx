@@ -16,7 +16,7 @@ describe('Where market data lives', () => {
         axios.get.mockResolvedValue({ data: {
             role: 'mirror', source: 'production database (SSH tunnel), db trading_bot, read-only', jobsFrom: 'production (read-only)',
             mirror: { on: true, running: false, lastRun: { at: '2026-12-16T03:00:00Z', ok: true }, homeError: null },
-            jobs: [job({ lastEnd: '2026-12-16T02:00:00Z', lastOutcome: 'partial', lastMinutes: 330, next: 'downloads run only after market hours (weekdays 00:00–08:30 IST, all weekend)' }),
+            jobs: [job({ lastEnd: '2026-12-16T02:00:00Z', lastOutcome: 'partial', lastMinutes: 330, next: 'downloads run only after market hours (weekdays 15:50–08:30 IST, all weekend)' }),
                 job({ id: 'delta-marks', label: 'Delta options — 5-minute marks', lane: 'public', lastOutcome: 'failed', lastEnd: '2026-12-16T01:00:00Z', lastError: 'Delta 503' })],
             rows: [coll({ home: { count: 900, newest: '2026-12-16T02:00:00Z' }, lastSyncAt: '2026-12-16T03:00:00Z', lastCopied: 12 }),
                 coll({ name: 'delta_option_marks', label: 'Delta option prices (5-minute marks)', backup: 'none', why: 'Delta keeps every listed option', local: { count: 145000, newest: '2026-12-16T00:00:00Z' }, home: { count: 145000, newest: '2026-12-16T00:00:00Z' } })],
