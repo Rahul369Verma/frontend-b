@@ -97,6 +97,8 @@ describe('Research history: the route, its settings, today', () => {
     it('words', () => {
         expect(routeText({ route: { via: null, why: null } })).toBe("Now through this server's trading account — no Prime account to use");
         expect(todayText(null)).toBe('No Prime account in use today.');
+        expect(routeText({ route: { via: 'mohit', token: { origin: 'production' }, pacePerMin: 200, perSec: 3, beside: 'seconds-backfill' } }))
+            .toBe('Now through mohit (Prime) — token borrowed from production · up to 200 a minute, 3 a second · beside production\'s "seconds-backfill" download (both within 90% of the minute)');
         expect(strikesText({ strikes: strikes({ home: 1, here: 1, together: 2 }) })).toBe("Per-minute refusals today: production 1, here 1 — this account's limit 2 a day (here: stop after 1); Fyers blocks the user for the day after 3.");
         expect(settingOrigin({ value: 1, default: 1, yours: false })).toBe('default');
     });

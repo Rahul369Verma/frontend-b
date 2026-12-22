@@ -11,7 +11,8 @@ export function routeText(d) {
     if (r.via) {
         const tok = r.token || {};
         const from = tok.origin === 'production' ? 'token borrowed from production' : "this server's own token";
-        return `Now through ${r.via} (Prime) — ${from}${tok.validUntil ? ` until ${istDateTime(tok.validUntil)}` : ''} · up to ${num(r.pacePerMin, 0)} a minute, ${num(r.perSec, 0)} a second`;
+        const beside = r.beside ? ` · beside production's "${r.beside}" download (both within 90% of the minute)` : '';
+        return `Now through ${r.via} (Prime) — ${from}${tok.validUntil ? ` until ${istDateTime(tok.validUntil)}` : ''} · up to ${num(r.pacePerMin, 0)} a minute, ${num(r.perSec, 0)} a second${beside}`;
     }
     return `Now through this server's trading account — ${r.why || 'no Prime account to use'}`;
 }
