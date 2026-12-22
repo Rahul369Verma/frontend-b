@@ -21,6 +21,10 @@ import useCollapse from '../../hooks/useCollapse.js';
  *
  * `focus` = { id, n } from the parent: set the deployment filter (n bumps so
  * the same deployment can be re-focused) and scroll the panel into view.
+ * Since 17-Dec-2026 the journal sits in its own view (Deploy → Activity log), so a
+ * card's "📜 journal" MOUNTS it with a fresh focus: it opens filtered and scrolled,
+ * then `onFocusUsed()` marks the focus used, so a later remount (leaving the view
+ * and coming back) neither re-filters nor yanks the page.
  */
 const IST_TZ = 'Asia/Kolkata';
 const istStr = (v, opts) => {
@@ -39,8 +43,9 @@ const typeTone = (t) => (t === 'REPEATS' ? 'text-fg-5'
             : t === 'ENTRY_ORDER' ? 'text-sky-300'
                 : /ENTRY|EXIT|SETTLED|LEG_SL|LEG_FILLED/.test(t) ? 'text-success' : 'text-sky-300');
 
-export default function EngineJournal({ deployments = [], repeats = {}, focus = null, active = true }) {
-    const [filter, setFilter] = useState({ deploymentId: '', type: '', q: '' });
+export default function EngineJournal({ deployments = [], repeats = {}, focus = null, active = true, onFocusUsed = null }) {
+    // a fresh focus present at mount (a card's "📜 journal" opened this view) filters from the first read
+    const [filter, setFilter] = useState(() => ({ deploymentId: focus?.id && !focus.used ? focus.id : '', type: '', q: '' }));
     const [qDraft, setQDraft] = useState('');
     const [page, dispatch] = useReducer(journalReducer, JOURNAL_EMPTY);   // { rows, next, total } — merged in ONE pure step
     const { rows, next, total } = page;
@@ -73,15 +78,16 @@ export default function EngineJournal({ deployments = [], repeats = {}, focus = 
             setLoading(true);
         }
     }
-    // scroll only for a focus that ARRIVES while mounted — remounting the Deploy
-    // tab with an old focus must not yank the page down to the journal
-    const mountFocus = useRef(focus);
+    // scroll for a focus that ARRIVES while mounted, or a fresh one we were mounted for —
+    // remounting with an old (used) focus must not yank the page down to the journal
+    const mountFocus = useRef(focus?.used ? focus : null);
     useEffect(() => {
-        if (focus?.id && focus !== mountFocus.current) {
+        if (focus?.id && !focus.used && focus !== mountFocus.current) {
             setOpen(true);
             panelRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+            onFocusUsed?.();
         }
-    }, [focus]); // eslint-disable-line react-hooks/exhaustive-deps -- setOpen identity is irrelevant here
+    }, [focus]); // eslint-disable-line react-hooks/exhaustive-deps -- setOpen / onFocusUsed identity is irrelevant here
 
     // head page: loaded on filter change, merged on every poll
     const loadHead = useCallback((f, reset) => axios.get(`${API_URL}/multileg/events?${buildQuery(f)}`)

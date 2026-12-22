@@ -149,7 +149,8 @@ describe('What data we have (inventory panel)', () => {
         expect(rows[1].textContent).toMatch(/up to 45 a minute now/);
         expect(rows[1].textContent).toMatch(/no Fyers daily cap measured \(its server sent more than the plan's daily cap on 2026-12-16\) — weekday nights allowed/);
         expect(rows[2].textContent).toMatch(/up to 450 a minute now/);
-        expect(rows[2].textContent).toMatch(/downloads only — someone else also uses it: 90% of its minute and of its daily cap/);
+        // 20-Dec-2026: the share is the server's number in the Limit column (editable), not a fixed 90% in the note
+        expect(rows[2].textContent).toMatch(/downloads only — someone else also uses it through their own app/);
         expect(rows[3].textContent).toMatch(/downloads run only after market hours/);
         expect(rows[3].textContent).not.toMatch(/daily cap measured|someone else/);
     });

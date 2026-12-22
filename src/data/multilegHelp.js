@@ -68,6 +68,18 @@ export const HELP = {
         detail: "The app's own leg stop buys a leg back first while the app runs; this order sits further out (2× or 3× the leg's entry price) and is cancelled when the app closes the leg. It only acts if the app, the server or the feed is down while a leg runs. Fyers holds its limit price × quantity in cash while it rests, on top of the margin. The 🛡 chip on a LIVE card turns it on or off and sets the multiple; off on a LIVE deployment needs its name typed. Switched off with a structure open, its resting stops are cancelled at the next check; switched on, they are placed at the next check.",
         gotcha: "From 19-Oct to 3-Dec-2026 the app placed 100 of these on LIVE legs and Fyers never filled one: the app's leg stop always bought back first (worst 1.83× the entry). Meanwhile they held ₹1.2L a day on average. On 4-Dec-2026 they were turned off on all three LIVE deployments to free that cash. With them off, close the legs yourself in the Fyers app if the server goes down.",
     },
+    "stop-wait": {
+        label: "Bid-only stop waits (s)",
+        short: "How long a stop must stand when only the bid shows it, before it fires. Empty = the default, 60 s.",
+        detail: "A held leg is judged on its last trade, raised to the bid when the bid stands above it. When the bid has crossed a stop but no trade has, the stop waits this long with the bid still past it, then fires. A trade past the stop fires at once. The same wait applies to the leg stop, the structure stop and the rupee stop. 0 fires on the bid at once; the most is 600 s. Live, the exact replay and the recorded-quote what-ifs all read this setting (backend logic/multileg/exitRules.js). A change reaches an open structure at its next check.",
+        gotcha: "60 s was chosen on 1,578 trades replayed on recorded quotes (19-Dec-2026): +₹11,783 against judging the last trade alone, 37 trades better and 2 worse by at most ₹45. No wait gained ₹9,961 but made 13 trades worse; 10–45 s gained less than either.",
+    },
+    "margin-spare": {
+        label: "Margin kept spare %",
+        short: "LIVE only: a share of the margin kept free on top of what the structure needs. Empty = the default, 0%.",
+        detail: "Before the first order of a LIVE entry the engine asks Fyers twice: its margin calculator (what this structure needs and what it says is free) and its funds (the account's limit less the margin it has blocked, 'Available Balance'). The room is the smaller of the two. The entry goes ahead when the margin plus this spare fits. Otherwise it is refused before any order is sent and stands down for the day, with both figures in the journal and the alert. If more lots are set, it enters the lots that fit. Backtests given an account capital use the same spare.",
+        gotcha: "On 21-Dec-2026 the calculator alone let the MIDCPNIFTY strangle through. Fyers then refused its second leg for a ₹23,236 shortfall and the engine had to buy the first leg back. Fyers' order check was the account limit less the blocked margin of the three LIVE structures, matched to the rupee. The funds figure catches that now; the spare guards against what moves in the seconds between the check and the last leg.",
+    },
     "expiry-day-times": {
         label: "Expiry-day entry and square-off",
         short: "Other entry and square-off times for the day the contract it trades expires. Empty = off: every day uses entry_time and square_off.",

@@ -72,7 +72,9 @@ To set up the alerts chat:
 3. Put that id in \`TELEGRAM_ALERTS_CHAT_ID\` on the server. Recreate the container, because a restart does not re-read the env files.
 4. Press **Test the alerts chat**. The answer says which chat the message reached.
 
-Until it is set, alerts go to the main chat. If the alerts chat refuses a message (the bot is not in it, or the id is wrong), that alert goes to the main chat and says why. The platform also raises a warning.`,
+Until it is set, alerts go to the main chat. If the alerts chat refuses a message (the bot is not in it, or the id is wrong), that alert goes to the main chat and says why. The platform also raises a warning. When Telegram says "too many requests", the platform waits the time Telegram asks for and tries once more before using the main chat.
+
+**↻ Repeated messages.** One message never comes again and again, in either chat. The same message again within 10 minutes is held back and counted. When the 10 minutes end, one summary says how many times it came and when, followed by the message itself. If it keeps coming, the next count arrives after 30 minutes, then every hour. A message that stops for a whole window starts over: its next copy is sent at once. Nothing is dropped without a count: **Settings → Telegram → Repeated messages** lists what is being held right now. Replies to your commands (/status, /positions…) and the test buttons are never held.`,
         },
         {
             id: 'watched',

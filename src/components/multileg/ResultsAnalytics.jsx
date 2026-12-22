@@ -25,6 +25,10 @@
  * `since`/`until` (epoch ms, until exclusive) and wins over `days`; `onPickDay`
  * lets a click on a daily bar or a calendar day pick that day for the whole page.
  * Book, deployment and symbol come from the Results tab's filter row.
+ *
+ * `part` (17-Dec-2026, the Results tab's views): 'overview' draws what the book earned (open now,
+ * Summary, the strategies, P&L over time, breakdowns); 'whatif' draws how the trades travelled and
+ * the replays with other stops, targets and times; 'all' (the default — Live Portfolio) draws both.
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -165,7 +169,10 @@ export default function ResultsAnalytics({
     windowText = null,               // how the page names its window ("21 Oct 2026")
     onPickDay = null,                // (YYYY-MM-DD) → scope the page to that exit day
     dayParams = null,                // the page's day-type filter as query params (dayTypeFilter.js)
+    part = 'all',                    // 'all' | 'overview' | 'whatif' — see the header
 }) {
+    const showOverview = part !== 'whatif';
+    const showWhatIf = part !== 'overview';
     const ct = useChartTheme();
     const [ownDays, setDays] = useState('all');
     const days = daysProp !== undefined ? daysProp : ownDays;
@@ -316,10 +323,10 @@ export default function ResultsAnalytics({
     return (
         <div className="space-y-4">
             {/* 0 ── what is open right now (booked figures below exclude it) */}
-            <OpenNow sc={sc} templates={templates} />
+            {showOverview && <OpenNow sc={sc} templates={templates} />}
 
             {/* 1 ── Summary: five headline figures, the cost of trading, the rest on demand */}
-            <Panel bodyClassName="space-y-3" title="Summary" subtitle="Booked round-trips only, quarantined fills excluded" docs="multi-leg#results-tab"
+            {showOverview && (<Panel bodyClassName="space-y-3" title="Summary" subtitle="Booked round-trips only, quarantined fills excluded" docs="multi-leg#results-tab"
                 storageKey="fold:results|summary" right={<div className="flex items-center gap-1">
                         {daysProp === undefined && DAY_OPTS.map((o) => (
                             <button key={String(o.v)} onClick={() => setDays(o.v)} aria-pressed={days === o.v}
@@ -413,12 +420,12 @@ export default function ResultsAnalytics({
                             )}
                         </>
                     )}
-            </Panel>
+            </Panel>)}
 
             {/* 2 ── which strategies are working (and Compare) */}
-            <StrategyScorecard sc={sc} templates={templates} single={!canDrill} />
+            {showOverview && <StrategyScorecard sc={sc} templates={templates} single={!canDrill} />}
 
-            {hasTrades && (
+            {hasTrades && showOverview && (
                 <>
                     {/* 3 ── P&L over time */}
                     <Panel bodyClassName="space-y-4" title="P&L over time" subtitle="Daily net P&L and the equity curve, by exit day (IST)" storageKey="fold:results|pnl-over-time">
@@ -557,7 +564,21 @@ export default function ResultsAnalytics({
                     </div>
                 )}
                     </Panel>
+                </>
+            )}
 
+            {/* the what-if part asks for ONE deployment's replays — say so instead of showing nothing */}
+            {part === 'whatif' && !hasTrades && data && (
+                <p className="text-xs text-fg-5" data-testid="whatif-no-trades">No booked round trip under this filter yet: the replays need trades to replay.</p>
+            )}
+            {hasTrades && showWhatIf && (
+                <>
+                    {part === 'whatif' && !(deploymentId && deploymentId !== 'all') && (
+                        <p className="text-2xs text-fg-4" data-testid="whatif-pick-one">
+                            Pick <b>one deployment</b> in the filter above to replay its trades with other stops, targets and entry / exit times.
+                            Below: how every trade under this filter travelled while it was open.
+                        </p>
+                    )}
                     {/* 5 ── how trades travelled before they exited */}
                     <Panel title="How trades travelled" subtitle="Worst and best point while open, and what a stop or target would have done" docs="glossary#mae-mfe" storageKey="fold:results|excursions">
                         <ExcursionsPanel excursions={data?.excursions} canApplyStop />

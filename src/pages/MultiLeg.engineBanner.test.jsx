@@ -43,6 +43,15 @@ describe('Multi-leg engine banner', () => {
         expect(b.textContent).toMatch(/change that setting and restart/);
         expect(b.getAttribute('role')).toBe('status');
         expect(screen.queryByRole('button', { name: /Resume engine/ })).toBeNull();
+        expect(b.textContent).not.toMatch(/No real order ever leaves this server/);
+    });
+
+    it('a server that never sends real orders says so under the engines-off line', async () => {
+        status = { started: false, enabled: false, disabledBy: 'DISABLE_TRADING_ENGINES=true', halted: false, deployments: 0,
+            realOrdersOff: 'real broker orders are never sent from this server: a development server (NODE_ENV=DEV). Only production trades.' };
+        renderDeploy();
+        const b = await screen.findByTestId('engine-health', {}, { timeout: 5000 });
+        expect(b.textContent).toMatch(/No real order ever leaves this server: placing, changing and cancelling broker orders are all refused here, and only production trades\./);
     });
 
     it('halted: red, with Resume; a resume that changed nothing is not reported as a success', async () => {

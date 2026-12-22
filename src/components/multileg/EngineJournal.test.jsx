@@ -151,11 +151,27 @@ describe('EngineJournal — review fixes', () => {
         expect(await screen.findByText('row 1')).toBeInTheDocument();
     });
 
-    it('remounting with an OLD focus neither scrolls nor filters; a NEW focus does both', async () => {
+    it('a FRESH focus at mount (a card\'s 📜 journal opened Deploy → Activity log) filters, scrolls, and is marked used', async () => {
+        route((qs) => ({ events: [ev(0, { deploymentId: qs.get('deploymentId') || 'sx' })], hasMore: false, next: null, total: 1 }));
+        const scroll = vi.fn();
+        Element.prototype.scrollIntoView = scroll;
+        const used = vi.fn();
+        render(<EngineJournal deployments={DEPS} focus={{ id: 'bs', n: 1 }} onFocusUsed={used} />);
+        await screen.findByText(/row 0$/);   // filtered: the name is plain text before the message
+        expect(screen.getByLabelText('Deployment')).toHaveValue('bs');
+        // filtered from the FIRST read — never a page of every deployment first
+        const reads = axios.get.mock.calls.map((c) => c[0]).filter((u) => !u.includes('/summary'));
+        expect(reads.length).toBeGreaterThan(0);
+        expect(reads.every((u) => u.includes('deploymentId=bs'))).toBe(true);
+        await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
+        expect(used).toHaveBeenCalledTimes(1);
+    });
+
+    it('remounting with an OLD (used) focus neither scrolls nor filters; a NEW focus does both', async () => {
         route(() => ({ events: [ev(0)], hasMore: false, next: null, total: 1 }));
         const scroll = vi.fn();
         Element.prototype.scrollIntoView = scroll;
-        const old = { id: 'bs', n: 1 };
+        const old = { id: 'bs', n: 1, used: true };
         const { rerender } = render(<EngineJournal deployments={DEPS} focus={old} />);
         await screen.findByText('row 0');
         expect(scroll).not.toHaveBeenCalled();

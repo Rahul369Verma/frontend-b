@@ -14,7 +14,9 @@ export default {
 2. **The strategy has evidence** — paper results and an honest backtest.
 3. **Risk is contained** — the first real trades are small and capped (the canary).
 
-Moving back to PAPER (**Demote to PAPER**) is always allowed. A multi-leg deployment is demoted only when it holds no open structure.`,
+Moving back to PAPER (**Demote to PAPER**) is always allowed. A multi-leg deployment is demoted only when it holds no open structure.
+
+**Only production trades real money.** A development server never sends a real order: placing, changing and cancelling broker orders are all refused there, on Fyers and Delta alike. So drills and promotion to LIVE are refused on it too, and the page says so at the top. A development copy logs in to the same broker accounts as production, so one order from it would land on your real account. Production keeps its orders even with its trading engines switched off, so a position can still be closed by hand.`,
         },
         {
             id: 'summary',

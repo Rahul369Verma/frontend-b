@@ -4,19 +4,24 @@
  * 5-minute prices through the Fyers pool, Delta's marks, the exchanges' files) and dev MIRRORS it into its own
  * database. The same panel on both servers:
  *   • this server's role (home or mirror) and where recorded data is read from;
- *   • the collector's jobs — on production its own (Run now / Stop), on dev production's, read-only;
+ *   • the collector's jobs — on production its own (Run now / Stop / Pause / Resume, each job's schedule), on dev
+ *     production's, read-only;
+ *   • the collector's settings (20-Dec-2026, user: "frontend should give all the access to start pause …"): start by
+ *     themselves after market hours, Run now at any hour, wait while a LIVE position is open — editable on
+ *     production, shown read-only on a mirror;
  *   • each downloaded collection here against production (count, newest), the mirror's last copy, "Sync now".
  */
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useId, useState } from 'react';
 import axios from 'axios';
 import { HardDrive } from 'lucide-react';
 import { API_URL } from '../../config/api.js';
-import { Card } from '../viz/primitives.jsx';
+import { Card, Chip } from '../viz/primitives.jsx';
 import { istDateTime, num } from '../viz/tokens.js';
+import { SETTING_TEXT, minutesText } from './downloadControls.js';
 
 const OUTCOME = {
     complete: { tone: 'text-success', text: 'complete — nothing left' },
-    partial: { tone: 'text-fg-3', text: 'stopped early (market hours began, a LIVE position opened, or an allowance was used) — continues next night' },
+    partial: { tone: 'text-fg-3', text: 'stopped early (market hours began, a LIVE position opened, an allowance was used, or you stopped it) — continues at its next run' },
     refused: { tone: 'text-warning', text: 'waited: another download held the Fyers pool' },
     failed: { tone: 'text-danger', text: 'failed' },
 };
@@ -26,28 +31,104 @@ function roleLine(d) {
     return 'This server MIRRORS production: it never downloads this data itself; it copies what production has into its own database, so backtests read it locally.';
 }
 
-function JobRow({ j, canRun, onRun, onStop, busy }) {
+const BTN = 'text-2xs border border-line rounded px-1.5 py-0.5 text-fg-3 hover:text-fg-1 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary';
+
+/** An on/off setting: a real switch (keyboard, announced state), named by its visible label. */
+function Switch({ on, disabled, onChange, label, hint }) {
+    const id = useId();
+    return (
+        <div className="flex items-start gap-2 py-1">
+            <button type="button" role="switch" aria-checked={!!on} aria-labelledby={id} disabled={disabled} onClick={() => onChange(!on)}
+                className={`mt-0.5 w-8 h-5 shrink-0 rounded-full p-0.5 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-60 ${on ? 'bg-success' : 'bg-slate-600'}`}>
+                <span className={`block w-4 h-4 bg-white border border-gray-300 rounded-full transition-transform ${on ? 'translate-x-3' : 'translate-x-0'}`} />
+            </button>
+            <div>
+                <span id={id} className="text-xs text-fg-2">{label}</span>
+                {hint && <p className="text-2xs text-fg-5">{hint}</p>}
+            </div>
+        </div>
+    );
+}
+
+/** The collector's settings: editable on the home (production), read-only on a mirror. */
+function CollectorSettings({ settings, editable, busy, onSet }) {
+    if (!settings) return null;
+    return (
+        <div className="rounded border border-line px-3 py-2 mb-3" data-testid="collector-settings">
+            {Object.entries(SETTING_TEXT).map(([k, t]) => (
+                <Switch key={k} on={settings[k]} disabled={!editable || busy} label={t.label} hint={t.hint}
+                    onChange={(v) => onSet({ [k]: v })} />
+            ))}
+            {!editable && <p className="text-2xs text-fg-5 mt-1">Production's settings, read-only here: change them on production's Data Manager.</p>}
+        </div>
+    );
+}
+
+/** A job's schedule (minutes): look again after a complete run, try again after an early stop, the time box. */
+function ScheduleEditor({ j, busy, onSave }) {
+    const sch = j.schedule;
+    const [v, setV] = useState(() => ({ every: sch.every, retry: sch.retry, maxMin: sch.maxMin }));
+    const rows = [
+        ['every', 'After a complete run, look for new data again after'],
+        ['retry', 'After a run that stopped early, try again after'],
+        ['maxMin', 'Stop one run after (its time box)'],
+    ];
+    const changed = rows.some(([k]) => Number(v[k]) !== sch[k]);
+    return (
+        <details className="text-2xs text-fg-5 mt-0.5" data-testid="job-schedule">
+            <summary className="cursor-pointer">schedule: again after {minutesText(sch.every)}, retry after {minutesText(sch.retry)}, at most {minutesText(sch.maxMin)} a run{Object.keys(sch.set || {}).length ? ' (your settings)' : ''}</summary>
+            <div className="mt-1 space-y-1">
+                {rows.map(([k, label]) => (
+                    <label key={k} className="flex items-center gap-2 flex-wrap">
+                        <span className="text-fg-4 w-72 max-w-full">{label}</span>
+                        <input type="number" min="5" step="5" value={v[k]} onChange={(e) => setV({ ...v, [k]: e.target.value })}
+                            aria-label={`${j.id} ${k} minutes`} className="w-20 bg-transparent border border-line rounded px-1 py-0.5 text-fg-2" />
+                        <span>min{sch.defaults && sch.defaults[k] !== Number(v[k]) ? ` (default ${minutesText(sch.defaults[k])})` : ''}</span>
+                    </label>
+                ))}
+                <div className="flex gap-2">
+                    <button type="button" className={BTN} disabled={busy || !changed} onClick={() => onSave(j.id, { every: Number(v.every), retry: Number(v.retry), maxMin: Number(v.maxMin) })}>Save schedule</button>
+                    {Object.keys(sch.set || {}).length > 0 && (
+                        <button type="button" className={BTN} disabled={busy} onClick={() => { setV({ ...sch.defaults }); onSave(j.id, { every: null, retry: null, maxMin: null }); }}>Use defaults</button>
+                    )}
+                </div>
+            </div>
+        </details>
+    );
+}
+
+function JobRow({ j, canRun, onRun, onStop, onPause, onResume, onSchedule, busy }) {
     const o = j.lastOutcome ? OUTCOME[j.lastOutcome] || { tone: 'text-fg-4', text: j.lastOutcome } : null;
     return (
         <li className="py-1.5 border-b border-line last:border-0" data-testid="market-data-job">
             <div className="flex items-start gap-2 flex-wrap">
                 <span className="text-xs text-fg-2">{j.label}</span>
                 <span className="text-2xs text-fg-5">lane {j.lane}</span>
-                {j.running && <span className="text-2xs text-primary-ink">running since {istDateTime(j.lastStart)}</span>}
-                {canRun && !j.running && <button type="button" disabled={busy} onClick={() => onRun(j.id)} aria-label={`Run ${j.id} now`} className="text-2xs border border-line rounded px-1.5 py-0.5 text-fg-3 hover:text-fg-1 disabled:opacity-50">Run now</button>}
-                {canRun && j.running && <button type="button" disabled={busy} onClick={() => onStop(j.id)} aria-label={`Stop ${j.id}`} className="text-2xs border border-line rounded px-1.5 py-0.5 text-danger disabled:opacity-50">Stop</button>}
+                {j.paused && <Chip tone="warning" title={j.pausedAt ? `paused ${istDateTime(j.pausedAt)}` : undefined}>paused</Chip>}
+                {j.running && <span className="text-2xs text-primary-ink">running since {istDateTime(j.lastStart)}{j.trigger === 'manual' ? ' — started by you' : ''}{j.anyHours ? ', not stopped by market hours' : ''}</span>}
+                {canRun && !j.running && <button type="button" disabled={busy} onClick={() => onRun(j.id)} aria-label={`Run ${j.id} now`} className={BTN}>Run now</button>}
+                {canRun && j.running && <button type="button" disabled={busy} onClick={() => onStop(j.id)} aria-label={`Stop ${j.id}`} title="Stop this run; the schedule starts it again later" className={`${BTN} text-danger`}>Stop</button>}
+                {canRun && !j.paused && <button type="button" disabled={busy} onClick={() => onPause(j.id)} aria-label={`Pause ${j.id}`} title="Stop it if it runs, and do not start it again until you resume it" className={BTN}>Pause</button>}
+                {canRun && j.paused && <button type="button" disabled={busy} onClick={() => onResume(j.id)} aria-label={`Resume ${j.id}`} title="Back to its schedule" className={BTN}>Resume</button>}
             </div>
             <p className="text-2xs text-fg-5">
-                {j.lastEnd ? <>last run {istDateTime(j.lastEnd)}{j.lastMinutes != null ? ` (${num(j.lastMinutes, 1)} min)` : ''}: <span className={o ? o.tone : ''}>{o ? o.text : '—'}</span></> : 'never run'}
+                {j.lastEnd ? <>last run {istDateTime(j.lastEnd)}{j.lastMinutes != null ? ` (${num(j.lastMinutes, 1)} min)` : ''}: <span className={o ? o.tone : ''}>{o ? o.text : '—'}</span>{j.stoppedFor && j.lastOutcome !== 'complete' ? ` — ${j.stoppedFor}` : ''}</> : 'never run'}
                 {j.lastCompleteAt && j.lastOutcome !== 'complete' ? ` · last complete ${istDateTime(j.lastCompleteAt)}` : ''}
                 {j.next && !j.running ? ` · next: ${j.next}` : ''}
             </p>
             {j.lastError && <p className="text-2xs text-danger break-all">{j.lastError}</p>}
+            {j.running && j.tail && (
+                <details className="text-2xs text-fg-5" open><summary className="cursor-pointer">live output</summary>
+                    <pre className="whitespace-pre-wrap break-all mt-1 max-h-40 overflow-y-auto">{String(j.tail).split('\n').slice(-12).join('\n')}</pre>
+                </details>
+            )}
             {j.summary && j.summary.length > 0 && (
                 <details className="text-2xs text-fg-5"><summary className="cursor-pointer">last output ({j.summary.length} lines)</summary>
                     <pre className="whitespace-pre-wrap break-all mt-1">{j.summary.join('\n')}</pre>
                 </details>
             )}
+            {canRun && j.schedule && <ScheduleEditor j={j} busy={busy} onSave={onSchedule} />}
+            {!canRun && j.schedule && <p className="text-2xs text-fg-5">schedule: again after {minutesText(j.schedule.every)}, retry after {minutesText(j.schedule.retry)}, at most {minutesText(j.schedule.maxMin)} a run</p>}
         </li>
     );
 }
@@ -76,9 +157,10 @@ export default function MarketDataHomePanel() {
     useEffect(() => { load(); }, [load]);
     const running = st.data && ((st.data.mirror && st.data.mirror.running) || (st.data.jobs || []).some((j) => j.running));
     useEffect(() => { if (!running) return undefined; const t = setInterval(load, 10000); return () => clearInterval(t); }, [running, load]);
-    const act = (url, okText) => {
+    const act = (url, okText, { method = 'post', body } = {}) => {
         setBusy(true); setMsg(null);
-        axios.post(`${API_URL}${url}`).then(() => { setMsg(okText); return load(); })
+        const req = method === 'put' ? axios.put(`${API_URL}${url}`, body) : body === undefined ? axios.post(`${API_URL}${url}`) : axios.post(`${API_URL}${url}`, body);
+        req.then(() => { setMsg(okText); return load(); })
             .catch((e) => setMsg(e.response?.data?.error || e.message)).finally(() => setBusy(false));
     };
     const d = st.data;
@@ -99,16 +181,22 @@ export default function MarketDataHomePanel() {
 
                         <h3 className="text-sm font-semibold text-fg-2">Nightly collector {d.jobsFrom ? <span className="text-2xs font-normal text-fg-5">({d.jobsFrom})</span> : null}</h3>
                         <p className="text-2xs text-fg-5 mb-1">
-                            Downloads run only on production, after market hours (weekdays 15:50–08:30 IST, all weekend) and only while no LIVE position is open, with every connected Fyers account; one MCX job at a time (one Fyers pool), Delta and the exchange files beside it.
+                            Downloads run only on production, through the connected Fyers accounts (each at the share of its limit set under Fyers accounts for downloads); one job at a time in each lane, the lanes side by side.
+                            {d.collector && d.collector.on && (d.collector.night ? ' Now: after market hours.' : ' Now: market hours.')}
                             {d.collector && !d.collector.on && ` Not running here: ${d.collector.why}.`}
                             {d.collector && d.collector.on && d.collector.liveOpen === null && ' Open LIVE positions could not be read: nothing starts until they can.'}
                             {d.collector && d.collector.on && d.collector.liveOpen > 0 && ` ${d.collector.liveOpen} LIVE position${d.collector.liveOpen === 1 ? '' : 's'} open now: downloads wait.`}
                         </p>
                         {d.jobsError && <p className="text-2xs text-warning">Production's collector could not be read: {d.jobsError}</p>}
+                        <CollectorSettings settings={d.settings} editable={!!(d.collector && d.collector.on)} busy={busy}
+                            onSet={(patch) => act('/data/home/settings', 'setting saved', { method: 'put', body: patch })} />
+                        {msg && !mirror && <p className="text-2xs text-fg-3 mb-1" role="status">{msg}</p>}
                         {d.jobs && d.jobs.length > 0 && (
                             <ul className="mb-4">{d.jobs.map((j) => (
                                 <JobRow key={j.id} j={j} canRun={!!(d.collector && d.collector.on)} busy={busy}
-                                    onRun={(id) => act(`/data/home/collector/${id}/run`, `${id} started`)} onStop={(id) => act(`/data/home/collector/${id}/stop`, `${id} stopping`)} />
+                                    onRun={(id) => act(`/data/home/collector/${id}/run`, `${id} started`)} onStop={(id) => act(`/data/home/collector/${id}/stop`, `${id} stopping`)}
+                                    onPause={(id) => act(`/data/home/collector/${id}/pause`, `${id} paused`)} onResume={(id) => act(`/data/home/collector/${id}/resume`, `${id} resumed`)}
+                                    onSchedule={(id, cfg) => act(`/data/home/collector/${id}/schedule`, `${id}: schedule saved`, { method: 'put', body: cfg })} />
                             ))}</ul>
                         )}
 
@@ -125,7 +213,7 @@ export default function MarketDataHomePanel() {
                                 </button>
                             )}
                         </p>
-                        {msg && <p className="text-2xs text-fg-3">{msg}</p>}
+                        {msg && mirror && <p className="text-2xs text-fg-3" role="status">{msg}</p>}
                         <div className="overflow-x-auto">
                             <table className="w-full text-xs">
                                 <thead>

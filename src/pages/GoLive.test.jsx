@@ -220,5 +220,19 @@ describe('automatic broker drills (17-Nov-2026)', () => {
         await waitFor(() => expect(screen.getAllByText(/Automatic drills: off on this server: its engines are off/).length).toBe(2));
         expect(screen.getByText('None in the last 30 days.')).toBeTruthy();
         expect(screen.queryByText(/^Automatic: /)).toBeNull();
+        expect(screen.queryByTestId('golive-real-orders-off')).toBeNull();
+    });
+
+    it('a server that never sends real orders says drills and promotion are refused here, and why', async () => {
+        axios.get.mockImplementation((url) => {
+            if (url.endsWith('/golive/status')) return Promise.resolve({ data: { ...STATUS, autoDrill: AUTO,
+                realOrdersOff: 'real broker orders are never sent from this server: a development server (NODE_ENV=DEV). Only production trades.' } });
+            if (url.endsWith('/golive/deployments')) return Promise.resolve({ data: { reports: [], failed: [], total: 0 } });
+            return Promise.resolve({ data: {} });
+        });
+        render(<GoLive />);
+        const note = await screen.findByTestId('golive-real-orders-off');
+        expect(note.textContent).toMatch(/This server never sends a real order, so drills and promotion to LIVE are refused here\. Do them on production\./);
+        expect(note.textContent).toMatch(/a development server \(NODE_ENV=DEV\)/);
     });
 });

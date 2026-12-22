@@ -70,6 +70,33 @@ function AlertsChat({ a, busy, onTest, result, onRefresh }) {
     );
 }
 
+/**
+ * Repeats (19-Dec-2026): the same message again within its window is held back and counted, and one
+ * summary says how many times it came (a broken strategy had sent "Loop Error" several times a minute
+ * for 5 days). Shows what is held right now, so a held message is never silent here either.
+ */
+function RepeatsHeld({ r }) {
+    const holding = Array.isArray(r.holding) ? r.holding : [];
+    const w = Array.isArray(r.windowsMin) && r.windowsMin.length >= 3 ? r.windowsMin : [10, 30, 60];
+    const now = Number(r.holdingNow) || 0;
+    return (
+        <div className="rounded border border-line p-2 space-y-1.5" data-testid="repeats-held">
+            <div className="text-fg-2 font-medium">↻ Repeated messages</div>
+            <p className="text-3xs text-fg-5">The same message again within {w[0]} minutes is held back and counted, and one summary says how many times it came. If it keeps coming, the count is sent after {w[1]} minutes, then every {w[2]}. Replies to your commands and test messages are never held.</p>
+            <p>{now ? `Holding ${now} message${now === 1 ? '' : 's'} now` : 'Nothing held right now'} · {Number(r.heldSinceStart) || 0} held and {Number(r.summariesSinceStart) || 0} summaries sent since the server started.</p>
+            {holding.length > 0 && (
+                <ul className="text-3xs space-y-0.5">
+                    {holding.map((h, i) => (
+                        <li key={i} className="break-all">
+                            <span className="text-fg-2">{h.held}×</span> <span className="text-fg-5">{h.route === 'alerts' ? 'alerts chat' : 'main chat'} · since {when(h.since)} · summary at {when(h.summaryAt)}</span> — {h.text}
+                        </li>
+                    ))}
+                </ul>
+            )}
+        </div>
+    );
+}
+
 export default function TelegramSettingsPanel() {
     const [s, setS] = useState(null);
     const [err, setErr] = useState(null);
@@ -146,6 +173,7 @@ export default function TelegramSettingsPanel() {
                     {s.telegramConfigured && s.alerts && typeof s.alerts === 'object' && (
                         <AlertsChat a={s.alerts} busy={busy} onTest={testAlerts} result={alertTest} onRefresh={load} />
                     )}
+                    {s.telegramConfigured && s.alerts && s.alerts.repeats && typeof s.alerts.repeats === 'object' && <RepeatsHeld r={s.alerts.repeats} />}
                     <div className="flex items-center gap-2 flex-wrap">
                         <button type="button" className={BTN} onClick={test} disabled={busy || !s.telegramConfigured}><Send className="w-3 h-3" aria-hidden="true" />Send a test message</button>
                         <span className="text-3xs text-fg-5">

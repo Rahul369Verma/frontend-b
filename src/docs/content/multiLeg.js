@@ -17,10 +17,10 @@ export default {
 | **Optimizer** | Try many settings for one structure, ranked honestly on data they were not chosen on. |
 | **Scan** | Run every structure on several indexes at default settings — a quick leaderboard. |
 | **Auto ⚡** | The big search: strategies × settings × structures × indexes, in four stages. |
-| **Deploy** | Turn a saved strategy into a running deployment (PAPER or LIVE) and watch it. |
+| **Deploy** | Run your strategies, in four views: **Today** (what is running), **Start a strategy** (deploy a saved one), **LIVE & broker** (real money) and **Activity log** (what the engine did). |
 | **Results** | Review everything the deployments have booked. |
 | **Compare** | Up to six deployments side by side. |
-| **Research** | Saved experiments: each rule, the days it was chosen on and judged on, its result and verdict, re-run weekly. |
+| **Research** | Ideas being tested before they touch money: saved **Experiments**, the **Leg-stop follow** paper test and the **Market regime** read. None of them changes a deployment. |
 | **Calendar** | Expiries (holiday-moved ones too), events and holidays; who trades each day and on which times; past days by P&L and day type. |
 
 A typical path: find an idea in **Scan** or **Auto**, check it in **Backtest**, **Save** it, deploy it as PAPER from **Deploy**, then judge it in **Results** before ever considering LIVE.`,
@@ -37,6 +37,7 @@ A typical path: find an idea in **Scan** or **Auto**, check it in **Backtest**, 
 - **Structure** — the template (iron condor, short strangle, butterfly, …). The **Payoff at expiry** chart beside it shows its shape: profit (above zero) or loss (below) for each index level on expiry day, per unit.
 - **Symbol** — the index. **From / To** — the date range.
 - **Data source** — *Broker candles + model chain* prices options from a volatility model for any dates (estimated prices). *Live option-chain archive* uses real recorded bid/ask prices, but only exists from 15 Sep 2026 (the August recording was lost when the old server died). Real prices are more trustworthy; model prices reach further back.
+- **Option prices** (with *Broker candles* or *Stitched*) — *Real traded prices where stored* (the default, 22-Dec-2026): every leg is entered, marked, stopped and closed at that option's own traded price, from Fyers' history of expired contracts — NSE index options from Oct 2018, BSE from Aug 2023, MCX and Delta the same way. These are the last trade in each 5 minutes, not a bid/ask quote. A strike or day with no stored price is refused and counted (the result says how many), never priced by the model. Recent days whose contracts have not expired yet are not stored, so end the range at the last stored expiry. *Model* prices every leg with Black-Scholes instead; on MCX and Delta it priced sold premium 21–26% too rich, and on 2-Nov-2026 it gave the NIFTY straddle +₹2,962 a lot where the real trade made −₹328. With a **zone** structure (Zone Strangle, Zone Iron Condor) the strikes are then chosen on the **real chain** at the entry: every stored strike's last traded price and its open interest at that moment (bid/ask from the measured spread model), so the OI walls are the market's own. The result says how many entries used the real chain and why any fell back to the model's chain.
 - **Validation (OOS)** — hold out the last 20–40% of the period as an [out-of-sample](glossary#oos) check. Always on in Auto.
 
 ### When to enter
@@ -124,7 +125,7 @@ The **Option prices** setting chooses what the backtest prices options with:
 |---|---|---|
 | **Broker candles + model chain** | Index candles from the broker; option prices worked out with a formula. Read the result as the best case, not a forecast. | Any |
 | **Live option-chain archive** | Real bid/ask from the recorder, one snapshot a minute, checked by a separate copy of the exit rules: a quick first look, not what the live engine would have done. Stops are checked at each snapshot. | From 15 Sep 2026 |
-| **Live engine replay** | **The live engine itself**, run on recorded prices: the same 10-second loop and one-second stop check, strike choice, stops, rupee stop, square-off and expiry handling. Fills follow the paper rule (last traded price), exactly as live paper trades do, so the result is what a paper deployment with these settings would have done. A second figure shows how much the same fills would have cost as real orders (sell at the bid, buy at the ask). Sessions on the [quote tape](data-manager#quote-tape) use every tick. Sessions before the tape use the archive, one quote a minute: the decisions are the same, but a stop that trips between two snapshots fills at the next one. The result says how many sessions came from each. | Tape: from the day it started recording. Archive: from 15 Sep 2026 |
+| **Live engine replay** | **The live engine itself**, run on recorded prices: the same 10-second loop and one-second stop check, strike choice, stops, rupee stop, square-off and expiry handling. Fills follow the paper rule (the last traded price, raised to the bid when the bid is above it), exactly as live paper trades do, so the result is what a paper deployment with these settings would have done. A second figure shows how much the same fills would have cost as real orders (sell at the bid, buy at the ask). Sessions on the [quote tape](data-manager#quote-tape) use every tick. Sessions before the tape use the archive, one quote a minute: the decisions are the same, but a stop that trips between two snapshots fills at the next one. The result says how many sessions came from each. | Tape: from the day it started recording. Archive: from 15 Sep 2026 |
 
 In a live engine replay, a setting that calls an outside service (the AI zone review) cannot be replayed. It is switched off for the run, and the result says so. Each night the replay is checked against the day's live trades; the result is on the Data Manager page.
 
@@ -191,6 +192,8 @@ What is **not** real: a mark is Delta's fair value, not a trade; stops are decid
 - **Entries** — *Signals + time-based neutrals* (directional structures wait for a signal, neutral ones enter on the clock) or *Strategy signals only*.
 - **AI-validate champions** — replay each champion's entries through the AI gate in stage 4.
 - **Consistent strategies first** (on by default) — see *Consistency* below.
+- **Option prices** — *Real traded prices where stored* (default) or *Model*, as on the Backtest tab. The line under the results names each index's source: real (with how many contracts and their settlement dates) or MODEL with the reason.
+- **OI walls** — on an NSE/BSE index with real prices, zone structures race *OI-wall weight* 0 (the walls carry nothing) against 0.5 (half the moves past the biggest put/call open interest stop at it), judged out of sample like every other setting. On 35 days of recorded quotes (Nov–Dec 2026), booking profit at OI walls lost money; this lets years of real OI settle it.
 
 ### While it runs
 The progress card shows the stage, % done and an estimated finish time. **Pause** stops it and keeps its place (a [checkpoint](glossary#checkpoint), saved every few minutes and at the exact point on any stop), so **Resume** continues where it stopped. **Cancel run** ends it for good.
@@ -236,6 +239,25 @@ A run from before this check has no verdicts. **Check consistency of these N str
 *Example (17-Oct-2026 run, FINNIFTY + MIDCPNIFTY + SENSEX, Jan–Oct 2026):* every Put Ratio Backspread champion owed its profit to the March 2026 crash. Several made more than 100% of their profit that month, so the other months lost, and several lost in rising markets. The time-based short straddles and strangles were profitable in 7–8 of 8 months and in each market. Remember the multi-leg backtest prices options with a model, which flatters intraday premium selling: replay a consistent result on real recorded quotes before trusting it.`,
         },
         {
+            id: 'deploy-views',
+            title: 'Deploy · The four views',
+            where: 'The bar under the Deploy tab',
+            md: `The Deploy tab does four different jobs, so it has four views. The bar remembers the last one you opened, and a link can name one (\`?tab=deploy&view=live\`).
+
+| View | It answers | What is in it |
+|---|---|---|
+| **Today** | Is everything all right, and how are my strategies doing right now? | The [summary cards](#deploy-summary), the [filters and bulk actions](#deploy-toolbar) and every [deployment card](#deployment-card) with its open position. |
+| **Start a strategy** | Which saved strategy do I put to work? | [Saved strategies](#deploy-saved-strategies): look one over, then deploy it on PAPER or LIVE. |
+| **LIVE & broker** | Is the real-money side right? | [LIVE capital](#deploy-live-capital), [broker orders](#deploy-broker-orders) and [LIVE vs PAPER twins](#deploy-twins). Nothing here is read until you open the view, because each read asks the broker. |
+| **Activity log** | What did the engine do, and why? | The [signal timeline](#deploy-signal-timeline), the [engine journal](#engine-journal) and the last finished structure trades. A card's **📜 journal** opens this view, filtered to that deployment. |
+
+Each tab on the bar shows a count: structures open now, saved strategies, LIVE deployments. The **engine banner** (halted, stale or switched off) shows above the bar on every view: it matters whichever view is open.
+
+On a server whose trading engine is switched off (a development copy), **Today** still lists every deployment, read from the database, and says so above the cards: their prices do not move, and buttons that act on the engine do nothing there. A development server never sends a real broker order either (it says so under the engine line); only production trades.
+
+The **market regime** read and the **leg-stop follow** test used to sit at the top of this tab. They never act on a deployment, so they moved to the [Research tab](#research-tab).`,
+        },
+        {
             id: 'deploy-today',
             title: 'Deploy · Each card\'s "Today" line',
             where: 'On every deployment card',
@@ -276,7 +298,7 @@ Why: on 25-Nov-2026 NIFTY opened +1.22% after Monday's steepest fall in five mon
         {
             id: 'deploy-live-capital',
             title: 'Deploy · LIVE capital',
-            where: 'Deploy tab, above the deployments',
+            where: 'Deploy tab → LIVE & broker',
             md: `What your LIVE multi-leg deployments need in **margin**, alone and all together, against the money in the Fyers account. Every figure is the **broker's margin calculator**, which places nothing:
 - **Account** — total balance, what is in use, what is available now.
 - **All together** — every LIVE structure on at once, priced as one basket. The exchange nets legs that offset each other, so this can be less than the sum of each one alone. If it is more than the account's total, they cannot all trade on the same day.
@@ -288,6 +310,10 @@ Why: on 25-Nov-2026 NIFTY opened +1.22% after Monday's steepest fall in five mon
 - On the same tick (for example everyone at 09:20) the first in priority enters first. The next is then checked against what is left.
 - Across the day, a lower deployment only uses margin that the higher ones **still due today** do not need. Still due means flat, active, not yet entered or stood down today, an entry day, and the window not yet closed. If it would need that margin, it **waits**, and the card says *waiting for margin priority … held for X*. It is not stood down: once X has entered, or X's window has closed, it is checked again on the broker's real numbers. A waiting deployment can therefore enter later than its own entry time.
 - Deployments without a number come after the numbered ones, oldest first. The still-to-enter list follows the same priority order.
+
+**The entry check asks Fyers twice (21-Dec-2026).** Before the first order of a LIVE entry the engine asks Fyers' margin calculator what the structure needs and what is free, and it reads Fyers' funds (*Available Balance*: the account's limit less the margin already blocked). The room is the **smaller** of the two. On 21-Dec-2026 the calculator said the MIDCPNIFTY strangle (₹2,52,066) fitted, so the call was sold. Fyers then refused the put: *Margin Shortfall ₹23,235.88, Available ₹9,67,671.08*. ₹9,67,671.08 + ₹23,235.88 = ₹9,90,906.96, which is the three LIVE structures' margins as each was quoted at its entry (₹4,66,304 + ₹2,72,538 + ₹2,52,066). The funds figure shows exactly that, so the check now refuses such an entry before any order is sent. A funds read that fails is treated as unknown, not as zero: the calculator then decides alone, as before.
+
+**Margin kept spare %** (the setting *margin_buffer_pct*, in the builder under *Deployment risk*; empty = 0%) keeps that share of the margin free on top. What the check saw (the calculator's figures, the funds, the spare, the room and the verdict) is in the journal (*FUNDS*), on the card under the margin, on the booked trade, and in the message when Fyers still refuses a leg.
 
 Expiry days need more margin: the exchange charges extra on short options expiring that day. *Unavailable* means the calculator did not answer; no estimate is shown in its place. The panel asks the broker when the tab opens and on **Refresh**, never in the background, and at the lowest priority so it never delays a trading request. PAPER books use no account margin and are not counted.`,
         },
@@ -308,6 +334,32 @@ Before you save, the dialog shows the cash the stops hold now (or would hold, if
 **When it acts.** Flat: from the next entry. With a structure open: at its next check. Switched off, its resting stops are cancelled; switched on, they are placed. A new multiple applies to stops placed from then on; the ones already resting keep their price. Each change is in the deployment's **History** and journal. The strategy editor (✏️ Edit) has the same switch, and the same name check for LIVE.
 
 **The record.** From 19-Oct to 3-Dec-2026 the app placed 100 of these on LIVE legs. Fyers filled none: the app's leg stop always bought back first, at 1.83× the entry price at worst. They held ₹1.2 lakh a day on average. On 4-Dec-2026 they were turned off on all three LIVE deployments.`,
+        },
+        {
+            id: 'deploy-stop-price',
+            title: 'Deploy · Which price a stop reads',
+            where: 'Every open structure: leg stops, the structure stop, the rupee stop, the target',
+            md: `Every stop and the target judge a held leg on its **last traded price, raised to the bid when the bid stands above it**:
+- **At or above the bid:** the last trade. On a busy strike nothing changes.
+- **Under the bid:** the bid. The last trade is old and the book has moved past it.
+- **Never lowered:** a trade above the ask counts as it is. Lowering it to the ask made 7 of NIFTY's LIVE stops fire 2 to 12 seconds later.
+
+**A stop only the bid shows waits a minute.** When the bid is past a leg's stop but no trade is, the stop fires only if the bid is still past it a minute later. A trade at or past the stop fires it at once. The structure stop and the rupee stop follow the same rule: they close every leg, so when only a bid carries the structure past them they wait the same minute, and when the last trades carry it there they fire at once. The target does not wait. On 11-Dec-2026 a MIDCPNIFTY call's book stood past its stop for 49 seconds with no trade, then fell; the leg closed 9% under the stop. Waiting the minute let that pass. A new trading day starts a new minute.
+
+**Your setting.** The wait is each deployment's own setting, *Bid-only stop waits (s)* (*book_stop_hold_s*) in the builder, next to the safety stop. Empty means the default, 60 s; 0 fires on the bid at once; the most is 600 s. The card's *manages to* line shows the value and whether it is the default or yours. A change reaches an open structure at its next check. Live, the exact replay and every recorded-quote what-if read the same setting.
+
+**Why (17-Dec-2026).** MIDCPNIFTY 14375 CE (LIVE) was sold at ₹201.80, with its leg stop at 1.3× = ₹262.34. Its last trade stayed at ₹256.90 from 11:55 to 12:10 while its book rose past the stop: at 12:06 the bid was ₹266.05 and the ask ₹268.80. The app read ₹256.90 and waited. The stop fired at 12:10 on a new trade at ₹282.10 and bought back at ₹282.60, a loss of ₹9,696 on that leg. Read from the book, with its minute, it fires at about 12:07, near ₹270, three minutes before the trade at ₹282.10.
+
+**What it changes.** Every trade since 2-Nov-2026 (1,578, LIVE and PAPER) was run again on the recorded ticks under both rules (19-Dec-2026). The new rule saved ₹11,783 in all. It changed 39 trades: 37 for the better and 2 worse, by at most ₹45. Of the 62 structure and rupee stops, 3 changed, all for the better (₹394 in all). NIFTY, BANKNIFTY and SENSEX stop exactly as before. The savings come from the thinner FINNIFTY and MIDCPNIFTY strikes. A stop can only come earlier than before, never later. Shorter waits (10 to 45 seconds) also fired on the 11-Dec book and lost. Longer ones (90 seconds to 5 minutes) saved less.
+
+**What a stopped leg keeps:** the price that fired it, and the bid, ask and last trade it saw then.
+
+**What does not change:**
+- the buy-back is still a market order;
+- entries keep their own price rule;
+- after the closing bell a leg is marked on its last trade, because the book is gone then.
+
+The backtests and the replays use the same rule.`,
         },
         {
             id: 'deploy-lots',
@@ -341,7 +393,7 @@ When it acts: from the **next entry**. An open structure keeps the size it enter
         {
             id: 'deploy-broker-orders',
             title: 'Deploy · Broker orders today',
-            where: 'Deploy tab, above the deployments',
+            where: 'Deploy tab → LIVE & broker',
             md: `Today's **Fyers order book** — filled, pending, cancelled and rejected — with the **strategy that placed each order** and what it was for: entry, leg stop, exit, unwind, or safety stop at the broker.
 
 Every order the app places carries a **tag** at Fyers (letters and digits, at most 20). For example \`mlen86a4761422550PES\` is a **m**ulti-**l**eg **en**try by the deployment whose id ends \`86a47614\`, selling the 22550 PE. Single-leg orders carry \`sl…\` tags from 27-Oct-2026. The panel turns each tag back into the deployment's name. An order from before tags were written is matched by the order id the app recorded. The app's own orders that belong to no deployment are named for what placed them: **go-live drill** (the daily broker drill's order that cannot fill) and **kill switch**. An order the app did not place (by hand, another tool) is listed as **not from this app**, in amber, and never hidden.
@@ -351,7 +403,7 @@ The chips filter by strategy and count its pending and rejected orders. A **pend
         {
             id: 'deploy-twins',
             title: 'Deploy · LIVE vs PAPER twins',
-            where: 'Deploy tab, above the deployments',
+            where: 'Deploy tab → LIVE & broker',
             md: `A **paper twin** is a PAPER copy of a LIVE deployment: the same structure, settings, entry trigger and lots, with simulated fills and no broker orders. Make one with **Paper twin** on a LIVE card. It starts at its next entry time.
 
 The panel lists each pair day by day, from the day both existed: each book's net, and **LIVE − PAPER**. Because the rules are the same, a difference comes from what real trading adds:
@@ -372,8 +424,8 @@ The LIVE events that explain a day's difference are listed on that day, and so a
         },
         {
             id: 'deploy-regime',
-            title: 'Deploy · Market regime & structure fit',
-            where: 'Top of the Deploy tab',
+            title: 'Research · Market regime & structure fit',
+            where: 'Research tab → Market regime',
             md: `A pure-maths estimate (no AI) of **what kind of afternoon is likely** — quiet, normal or wild — and which deployed structures suit it. It runs in **Shadow**: every entry records the read and verdict, but nothing is resized or blocked until the scorecards below show it would help.
 
 - **Read per index** — built from the morning's range, yesterday's range and recent volatility compared with that index's own last year, giving the probability of a quiet, normal or wild rest of session. **NO READ** means no calibration exists yet for that index — press **Rebuild profiles**.
@@ -394,8 +446,8 @@ The LIVE events that explain a day's difference are listed on that day, and so a
         },
         {
             id: 'deploy-leg-stop-follow',
-            title: 'Deploy · Leg-stop follow (PAPER)',
-            where: 'Deploy tab, under the market regime card',
+            title: 'Research · Leg-stop follow (PAPER test)',
+            where: 'Research tab → Leg-stop follow',
             md: `When a short leg is losing, the sellers on that side are losing. This card tests whether **buying that same option** then makes money. It runs on **PAPER only: no order is ever placed**, and it does not count toward any cap, margin, daily loss or halt.
 
 **When a follow opens.** On any deployment, PAPER or LIVE, a short leg that:
@@ -412,13 +464,21 @@ Every other exit is recorded on the same trade: 15, 30 and 60 minutes, held to 1
 
 **The study** runs the same rule over every short leg of every recorded multileg trade, priced on the option-chain archive. It only uses a leg's price while the leg was still held, so nothing from later in the day leaks in. It compares each trigger with a **control**: the at-the-money option of the same side, bought at the same time of day on every day with no trigger. Exits are ranked by the **worse half** of the period, so an exit must hold up in both halves.
 
+**Reading the card.** It has four views, one question each:
+- **Is it working?** One row per trigger, in plain words (*Sold option up 20% (1.2×)* … *Its stop-loss fired*): the new paper buys next to the past-data study, both at the booked exit; whether the study made money in **both halves**; and what **buying with no trigger** made. Below it, the best way to sell each one on past data. With fewer than 10 finished days it says the new buys are too few to judge alone.
+- **Paper buys.** One day at a time (newest first), filterable by trigger, with that day's count and booked result. Columns: *Why it bought*, *Option bought*, *Losing strategy*, *Paid*, *Result*, *If sold after 60 min*, *If held to 15:10*.
+- **When to sell.** Every recorded exit on the new buys, per trigger, and the best re-run so far.
+- **Past-data study.** The study grid with each cell's 1st half, 2nd half and no-trigger buy, the best exits per trigger, time of day, expiry days and after 13:30, and **Run study**.
+
+**What the words mean** (folded at the bottom of the card) explains 1.2×, stop-loss, booked, win %, halves and the no-trigger buy.
+
 > **Note:** fewer than half of the trades win at the time exits. The money comes from trend days. Judge it on the new trades as they collect, and go LIVE only by your own decision.`,
         },
         {
             id: 'deploy-saved-strategies',
             title: 'Deploy · Saved strategies',
-            where: 'Folding list (closed by default)',
-            md: `Every structure you saved from Backtest, Builder or an optimizer champion. The folded header shows how many there are and how many are deployed; click it to open.
+            where: 'Deploy tab → Start a strategy',
+            md: `Every structure you saved from Backtest, Builder or an optimizer champion. It is the whole of **Start a strategy**, open when you get there; folded, its header shows how many there are and how many are deployed.
 
 - **Filter** by name, structure, index or signal; **Sort** by date, backtest result, live result and more.
 - A **deployed** chip shows the live track record of strategies already running: deployments, booked trades and net.
@@ -437,6 +497,7 @@ Deploying opens a **pre-deploy review** that checks the settings for mistakes. L
         {
             id: 'deploy-summary',
             title: 'Deploy · Summary cards and engine banner',
+            where: 'Deploy tab → Today (the banner: above the bar, on every view)',
             md: `| Card | Meaning |
 |---|---|
 | **Combined P&L (all books)** | Realised today + open MTM, PAPER and LIVE together. |
@@ -449,7 +510,7 @@ A red **halt** banner explains why the engine stopped taking entries (reason, wh
         {
             id: 'deploy-signal-timeline',
             title: 'Deploy · Signal Status Timeline',
-            where: 'Folding list (closed by default)',
+            where: 'Deploy tab → Activity log (folded until opened)',
             md: `One row per deployment: its current state, the reason, and a ribbon of its recent checks (newest on the right; hover for time and reason). Click a name to open its engine journal. When folded, the header shows a count per state.
 
 | State | Colour | Meaning |
@@ -465,6 +526,7 @@ Changes of state are also saved permanently in the journal, so "why didn't it tr
         {
             id: 'deploy-toolbar',
             title: 'Deploy · Filters, bulk actions and book exposure',
+            where: 'Deploy tab → Today, above the cards',
             md: `The filter row above the cards (each choice is remembered on this browser):
 - **Book** — all books, LIVE only, PAPER only, **Open only** (deployments holding a structure).
 - **Structure** — one structure (Short Straddle, Long Straddle, Iron Condor…), each with how many cards it has.
@@ -478,7 +540,7 @@ Changes of state are also saved permanently in the journal, so "why didn't it tr
 - **live · updated hh:mm:ss** — the cards are **pushed** by the server. Each open structure's MTM updates every second from live prices, and an entry, exit or leg stop shows the moment it happens. The page also re-reads everything once a minute, so nothing missed stays missed. Without the **live** label the push is not connected, and the cards refresh every 5 seconds as before.
 
 ### How often the engine checks
-The engine runs its full check every **10 seconds** (every 4 seconds while a structure is entering or exiting). Between checks, **every second**, it prices each open structure from live prices and asks: would a stop, the profit target, the ₹ stop or a deadline fire on these prices? If so, it runs the full check **at once** instead of waiting up to 10 seconds. A stop therefore acts within about a second, closer to its trigger price. The full check decides exactly as before; the one-second look only decides **when** to check. After waking for a structure, the engine waits 4 seconds before waking for it again, so a failed buy-back is retried at the normal fast pace. Backtests on the quote tape do the same, so they decide when live would.`,
+The engine runs its full check every **10 seconds** (every 4 seconds while a structure is entering or exiting). Between checks, **every second**, it prices each open structure from live prices and asks: would a stop, the profit target, the ₹ stop or a deadline fire on these prices? If so, it runs the full check **at once** instead of waiting up to 10 seconds. A stop therefore acts within about a second, closer to its trigger price. The full check decides exactly as before; the one-second look only decides **when** to check. Each leg's stop is checked on that leg's own price, so a quiet leg cannot hide its partner's stop. On 17-Dec a strangle's put had not traded for 19 seconds when its call crossed its stop, and the stop waited for the next 10-second check. The profit target and the structure stops still need every leg's price. A woken check first handles the structure that woke it (LIVE before PAPER), then the other LIVE structures, then the rest. After waking for a structure, the engine waits 4 seconds before waking for it again, so a failed buy-back is retried at the normal fast pace. Backtests on the quote tape do the same, so they decide when live would.`,
         },
         {
             id: 'deployment-card',
@@ -542,7 +604,7 @@ Below the chart: how much the structure would gain or lose by the next open from
         {
             id: 'engine-journal',
             title: 'Deploy · Engine journal',
-            where: 'Bottom of the Deploy tab',
+            where: 'Deploy tab → Activity log',
             md: `Every event the multi-leg engine raised: signals, skips (with the reason), stand-downs, entries, exits, recoveries and errors — paged back to the first day. Filter by deployment, event type or text; **Show only it** narrows to one deployment.
 
 When the same event repeats (for example "no signal" every 10 seconds), it is counted rather than written again, and booked as one **REPEATS** row every 15 minutes while it continues.
@@ -553,6 +615,16 @@ Below it, **Structure trades** lists every completed round-trip of the deploymen
             id: 'results-tab',
             title: 'Results tab',
             md: `What the deployments have booked. Everything here counts **closed** round-trips; open structures appear separately under *Open now*.
+
+### Four views
+The filters below scope every view. The bar remembers the last one, and a link can name one (\`?tab=results&view=trades\`).
+
+| View | What is in it |
+|---|---|
+| **Overview** | *Open now*, the **Summary**, the strategies scorecard, **P&L over time** and the **Breakdowns**: what the book earned. |
+| **Trades** | Every round trip (with its legs, story and stop replay when opened), and **How each day went**, minute by minute. The tab shows how many round trips the filter holds. |
+| **What-if replays** | **How trades travelled** (worst and best point while open), then, with ONE deployment picked: [which stops](#results-stop-grid), [which target](#results-target-grid), [both together](#results-combo-grid) and [entry and exit times](#results-timing-grid). |
+| **Checks** | [Loss anatomy](#results-loss-anatomy), [P&L explained](#results-pnl-explain), [exit fill quality](#results-fill-quality) and the [broker reconciliation](#results-reconcile). |
 
 ### Filters
 **Book** (all / LIVE / PAPER), **Deployment** (a deployment opened from a card's 🧾 results link is preselected and highlighted; **✕ all** clears it), **Structure**, **Symbol**, and the **window** (last 30 / 90 days / all, by exit date) — or **Dates**: a From → To range of whole IST days by exit, and for **one day** set From and To to the same date (**Today**, and ◀ ▶ step a trading day). The window scopes the whole page: the figures, the breakdowns, the round-trips table and the day curves. It is kept in the address (\`?from=…&to=…\`), so a day can be bookmarked.
@@ -642,6 +714,7 @@ Results load **on demand**, so the tab opens fast however long the history: the 
         {
             id: 'results-loss-anatomy',
             title: 'Results · Loss anatomy (every leg stop)',
+            where: 'Results tab → Checks',
             md: `Every leg stop in the filtered round trips, measured on the recorded prices after it fired:
 - **Seconds past the stop** — how long the leg's price stayed beyond its stop level before the buy-back filled.
 - **Whipsaw or trend** — a **whipsaw** came back under the stop level within **30 minutes**: holding would have been better. A **trend** was still above it after 30 minutes: the stop did its job.
@@ -654,6 +727,7 @@ The Research tab re-checks a stop multiple week by week on stops it was not chos
         {
             id: 'results-pnl-explain',
             title: 'Results · P&L explained',
+            where: 'Results tab → Checks',
             md: `Each multi-leg round trip's P&L split by cause, from each leg's own entry and exit prices and the index at entry and exit:
 - **Time decay** — what the legs earned or lost from the clock running down (the trading clock: only market hours count).
 - **Index move** — what the move of the index did to the legs.
@@ -669,6 +743,7 @@ Not explained, and counted: Delta (crypto) contracts, and trades without the ind
         {
             id: 'results-fill-quality',
             title: 'Results · Exit fill quality',
+            where: 'Results tab → Checks',
             md: `How well exits filled:
 - each **leg stop** against the quote that triggered it;
 - each **final exit** against the price when the exit was decided;
@@ -681,6 +756,7 @@ A positive figure per unit means a short leg was bought back **above** its decis
         {
             id: 'results-reconcile',
             title: 'Results · Broker reconciliation, statement and tax P&L',
+            where: 'Results tab → Checks',
             md: `Every LIVE multi-leg order matched to the broker's own record.
 
 **The tradebook.** Fyers serves only the current session's tradebook, so the server **keeps a copy each trading day after 15:45** (and catches up before 09:00 the next morning if it missed one). **Snapshot now** takes one at once. A snapshot is never replaced by one with fewer fills, and an empty tradebook beside filled orders is treated as a failed read. Days before the first snapshot cannot be checked: their orders show as **unchecked**, not as differences.
@@ -708,9 +784,10 @@ The chart has the payoff **at expiry** and **today** (each leg at its own implie
         {
             id: 'results-stop-grid',
             title: 'Results · Which stops, on these trades',
+            where: 'Results tab → What-if replays (one deployment picked)',
             md: `With ONE deployment picked, this replays its most recent closed trades (up to 30) on the **recorded prices**, through the same exit rules the engine uses. Each trade keeps its own strikes, fills and size. Only the stops change.
 
-**Which prices.** From 2 Nov 2026 the replay runs on the **quote tape**, which recorded every tick. For each minute it takes the moments a stop or a target could have been crossed: each short leg's running highs and the position's highs and lows, within 1%. Like the engine, it decides the stops and the target on the **last traded price**, and it buys a leg back at the ask. Trades before 2 Nov run on the option-chain archive, about one quote a minute, which can miss a stop crossed between two minutes. The line above the grid says how many trades ran on each.
+**Which prices.** From 2 Nov 2026 the replay runs on the **quote tape**, which recorded every tick. For each minute it takes the moments a stop or a target could have been crossed: each short leg's running highs and the position's highs and lows, within 1%. Like the engine, it decides the stops and the target on the **last traded price, raised to the bid when the bid is above it** (see [Which price a stop reads](#deploy-stop-price)), and it buys a leg back at the ask. Trades before 2 Nov run on the option-chain archive, about one quote a minute, which can miss a stop crossed between two minutes. The line above the grid says how many trades ran on each.
 
 **Saved replays.** A replay is saved once calculated. Opening the section shows the saved one at once, with when it was calculated and how long it took; nothing is recalculated on its own. It says when newer trades exist, when the deployment's settings were edited since, or when it came from an older method. **Recalculate** runs it again on the current settings and the latest trades and replaces the saved one; the old one stays on screen until the new one is ready. The same holds for each round trip's own replay and for the target and the combination sections.
 
@@ -734,6 +811,7 @@ The chart has the payoff **at expiry** and **today** (each leg at its own implie
         {
             id: 'results-target-grid',
             title: 'Results · Which target, on these trades',
+            where: 'Results tab → What-if replays (one deployment picked)',
             md: `The twin of *Which stops*: the same trades, replayed with other **profit targets** × rupee stops. Every other setting (the leg stop, the structure stop, the time exits) stays as the deployment runs it now.
 
 A credit structure's target is a **% of the credit** it took in (a debit structure's is a % of its max profit, or a multiple of the debit). The target is checked on the mark **before** costs, as in the engine; the ₹ in the cells are **net** of estimated costs. Under each cell, *target ×N* counts the trades that exited at the target with that setting, and *never fired* means the target changed nothing.
@@ -748,11 +826,12 @@ A credit structure's target is a **% of the credit** it took in (a debit structu
 
 Both per-trade tables say what **both** exits did on each trade, under the current settings. The stop table has **Target did**, and the target table has **Stops did**. Under each net is how the trade ended, for example *leg stop 10:45 → square-off 15:10*. A line above each table adds them up over all the trades.
 
-**Booked (real) is not a replay.** It is what happened, with the engine's own fills. Every other column replays the current settings (named above the columns) on the recorded prices: from 2 Nov the quote tape, every tick, deciding on the last traded price as the engine does; before that the archive's minute quotes. On nifty-wide-tail's 17-Nov trade the minute quotes missed the PE's spike past its stop at 09:37 and showed +₹595; on the tape the replay takes that stop at 09:37:04 and shows −₹1,798 against −₹1,964 booked. To see each trade under the **best** stops and target, use *Stops and target together*.`,
+**Booked (real) is not a replay.** It is what happened, with the engine's own fills. Every other column replays the current settings (named above the columns) on the recorded prices: from 2 Nov the quote tape, every tick, deciding on the last traded price, raised to the bid when the bid is above it, as the engine does; before that the archive's minute quotes. On nifty-wide-tail's 17-Nov trade the minute quotes missed the PE's spike past its stop at 09:37 and showed +₹595; on the tape the replay takes that stop at 09:37:04 and shows −₹1,798 against −₹1,964 booked. To see each trade under the **best** stops and target, use *Stops and target together*.`,
         },
         {
             id: 'results-combo-grid',
             title: 'Results · Stops and target together',
+            where: 'Results tab → What-if replays (one deployment picked)',
             md: `The two grids above each change **one** thing: the stops, or the target. But the two depend on each other. A target closes a trade before a stop can hit it, and a stop decides which trades are still open to reach the target. So the best stops plus the best target are not always the best pair. This section replays the same trades with every **leg stop × rupee stop × target** at once. The current value of each is always in the grid.
 
 **What it shows:**
@@ -798,6 +877,7 @@ Nothing is saved until you press **Save to deployment** and confirm. The confirm
         {
             id: 'results-timing-grid',
             title: 'Results · Entry and exit times',
+            where: 'Results tab → What-if replays (one deployment picked)',
             md: `When should it open, and when should it square off? This section replays the days the deployment traded (its last 30 trades) at every **entry time × square-off time**:
 - entry times from 09:20 to 14:00 (every 15 minutes until 11:00, then every 30);
 - square-off times from 10:00 to 15:20;
@@ -866,7 +946,16 @@ About 130 pairs take a few minutes the first time. The result is saved and shown
         {
             id: 'research-tab',
             title: 'Research tab',
-            md: `Every idea tested on the platform, kept as an **experiment**: the rule, the question it answers, the days it was **chosen on**, the days it is **judged on**, its result and its **verdict**. Nothing here changes a deployment — applying a rule that holds is your decision.
+            md: `Ideas being tested before they touch money, in three views:
+- **Experiments**: the saved experiments below.
+- **Leg-stop follow**: the [paper test](#deploy-leg-stop-follow) of buying an option a strategy sold once it starts losing.
+- **Market regime**: the [read](#deploy-regime) of how much the market is likely to move, and which structures suit it (shadow only).
+
+None of them changes a deployment. A link can name a view (\`?tab=research&view=follow\`).
+
+### Experiments
+
+Every idea tested on the platform, kept as an **experiment**: the rule, the question it answers, the days it was **chosen on**, the days it is **judged on**, its result and its **verdict**. Nothing here changes a deployment — applying a rule that holds is your decision.
 
 **Judged only on days it never saw.** A rule is judged from the day after the last day it was chosen on. The chosen days are shown beside it as *in-sample*, for comparison only.
 

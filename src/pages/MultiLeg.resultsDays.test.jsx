@@ -5,7 +5,7 @@
  */
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent, within } from '@testing-library/react';
+import { render, screen, fireEvent, within, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
 const iso = (s) => new Date(s).toISOString();
@@ -41,7 +41,7 @@ function answer(url, params = {}) {
     if (/\/multileg\/trades\/page$/.test(url)) return { rows: trades.map((t) => pick(t, TABLE_KEYS)), total: 3, matched: 3, page: 0, pages: 1, exitReasons: ['TP'] };
     if (/\/multileg\/trades\/facets$/.test(url)) return { deployments: [{ id: 'd1', name: 'IC nifty', n: 3 }], templates: ['iron_condor'], symbols: ['NSE:NIFTY50-INDEX'] };
     if (/\/multileg\/trades\/details$/.test(url)) return trades.filter((t) => String(params.ids || '').split(',').includes(t._id));
-    if (/\/multileg\/trades\/paths$/.test(url)) return trades.map(({ path, legs, closedLegs, ...t }) => ({ ...t, p: path ? path.map((m) => [Date.parse(m.t), m.net]) : undefined }));
+    if (/\/multileg\/trades\/paths$/.test(url)) return trades.map(({ path, legs: _legs, closedLegs: _closedLegs, ...t }) => ({ ...t, p: path ? path.map((m) => [Date.parse(m.t), m.net]) : undefined }));
     return [];
 }
 vi.mock('axios', () => {
@@ -70,9 +70,10 @@ const NEVER = globalThis.IntersectionObserver;
 class Visible { constructor(cb) { this.cb = cb; } observe(el) { this.cb([{ isIntersecting: true, target: el }]); } unobserve() {} disconnect() {} takeRecords() { return []; } }
 globalThis.IntersectionObserver = Visible;
 
+// The round trips and the day curves are the Results tab's TRADES view (17-Dec-2026).
 describe('MultiLeg results — day by day', () => {
     it('draws one row per IST day over the listed round-trips and counts the quarantined one', async () => {
-        render(<MemoryRouter initialEntries={['/multi-leg?tab=results']}><MultiLeg /></MemoryRouter>);
+        render(<MemoryRouter initialEntries={['/multi-leg?tab=results&view=trades']}><MultiLeg /></MemoryRouter>);
         const mon = await screen.findByRole('button', { name: /Mon 28 Sep 2026/ }, { timeout: 5000 });
         expect(within(mon).getByText('+₹1,200')).toBeTruthy();
         expect(within(mon).getByText('marked 1/1')).toBeTruthy();
@@ -85,7 +86,7 @@ describe('MultiLeg results — day by day', () => {
     });
 
     it('a round-trip row still opens its path chart', async () => {
-        render(<MemoryRouter initialEntries={['/multi-leg?tab=results']}><MultiLeg /></MemoryRouter>);
+        render(<MemoryRouter initialEntries={['/multi-leg?tab=results&view=trades']}><MultiLeg /></MemoryRouter>);
         await screen.findByRole('button', { name: /Mon 28 Sep 2026/ }, { timeout: 5000 });
         // a table CELL reading TP — the Exit-reason filter's <option>TP</option> is not a row
         const cell = screen.getAllByText('TP').find(el => el.tagName === 'TD');
@@ -103,7 +104,7 @@ describe('MultiLeg results — day by day', () => {
         axios.get.mockClear();
         globalThis.IntersectionObserver = NEVER;
         try {
-            render(<MemoryRouter initialEntries={['/multi-leg?tab=results']}><MultiLeg /></MemoryRouter>);
+            render(<MemoryRouter initialEntries={['/multi-leg?tab=results&view=trades']}><MultiLeg /></MemoryRouter>);
             expect(await screen.findByText(/Structure round-trips \(3\)/)).toBeTruthy();
             expect(screen.getByTestId('results-day-curves').textContent).toMatch(/load when you scroll here/);
             expect(axios.get.mock.calls.some(([u]) => /\/trades\/paths$/.test(u))).toBe(false);
@@ -112,7 +113,7 @@ describe('MultiLeg results — day by day', () => {
 
     it('never downloads the whole history: a page without paths, the dropdowns, and the paths for the curves only', async () => {
         axios.get.mockClear();
-        render(<MemoryRouter initialEntries={['/multi-leg?tab=results']}><MultiLeg /></MemoryRouter>);
+        render(<MemoryRouter initialEntries={['/multi-leg?tab=results&view=trades']}><MultiLeg /></MemoryRouter>);
         await screen.findByRole('button', { name: /Mon 28 Sep 2026/ }, { timeout: 5000 });
         const urls = axios.get.mock.calls.map(([u, c]) => `${u.replace(/^.*\/api/, '')} ${JSON.stringify((c && c.params) || {})}`);
         expect(urls.some((u) => /\/multileg\/trades \{.*"limit":2000/.test(u))).toBe(false);
@@ -120,5 +121,22 @@ describe('MultiLeg results — day by day', () => {
         expect(page[1].params).toMatchObject({ mode: 'all', deploymentId: 'all', sort: 'exit', dir: 'desc', page: 0, pageSize: 50 });
         expect(urls.some((u) => /\/multileg\/trades\/facets/.test(u))).toBe(true);
         expect(screen.getByText(/Structure round-trips \(3\)/)).toBeTruthy();
+    });
+
+    it('the tab opens on Overview: no trade list or day curves there; Trades counts them; Checks holds the analyses', async () => {
+        window.localStorage.removeItem('ml.resultsView');
+        render(<MemoryRouter initialEntries={['/multi-leg?tab=results']}><MultiLeg /></MemoryRouter>);
+        const overview = await screen.findByRole('tab', { name: /^Overview/ }, { timeout: 5000 });
+        expect(overview.getAttribute('aria-selected')).toBe('true');
+        expect(screen.getByTestId('results-view-hint').textContent).toMatch(/What the deployments earned/);
+        await waitFor(() => expect(screen.getByRole('tab', { name: /^Trades/ }).textContent).toBe('Trades3'));
+        expect(screen.queryByText(/Structure round-trips \(/)).toBeNull();
+        expect(screen.queryByTestId('results-day-curves')).toBeNull();
+        fireEvent.click(screen.getByRole('tab', { name: /^Checks/ }));
+        expect(await screen.findByText('Leg stops: whipsaw or trend')).toBeTruthy();
+        expect(screen.getByText('P&L explain: time, index, IV, charges')).toBeTruthy();
+        expect(screen.getByText('Exit fills: decided vs filled')).toBeTruthy();
+        expect(screen.getByText('Broker reconciliation (LIVE)')).toBeTruthy();
+        expect(JSON.parse(window.localStorage.getItem('ml.resultsView'))).toBe('checks');
     });
 });

@@ -4,10 +4,10 @@
  * halves and the control next to every number.
  */
 import React from 'react';
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, within, fireEvent } from '@testing-library/react';
 import { LegStopFollowView } from './LegStopFollowPanel.jsx';
-import { shortOption, gridLabel, statText, triggerShort, followState, alsoText } from './legStopFollowFormat.js';
+import { shortOption, gridLabel, statText, triggerShort, followState, alsoText, triggerPlain, exitHeader, halvesVerdict, followDays, triggerCounts } from './legStopFollowFormat.js';
 
 const rule = {
     mode: 'PAPER', bookedExit: 'tp15',
@@ -60,36 +60,92 @@ describe('legStopFollowFormat', () => {
     });
 });
 
+describe('legStopFollowFormat — plain words (17-Dec-2026)', () => {
+    it('says what a trigger and an exit mean, and whether a study cell held in both halves', () => {
+        expect(triggerPlain('x1.2')).toBe('Sold option up 20% (1.2×)');
+        expect(triggerPlain('x1.4')).toBe('Sold option up 40% (1.4×)');
+        expect(triggerPlain('stop')).toBe('Its stop-loss fired');
+        expect(exitHeader(rule, 'tp15')).toBe('+15% target (else 15:10) · booked');
+        expect(exitHeader(rule, 'm60')).toBe('After 60 min');
+        expect(halvesVerdict({ A: stat(164, 0.68, 300), B: stat(282, 0.69, 315) })).toEqual({ tone: 'good', text: 'Made money in both halves' });
+        expect(halvesVerdict({ A: stat(-45, 0.6, 300), B: stat(56, 0.7, 297) })).toEqual({ tone: 'warning', text: 'Lost in the 1st half' });
+        expect(halvesVerdict({ A: stat(-269, 0.6, 500), B: stat(-306, 0.6, 577) })).toEqual({ tone: 'critical', text: 'Lost in both halves' });
+        expect(halvesVerdict({ A: { n: 0 }, B: stat(1, 1, 1) })).toBe(null);
+    });
+
+    it('groups the buys by day, newest first, with each day\'s booked total and open count', () => {
+        const f = (day, hm, trigger, netPnl, status = 'CLOSED') => ({ day, entryHm: hm, trigger, netPnl, status });
+        const days = followDays([f('2026-12-15', '09:16', 'x1.2', 100), f('2026-12-16', '09:35', 'x1.2', -50), f('2026-12-16', '12:33', 'stop', null, 'OPEN'), f('2026-12-16', '10:00', 'x1.4', 20)]);
+        expect(days.map((d) => d.day)).toEqual(['2026-12-16', '2026-12-15']);
+        expect(days[0]).toMatchObject({ n: 3, booked: -30, bookedN: 2, open: 1 });
+        expect(days[0].rows.map((r) => r.entryHm)).toEqual(['12:33', '10:00', '09:35']);
+        expect(triggerCounts(days[0].rows)).toEqual({ all: 3, 'x1.2': 1, stop: 1, 'x1.4': 1 });
+    });
+});
+
+const tab = (name) => fireEvent.click(screen.getByRole('tab', { name }));
+
 describe('LegStopFollowView', () => {
-    it('says PAPER and no orders, and shows each follow with its trigger, source and booked result', () => {
+    beforeEach(() => window.localStorage.clear());
+
+    it('says what it is in plain words (PAPER, no orders) and opens on "Is it working?"', () => {
         render(<LegStopFollowView data={data} onStudy={() => {}} />);
         expect(screen.getAllByText(/PAPER/).length).toBeGreaterThan(0);
         expect(screen.getByText(/No order is ever placed/)).toBeTruthy();
+        expect(screen.getByRole('tab', { name: 'Is it working?' }).getAttribute('aria-selected')).toBe('true');
+        const sum = screen.getByTestId('follow-summary');
+        expect(sum.textContent).toMatch(/Its stop-loss fired/);
+        // new buys and the study at the BOOKED exit, side by side, with the halves and the no-trigger buy
+        expect(sum.textContent).toMatch(/\+₹232 · 69% win · 615/);
+        expect(sum.textContent).toMatch(/Made money in both halves/);
+        expect(sum.textContent).toMatch(/-₹150/);
+        // 3 finished days is too few to judge alone — said, not hidden
+        expect(screen.getByTestId('follow-too-early').textContent).toMatch(/Only 3 finished days.*The study \(54 days\)/);
+        expect(screen.getByTestId('follow-best').textContent).toMatch(/Its stop-loss fired: no target · no stop · max 60 min → \+₹404 a buy, 48% win \(1st half \+₹375 · 2nd half \+₹427 · no-trigger buy -₹103\)/);
+    });
+
+    it('lists the paper buys one day at a time, with the trigger, the losing strategy and the booked result', () => {
+        render(<LegStopFollowView data={data} onStudy={() => {}} />);
+        tab(/^Paper buys \(1\)/);
         expect(screen.getByText('NIFTY 25900 PE')).toBeTruthy();
         expect(screen.getAllByText('leg stop').length).toBeGreaterThan(0);
         expect(screen.getByText(/nifty-atm-straddle \(LIVE\)/)).toBeTruthy();
         expect(screen.getByText('+2 more')).toBeTruthy();
-        expect(screen.getByText('+₹1,352')).toBeTruthy();
+        expect(screen.getAllByText('+₹1,352').length).toBeGreaterThan(0);
+        expect(screen.getByTestId('follow-day-line').textContent).toMatch(/Mon 14 Dec 2026: 1 paper buy · booked result of all of them \+₹1,352/);
+        expect(screen.getByLabelText('Day of the paper buys').value).toBe('2026-12-14');
     });
 
     it('counts what it did not follow, with the reason', () => {
         render(<LegStopFollowView data={data} onStudy={() => {}} />);
+        tab(/^Paper buys/);
         expect(screen.getByTestId('follow-skipped').textContent).toMatch(/2 at 15:02 IST: from 15:00 there is no time left to hold/);
     });
 
-    it('shows the new-trade results per trigger and exit, and the study with both halves and the control', () => {
+    it('shows the new-buy results per trigger and exit, and the study with both halves and the control', () => {
         render(<LegStopFollowView data={data} onStudy={() => {}} />);
-        expect(screen.getByTestId('follow-results').textContent).toMatch(/\+₹232 · 69% win · 615/);
+        tab('When to sell');
+        const res = screen.getByTestId('follow-results');
+        expect(res.textContent).toMatch(/\+₹232/);
+        expect(res.textContent).toMatch(/69% win · 615/);
+        expect(res.textContent).toMatch(/\+15% target \(else 15:10\) · booked/);
+        expect(res.textContent).toMatch(/Its stop-loss fired: \+15% target · no stop · to 15:10 → \+₹232 · 69% win · 615/);
+        tab('Past-data study');
         const st = screen.getByTestId('study-stop');
         expect(st.textContent).toMatch(/no target · no stop · max 60 min/);
-        expect(st.textContent).toMatch(/A \+₹375 · B \+₹427 · control -₹103/);
+        expect(st.textContent).toMatch(/1st half \+₹375 · 2nd half \+₹427 · no-trigger buy -₹103/);
         expect(st.textContent).toMatch(/after 13:30: -₹347 · 35% win · 91/);
-        expect(screen.getByTestId('follow-study').textContent).toMatch(/2211 trades, 4314 short legs, 2574 follows over 54 days/);
+        expect(screen.getByTestId('follow-study').textContent).toMatch(/2,211 trades, 4,314 short legs, 2,574 paper buys over 54 days/);
+        const grid = screen.getByTestId('follow-study-grid').textContent;
+        expect(grid).toMatch(/Its stop-loss fired · 615 buys/);
+        expect(grid).toMatch(/1st \+₹164 · 2nd \+₹282/);
+        expect(grid).toMatch(/no trigger -₹150/);
     });
 
     it('runs the study from its button, and says when the engine is off here or the switch is off', () => {
         const onStudy = vi.fn();
         const { rerender } = render(<LegStopFollowView data={data} onStudy={onStudy} />);
+        tab('Past-data study');
         fireEvent.click(screen.getByRole('button', { name: /Run study/ }));
         expect(onStudy).toHaveBeenCalled();
         rerender(<LegStopFollowView data={{ ...data, engineRunning: false }} onStudy={onStudy} />);
@@ -98,8 +154,19 @@ describe('LegStopFollowView', () => {
         expect(screen.getByText(/MULTILEG_LEG_STOP_FOLLOW=off/)).toBeTruthy();
     });
 
+    it('explains its words once, folded until asked', () => {
+        render(<LegStopFollowView data={data} onStudy={() => {}} />);
+        expect(screen.queryByTestId('follow-words')).toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: /What the words mean/ }));
+        const w = screen.getByTestId('follow-words').textContent;
+        expect(w).toMatch(/up 20 \/ 30 \/ 40%/);
+        expect(w).toMatch(/Booked — how the test counts a buy: \+15% target \(else 15:10\)/);
+        expect(w).toMatch(/No-trigger buy/);
+    });
+
     it('narrow screens get cards, not a squeezed table', () => {
         render(<LegStopFollowView data={data} onStudy={() => {}} narrow />);
+        tab(/^Paper buys/);
         const cards = screen.getAllByText('NIFTY 25900 PE');
         expect(within(cards[0].closest('div').parentElement).getByText(/booked target \+15%/)).toBeTruthy();
     });

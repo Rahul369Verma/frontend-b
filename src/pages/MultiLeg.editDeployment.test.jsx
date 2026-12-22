@@ -131,6 +131,31 @@ describe('Edit a deployment from its card', () => {
     });
 });
 
+describe('the bid-only stop wait and the margin spare (21-Dec-2026: "everything editable from frontend")', () => {
+    beforeEach(() => { axios.patch.mockClear(); });
+    it('shows each value and whether it is the default or yours, and sends a change to the server', async () => {
+        render(<MemoryRouter initialEntries={['/multi-leg?tab=deploy']}><MultiLeg /></MemoryRouter>);
+        fireEvent.click(await screen.findByRole('button', { name: 'Edit nifty-atm-straddle' }, { timeout: 5000 }));
+        const banner = await screen.findByTestId('editing-deployment');
+        // unset on the deployment: the engine's defaults, said as such
+        expect(screen.getByTestId('stop-wait-now').textContent).toBe('60 s (default)');
+        expect(screen.getByTestId('margin-spare-now').textContent).toBe('0% (default)');
+        fireEvent.change(screen.getByLabelText('Bid-only stop wait seconds'), { target: { value: '20' } });
+        fireEvent.change(screen.getByLabelText('Margin kept spare percent'), { target: { value: '2' } });
+        expect(screen.getByTestId('stop-wait-now').textContent).toBe('20 s (yours)');
+        expect(screen.getByTestId('margin-spare-now').textContent).toBe('2% (yours)');
+        fireEvent.click(within(banner).getByRole('button', { name: 'Save to deployment' }));
+        await waitFor(() => expect(axios.patch.mock.calls.some(([, b]) => b.dryRun && b.params.book_stop_hold_s === 20)).toBe(true));
+        const [, body] = axios.patch.mock.calls.filter(([, b]) => b.dryRun && b.params.book_stop_hold_s === 20).at(-1);
+        expect(body.params.margin_buffer_pct).toBe(2);
+        // emptied: the key goes, so the server's default applies again
+        fireEvent.change(screen.getByLabelText('Bid-only stop wait seconds'), { target: { value: '' } });
+        expect(screen.getByTestId('stop-wait-now').textContent).toBe('60 s (default)');
+        fireEvent.change(screen.getByLabelText('Bid-only stop wait seconds'), { target: { value: '0' } });
+        expect(screen.getByTestId('stop-wait-now').textContent).toBe('fires at once (yours)');
+    });
+});
+
 describe('Backtest & update… from Results (a stop and target combination)', () => {
     beforeEach(() => { axios.patch.mockClear(); axios.post.mockClear(); });
     const TRY = JSON.stringify({ key: 'tp_pct_credit', combo: { legSlX: 1.5, maxLoss: 0, tp: 20 }, label: '★ Best net', from: '2026-11-06', source: 'archive',

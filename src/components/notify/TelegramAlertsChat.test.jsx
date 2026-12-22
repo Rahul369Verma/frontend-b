@@ -50,11 +50,24 @@ describe('TelegramSettingsPanel — alerts chat', () => {
         expect(axios.post).toHaveBeenCalledWith(expect.stringMatching(/\/notifications\/test-telegram$/), { chat: 'alerts' });
     });
 
+    it('repeats: says the rule and lists what is held now (19-Dec-2026: one alert came several times a minute)', async () => {
+        SETTINGS = { ...BASE, alerts: { configured: true, chatId: '-1001', seenChats: [], repeats: { heldSinceStart: 177, summariesSinceStart: 3, holdingNow: 1, windowsMin: [10, 30, 60], holding: [{ route: 'alerts', held: 59, since: '2026-12-18T04:00:10Z', summaryAt: '2026-12-18T04:10:00Z', text: '❌ *Loop Error* (NSE:NIFTY50-INDEX):' }] } } };
+        render(<TelegramSettingsPanel />);
+        openPanel();
+        await waitFor(() => expect(screen.getByTestId('repeats-held')).toBeTruthy());
+        const t = screen.getByTestId('repeats-held').textContent;
+        expect(t).toMatch(/same message again within 10 minutes is held back and counted/);
+        expect(t).toMatch(/after 30 minutes, then every 60/);
+        expect(t).toMatch(/Holding 1 message now · 177 held and 3 summaries sent since the server started/);
+        expect(t).toMatch(/59× alerts chat · since .* · summary at .* — ❌ \*Loop Error\* \(NSE:NIFTY50-INDEX\):/);
+    });
+
     it('an older server (no alerts field): the panel still renders, without the section', async () => {
         SETTINGS = { ...BASE };
         render(<TelegramSettingsPanel />);
         openPanel();
         await waitFor(() => expect(screen.getByText(/Send notifications to Telegram/)).toBeTruthy());
         expect(screen.queryByTestId('alerts-chat')).toBeNull();
+        expect(screen.queryByTestId('repeats-held')).toBeNull();
     });
 });

@@ -265,7 +265,7 @@ export function ConfigTable({ deps, colors, groups }) {
         { label: 'Deployed', cell: (d) => (d.createdAt ? istDateTime(d.createdAt) : '—') },
         { label: 'Edited', cell: (d) => (d.edits ? `${d.edits} time${d.edits === 1 ? '' : 's'}${d.editedAt ? `, last ${istDateTime(d.editedAt)}` : ''}` : 'never') },
     ];
-    const cellTitle = (c) => (c ? (c.from === 'unset' ? 'not set — the engine\'s own fallback applies' : c.overridden ? `the structure's default is ${c.defaultDisplay}` : c.from === 'template' ? 'the structure\'s default' : 'set on the deployment') : 'not set on this deployment');
+    const cellTitle = (c) => (c ? (c.from === 'unset' ? 'not set — the engine\'s own fallback applies' : c.from === 'engine' ? `not set — the engine's default, ${c.defaultDisplay}` : c.overridden ? `the structure's default is ${c.defaultDisplay}` : c.from === 'template' ? 'the structure\'s default' : 'set on the deployment') : 'not set on this deployment');
     const cellBody = (c) => (
         <>
             {c && c.display != null ? c.display : <span className="text-fg-5">—</span>}

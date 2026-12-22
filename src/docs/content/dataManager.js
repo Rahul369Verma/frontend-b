@@ -26,10 +26,12 @@ export default {
 **Fyers accounts for downloads.** Research downloads (expired options, history) spread their requests over **every connected Fyers account**, each at its own limits, so each account you add makes them faster. The table lists each account:
 - **Token used:** this server's own, or **borrowed from production** (read-only; this server never logs in an app production uses).
 - **Plan:** set **marked Prime** on an account with FYERS Prime. It is paced as Prime only once it has also proved it, by answering more than 10 expired-intraday requests in a day (the Standard cap).
-- **Now:** how fast downloads may use it right now, or why it may not. Downloads run **only after market hours** (weekdays 15:50–08:30 IST, from 5 minutes after the NSE/BSE close, and all weekend), only on production, and only while no LIVE position is open. Then each account runs at 90% of its per-minute limit, because a per-minute refusal counts toward Fyers' block of 3 a day. An account no server trades on uses its **whole daily cap** (Standard: 5,000 requests).
+- **Now:** how fast downloads may use it right now, or why it may not. Downloads run **only after market hours** (weekdays 15:50–08:30 IST, from 5 minutes after the NSE/BSE close, and all weekend), only on production, and only while no LIVE position is open. Then each account runs at its share of its limit (see **Limit for downloads**). An account no server trades on uses its **whole daily cap** (Standard: 5,000 requests) unless you set a share.
 - **Trading account** (a server's active account, e.g. Main): its daily cap belongs to that day's trades. A request after midnight on a weekday comes off that day's cap, so it downloads on weekday nights only once the platform has **measured** that Fyers does not cap its day. The proof is its server sending more than the plan's daily cap on one of the last 3 days with no daily-cap refusal. Until then it downloads only on Saturday and Sunday. It also runs less what its own server is using, and steps aside while that server sends 10 or more requests a minute.
-- **Downloads only** (set in Settings → Broker accounts): someone else also uses that Fyers account, for example a relative's Prime account. Give it its own API app, so this server's daily login never logs that person out. Fyers does not say whether the per-minute limit is counted per app or per account, so downloads take **90% of its per-minute limit and of its daily cap** (Prime: 450 a minute, 450,000 a day) pause for a minute at its first per-minute refusal and stop for the day at the second, so at most 2 of that person's refusals are ours before Fyers blocks the account.
-- **Today:** requests sent and the expired-intraday allowance used.
+- **Downloads only** (set in Settings → Broker accounts): someone else also uses that Fyers account, for example a relative's Prime account. Give it its own API app, so this server's daily login never logs that person out. Fyers does not say whether the per-minute limit is counted per app or per account, so by default downloads take **90% of its per-minute limit and of its daily cap** (Prime: 450 a minute, 450,000 a day), pause for a minute at its first per-minute refusal and stop for the day at the second, so at most 2 of that person's refusals are ours before Fyers blocks the account.
+- **Limit for downloads:** how much of the account's plan downloads may use, per minute and per day, with the plan's own limits beside it. Choose a share from 5% to 100%, or **default** (90%). A lower share leaves room for anyone else on the account and makes a per-minute refusal less likely. The next run uses it.
+- **Today:** requests sent against the day's budget, the expired-intraday allowance, and the **per-minute refusals** so far. Fyers blocks an account's API for the rest of the day after more than 3. **Stop for the day after** sets how many refusals the account takes before downloads leave it until 00:00 IST: by default 1 for a trading account, 2 for a "Downloads only" account and 3 for any other. **Today's refusals** lists each one with its time and Fyers' own words.
+- **Stopped for today:** the row says why and when it comes back (00:00 IST). **Use again now** lets it download until its next refusal, and then it stops again. It is offered only while that refusal stays within Fyers' 3; the dialog says how many it has had, and that refusals from someone else's app count too.
 - **Stop downloads / Use for downloads:** whether downloads use the account at all. Every account is used by default, so each night uses the limits of every connected account. **default** forgets your choice.
 
 What an account may download is learned from its answers. One that refuses data older than 2 years is not asked for it again that day. To add an account, use Settings → [Fyers broker accounts](settings#fyers).`,
@@ -39,7 +41,14 @@ What an account may download is learned from its answers. One that refuses data 
             title: 'Where market data lives',
             md: `**Production is the one home of downloaded market data.** That is the data we fetch rather than record: MCX expired option candles and 5-minute prices, Delta's option marks, and the NSE/BSE end-of-day files. Production downloads it and keeps the only original. A dev server or the optimizer box **mirrors** it: it never downloads this data itself, and copies what production has into its own database, so backtests and optimizer runs read it locally and at full speed.
 
-**Nightly collector (production).** Downloads run only on production, **after market hours** (weekdays 15:50–08:30 IST and all weekend) and **only while no LIVE position is open**, in any market. A running job stops within a minute when market hours begin or a LIVE position opens, and continues the next night. If the open positions cannot be read, nothing starts. The jobs use every connected Fyers account at its full limits; the trading account (Main) keeps its day's cap for its trades (see Fyers accounts for downloads). Jobs:
+**Nightly collector (production).** Downloads run only on production. By default they start by themselves **after market hours** (weekdays 15:50–08:30 IST and all weekend) and **only while no LIVE position is open**, in any market. A running job stops within a minute when market hours begin or a LIVE position opens, and continues the next night. If the open positions cannot be read, nothing starts. The jobs use every connected Fyers account at its share of its limits; the trading account (Main) keeps its day's cap for its trades (see Fyers accounts for downloads).
+
+**Settings.** Three switches above the jobs, changed on production (a mirror shows them read-only):
+- **Start downloads by themselves after market hours.** Off: nothing starts until you press Run now.
+- **Run now works at any hour.** A run you start is not stopped when market hours begin. In market hours it uses only accounts no server trades on, so Main keeps its limit for live trading.
+- **Wait while a LIVE position is open.** Off: downloads start and go on beside live trading.
+
+Jobs:
 - **MCX daily candles:** every expired option of the 8 commodities over the last 2 years.
 - **MCX 5-minute prices:** what multi-leg backtests price MCX legs from. They take several nights to complete.
 - **Delta 5-minute marks:** BTC, ETH and XAUT.
@@ -47,11 +56,15 @@ What an account may download is learned from its answers. One that refuses data 
 
 One MCX job runs at a time, because the Fyers download pool holds one lease; Delta and the exchange files run beside it. For each job you see its last run and how it ended:
 - **complete:** nothing left to download.
-- **stopped early:** the night ended, a LIVE position opened, or an account used its allowance. It continues the next night.
+- **stopped early:** the night ended, a LIVE position opened, an account used its allowance, or you stopped or paused it. It continues at its next run.
 - **waited:** another download held the pool.
 - **failed:** a notification is raised.
 
-On production, **Run now** starts a job without waiting for its next turn, and **Stop** ends a running one. Run now still works only after market hours and while no LIVE position is open.
+On production:
+- **Run now** starts a job without waiting for its next turn (a paused job too). While a job runs you see its live output.
+- **Stop** ends the run that is going; the schedule starts the job again later.
+- **Pause** stops it if it runs and keeps it from starting until you press **Resume** (or Run now).
+- **Schedule** (under each job): how long after a complete run it looks for new data again, how long after a run that stopped early it tries again, and the most one run may take. **Use defaults** goes back to the job's own.
 
 **Downloaded collections.** On a mirror, each collection shows two counts: what is stored here and what production has. The copy runs every 30 minutes, with smaller batches in NSE market hours. It replaces a document that production downloaded again, and never deletes what only this server has. **Sync now** copies immediately. "production has newer documents" means the next copy will bring them.
 

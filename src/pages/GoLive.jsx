@@ -404,6 +404,11 @@ export default function GoLive() {
                 )} />
 
             {status.error && <p className="text-xs text-danger" role="alert">Status: {status.error}</p>}
+            {s && s.realOrdersOff && (
+                <p className="text-xs text-fg-3 border border-line rounded px-3 py-2" role="status" data-testid="golive-real-orders-off">
+                    This server never sends a real order, so drills and promotion to LIVE are refused here. Do them on production. ({s.realOrdersOff})
+                </p>
+            )}
             {!s ? <SkeletonTiles count={4} /> : (
                 <StatRow cols={4}>
                     <StatTile label={<>Real trades ever <DocLink to="go-live#summary" /></>} value={s.liveTradesEver == null ? '—' : s.liveTradesEver}

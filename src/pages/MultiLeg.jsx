@@ -4,7 +4,7 @@ import axios from 'axios';
 import {
     LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine, ReferenceDot, ReferenceArea, Legend,
 } from 'recharts';
-import { Layers, Play, Pause, SlidersHorizontal, RefreshCw, Radar, Zap, FlaskConical, Rocket, Save, Trash2, Square, StopCircle, Activity, TrendingUp, Wallet, ChevronDown, ChevronRight, Pencil, History, Copy, GitCompareArrows, Microscope, CalendarDays } from 'lucide-react';
+import { Layers, Play, Pause, SlidersHorizontal, RefreshCw, Radar, Zap, FlaskConical, Rocket, Save, Trash2, Square, StopCircle, Activity, TrendingUp, Wallet, ChevronDown, ChevronRight, Pencil, History, Copy, GitCompareArrows, Microscope, CalendarDays, Footprints, Compass, ScrollText, ListOrdered, ShieldCheck } from 'lucide-react';
 import CompareDeployments from '../components/multileg/compare/CompareDeployments.jsx';
 import StructureAttributionPanel from '../components/viz/StructureAttributionPanel';
 import StrategyBuilder from '../components/multileg/StrategyBuilder';
@@ -12,6 +12,8 @@ import ResultsAnalytics from '../components/multileg/ResultsAnalytics';
 import EquityChart from '../components/viz/EquityChart.jsx';
 import { TradeStopReplay } from '../components/multileg/StopReplay.jsx';
 import { deploymentEditBody, editBlocker, changeLine, stableJson, runKeyOf, entryParamsOf, compareLine } from '../components/multileg/deploymentEditFormat.js';
+import { stopWait, stopWaitText, marginSpare, fundsCheckText, BOOK_STOP_HOLD_DEFAULT_S, BOOK_STOP_HOLD_MAX_S, MARGIN_BUFFER_DEFAULT_PCT, MARGIN_BUFFER_MAX_PCT } from '../components/multileg/stopWaitFormat.js';
+import { isRealPriceSource, realPriceHeading, pricingText, priceSourceName, PRICE_SOURCE_DEFAULT, PRICE_SOURCE_OPTIONS, PRICE_SOURCE_HELP } from '../components/multileg/priceSource.js';
 import { EditSource, EditChanges, BacktestCompare } from '../components/multileg/DeploymentEditPanel.jsx';
 import { tryParams, parseTry } from '../components/multileg/comboReplayFormat.js';
 import AutoRunProgress from '../components/multileg/AutoRunProgress';
@@ -105,6 +107,31 @@ const MCX_SYMBOLS = [
 const isMcxSym = (s) => String(s || '').toUpperCase().startsWith('MCX:');
 const MCX_NOTE = 'MCX options are research-only: option series and expiries come from MCX\'s own calendar (natural gas options from Feb-2022, the minis from 2024 — earlier days have no options and are skipped), MCX charges and session (to 23:00 for intraday), but option PRICES are MODELLED from the continuous futures candles (Black-76) — the broker keeps no history for expired options. Spreads are the ones measured on the MCX recorder\'s real quotes (Gold 1-kg ~1.25%, Crude ~0.12% of premium), and each Auto champion is replayed on those recorded quotes (from 18-Nov-2026) — its card shows the result. Lot and strike step are the configured ones; margin is an estimate. PAPER trading works (14-Dec-2026): legs are named from the series, priced off the future that series is written on, and closed at 23:00 on expiry day — a positional structure by 21:00 the trading day before expiry (the broker blocks carrying MCX options into expiry). LIVE is blocked by the go-live gate.';
 const researchNoteFor = (s) => (isDeltaSym(s) ? DELTA_NOTE : isMcxSym(s) ? MCX_NOTE : null);
+
+// The Deploy tab's views: one job each, in the order a trader needs them (user, 17-Dec-2026).
+// `hint` is the line shown under the bar — it says what the view answers, in plain words.
+const DEPLOY_VIEWS = [
+    { id: 'today', label: 'Today', icon: Activity, hint: 'What is running now: today\'s P&L, the engine, and every deployment with its open position.' },
+    { id: 'start', label: 'Start a strategy', icon: Rocket, hint: 'Your saved strategies: look one over and deploy it on PAPER (simulated) or LIVE (real orders).' },
+    { id: 'live', label: 'LIVE & broker', icon: Wallet, hint: 'Real money only: the margin your LIVE deployments need, the orders at the broker, and each LIVE deployment next to its PAPER twin.' },
+    { id: 'log', label: 'Activity log', icon: ScrollText, hint: 'What the engine did and why: each deployment\'s signal, every event it raised, and the last finished trades.' },
+];
+const DEPLOY_VIEW_IDS = DEPLOY_VIEWS.map((v) => v.id);
+// Research: every experiment in one place — none of them changes a deployment.
+const RESEARCH_VIEWS = [
+    { id: 'experiments', label: 'Experiments', icon: Microscope, hint: 'Rules being tested on days they never saw, re-run every Saturday, each with its verdict.' },
+    { id: 'follow', label: 'Leg-stop follow', icon: Footprints, hint: 'A paper test: when an option a strategy sold starts losing, does buying that option pay?' },
+    { id: 'regime', label: 'Market regime', icon: Compass, hint: 'How much the market is likely to move this afternoon, and which structures suit it: a read recorded on every entry, never acted on.' },
+];
+const RESEARCH_VIEW_IDS = RESEARCH_VIEWS.map((v) => v.id);
+// Results: what was earned, every trade, the replays, and the checks — the filters above scope all four.
+const RESULTS_VIEWS = [
+    { id: 'overview', label: 'Overview', icon: TrendingUp, hint: 'What the deployments earned: what is open now, the summary, each strategy, P&L over time and the breakdowns.' },
+    { id: 'trades', label: 'Trades', icon: ListOrdered, hint: 'Every round trip with its legs and its story, and how each day went minute by minute.' },
+    { id: 'whatif', label: 'What-if replays', icon: FlaskConical, hint: 'The same trades replayed: how far each moved while open, and what other stops, targets and entry / exit times would have made.' },
+    { id: 'checks', label: 'Checks', icon: ShieldCheck, hint: 'Why money was lost, where the P&L came from, fills against the quotes, and the broker reconciliation.' },
+];
+const RESULTS_VIEW_IDS = RESULTS_VIEWS.map((v) => v.id);
 
 const FALLBACK_SYMBOLS = [
     { v: 'NSE:NIFTY50-INDEX', label: 'NIFTY', spot: 24000 },
@@ -265,10 +292,27 @@ export default function MultiLeg() {
         setStoredTab(t);
         // `deployment` belongs to the Results link (?tab=results&deployment=…);
         // leaving it behind would re-scope Results on the next refresh
-        if (searchParams.has('tab') || searchParams.has('deployment')) {
-            setSearchParams((p) => { const q = new URLSearchParams(p); q.delete('tab'); q.delete('deployment'); return q; }, { replace: true });
+        if (searchParams.has('tab') || searchParams.has('deployment') || searchParams.has('view')) {
+            setSearchParams((p) => { const q = new URLSearchParams(p); q.delete('tab'); q.delete('deployment'); q.delete('view'); return q; }, { replace: true });
         }
     }, [setStoredTab, searchParams, setSearchParams]);
+    // VIEWS inside Deploy and Research (user, 17-Dec-2026: "by seeing so much data all together it is very
+    // difficult to understand … make different sections or tabs"). Deploy had eleven blocks on one page —
+    // today's book, saved strategies, the LIVE broker side, logs and two research cards; each job is now
+    // its own view. `?view=` names one on arrival (a link), memory wins otherwise, like the tab itself.
+    const [storedDeployView, setStoredDeployView] = useLocalStorage('ml.deployView', 'today', { validate: (v) => DEPLOY_VIEW_IDS.includes(v) });
+    const [storedResearchView, setStoredResearchView] = useLocalStorage('ml.researchView', 'experiments', { validate: (v) => RESEARCH_VIEW_IDS.includes(v) });
+    const [storedResultsView, setStoredResultsView] = useLocalStorage('ml.resultsView', 'overview', { validate: (v) => RESULTS_VIEW_IDS.includes(v) });
+    const urlView = searchParams.get('view');
+    const deployView = mode === 'deploy' && DEPLOY_VIEW_IDS.includes(urlView) ? urlView : storedDeployView;
+    const researchView = mode === 'research' && RESEARCH_VIEW_IDS.includes(urlView) ? urlView : storedResearchView;
+    const resultsView = mode === 'results' && RESULTS_VIEW_IDS.includes(urlView) ? urlView : storedResultsView;
+    const dropUrlView = useCallback(() => {
+        if (searchParams.has('view')) setSearchParams((p) => { const q = new URLSearchParams(p); q.delete('view'); return q; }, { replace: true });
+    }, [searchParams, setSearchParams]);
+    const setDeployView = useCallback((v) => { setStoredDeployView(v); dropUrlView(); }, [setStoredDeployView, dropUrlView]);
+    const setResearchView = useCallback((v) => { setStoredResearchView(v); dropUrlView(); }, [setStoredResearchView, dropUrlView]);
+    const setResultsView = useCallback((v) => { setStoredResultsView(v); dropUrlView(); }, [setStoredResultsView, dropUrlView]);
     const [gridText, setGridText] = useState('');
     const [sweep, setSweep] = useState(null);
     const [metric, setMetric] = useState('netPnl');
@@ -299,6 +343,8 @@ export default function MultiLeg() {
     const [autoEntryStyle, setAutoEntryStyle] = useState('both'); // both | signal-only
     // consistent strategies first (profit in rising, falling and sideways markets; no one-month wonders)
     const [autoConsistency, setAutoConsistency] = useState('require'); // require | off
+    // option prices: real stored prices where they exist (the server's default), or the model — Backtest and Auto
+    const [priceSource, setPriceSource] = useState(PRICE_SOURCE_DEFAULT); // real | model
     const [autoView, setAutoView] = useState('ranked');   // results: ranked | consistent | only
     // Saved strategies + live deployments (Deploy tab)
     const [savedList, setSavedList] = useState([]);
@@ -312,8 +358,8 @@ export default function MultiLeg() {
     const [deletedOpen, setDeletedOpen] = useState(false);
     // Deploy-tab accordions — CLOSED on every page load (user, 13-Oct), kept
     // while you move between tabs. Deliberately not in localStorage.
-    // closed by default (the Deploy tab opens on the live deployments); remembered, and folded/unfolded by "Collapse all"
-    const { open: savedPanelOpen, setOpen: setSavedPanelOpen } = useCollapse({ storageKey: 'fold:multi-leg|saved', defaultOpen: false });
+    // open by default: it is the whole of Deploy → Start a strategy now (17-Dec-2026); remembered, and folded/unfolded by "Collapse all"
+    const { open: savedPanelOpen, setOpen: setSavedPanelOpen } = useCollapse({ storageKey: 'fold:multi-leg|saved-view', defaultOpen: true });
     const { open: sigTimelineOpen, setOpen: setSigTimelineOpen } = useCollapse({ storageKey: 'fold:multi-leg|signal-timeline', defaultOpen: false });
     const [depDetail, setDepDetail] = useState(null);     // _id of the expanded deployment (full order detail)
     const [depChart, setDepChart] = useState(null);       // _id of the deployment showing its live payoff chart
@@ -354,7 +400,9 @@ export default function MultiLeg() {
     const [mlDeps, setMlDeps] = useState({ deployments: [], events: [] });
     // { id, n } — focus the engine journal on one deployment (n re-triggers the same id)
     const [journalFocus, setJournalFocus] = useState(null);
-    const focusJournal = useCallback((id) => setJournalFocus(f => ({ id: String(id), n: (f?.n || 0) + 1 })), []);
+    // "📜 journal" on a card: the journal lives in Deploy → Activity log, so go there, filtered to it
+    const focusJournal = useCallback((id) => { setDeployView('log'); setJournalFocus(f => ({ id: String(id), n: (f?.n || 0) + 1 })); }, [setDeployView]);
+    const journalFocusUsed = useCallback(() => setJournalFocus(f => (f && !f.used ? { ...f, used: true } : f)), []);
     const [mlStatus, setMlStatus] = useState(null); // engine book status (limits vs exposure, greeks)
     const [mlTrades, setMlTrades] = useState([]);
     // Results tab: filters (deployment/template/symbol/mode). The round-trips themselves
@@ -514,7 +562,7 @@ export default function MultiLeg() {
     const runBacktestWith = async (spec) => {
         setRunning(true); setError(null); setResult(null); setResultRun(null);
         try {
-            const r = await axios.post(`${API_URL}/multileg/backtest`, { template: spec.template, symbol: spec.symbol, from: spec.from, to: spec.to, resolution: spec.resolution, params: spec.params, chain_source: spec.chainSource });
+            const r = await axios.post(`${API_URL}/multileg/backtest`, { template: spec.template, symbol: spec.symbol, from: spec.from, to: spec.to, resolution: spec.resolution, params: spec.params, chain_source: spec.chainSource, price_source: spec.priceSource || priceSource });
             setResult(r.data);
             setResultRun({ key: runKeyOf(spec), params: stableJson(spec.params) });
         } catch (e) { setError(e.response?.data?.error || e.message); }
@@ -528,7 +576,7 @@ export default function MultiLeg() {
         const key = runKeyOf(spec);
         setEditBase({ key, state: 'running' });
         try {
-            const r = await axios.post(`${API_URL}/multileg/backtest`, { template: spec.template, symbol: spec.symbol, from: spec.from, to: spec.to, resolution: spec.resolution, params: spec.params, chain_source: spec.chainSource });
+            const r = await axios.post(`${API_URL}/multileg/backtest`, { template: spec.template, symbol: spec.symbol, from: spec.from, to: spec.to, resolution: spec.resolution, params: spec.params, chain_source: spec.chainSource, price_source: spec.priceSource || priceSource });
             setEditBase(r.data?.metrics ? { key, metrics: r.data.metrics } : { key, state: r.data?.error || 'no result' });
         } catch (e) { setEditBase({ key, state: e.response?.data?.error || e.message }); }
     };
@@ -545,7 +593,7 @@ export default function MultiLeg() {
         try {
             const t = templates.find(x => x.key === templateKey);
             const r = await axios.post(`${API_URL}/multileg/backtest`, {
-                template: templateKey, symbol: sym, from, to, resolution, params: { ...(t?.defaults || {}) }, chain_source: chainSource,
+                template: templateKey, symbol: sym, from, to, resolution, params: { ...(t?.defaults || {}) }, chain_source: chainSource, price_source: priceSource,
             });
             setResult(r.data);
             scrollPageToTop();
@@ -591,6 +639,7 @@ export default function MultiLeg() {
                 ai_confidence_threshold: aiThreshold,
                 entry_style: autoEntryStyle,
                 consistency: autoConsistency,
+                price_source: priceSource,
             });
             setAutoJob(r.data);
             if (r.data?.deferred) {
@@ -623,6 +672,8 @@ export default function MultiLeg() {
         if (req.entry_style) setAutoEntryStyle(req.entry_style);
         // a run from before the consistency check ranked without it — the form says so
         setAutoConsistency(req.consistency === 'require' ? 'require' : 'off');
+        // a run from before the setting was recorded priced on the server's default (real where stored)
+        setPriceSource(req.price_source === 'model' ? 'model' : 'real');
         if (Array.isArray(req.symbols) && req.symbols.length) setScanSymbols(req.symbols);
         if (typeof req.templates === 'string') setScanOutlook(req.templates);
         setAutoStrategies(req.strategiesAll ? [] : (Array.isArray(req.strategyKeys) ? req.strategyKeys : []));
@@ -766,7 +817,7 @@ export default function MultiLeg() {
         setChampSave(s => ({ ...s, [rank]: { busy: true } }));
         try {
             const r = await axios.post(`${API_URL}/multileg/optimize/${encodeURIComponent(jobId)}/champions/${rank}/save`, name ? { name } : {});
-            setChampSave(s => ({ ...s, [rank]: { ok: true, msg: `Saved as “${r.data.strategy.name}” — find it on the Deploy tab` } }));
+            setChampSave(s => ({ ...s, [rank]: { ok: true, msg: `Saved as “${r.data.strategy.name}” — find it under Deploy → Start a strategy` } }));
             refreshSaved();
         } catch (e) {
             const d = e.response?.data || {};
@@ -1014,7 +1065,7 @@ export default function MultiLeg() {
                 signal_params: entryMode === 'signal' ? signalParams : null, // tuned params — deployments must run them, not defaults
                 backtest: { from, to, resolution, metrics: result?.metrics || null },
             });
-            setSaveMsg(`Saved “${name}” ✓ — see the Deploy tab`);
+            setSaveMsg(`Saved “${name}” ✓ — see Deploy → Start a strategy`);
             refreshSaved();
         } catch (e) { setSaveMsg(e.response?.data?.error || e.message); }
     };
@@ -1369,7 +1420,7 @@ export default function MultiLeg() {
     // A PAPER copy of a LIVE deployment, to compare the two books (logic/multileg/twins.js)
     const makePaperTwin = (dep) => setConfirmState({
         title: `Make a PAPER twin of “${dep.name}”?`, confirmLabel: 'Make paper twin',
-        body: <span>Creates <b>{String(dep.name).replace(/\s*\((LIVE|PAPER)\)\s*$/i, '')} (PAPER)</b>: the same structure, settings, entry trigger and lots, with simulated fills and no broker orders. It starts at its next entry time. Compare the two books under <b>LIVE vs PAPER twins</b>.</span>,
+        body: <span>Creates <b>{String(dep.name).replace(/\s*\((LIVE|PAPER)\)\s*$/i, '')} (PAPER)</b>: the same structure, settings, entry trigger and lots, with simulated fills and no broker orders. It starts at its next entry time. Compare the two books under <b>Deploy → LIVE &amp; broker → LIVE vs PAPER twins</b>.</span>,
         onConfirm: () => withPending(`twin:${dep._id}`, async () => {
             await axios.post(`${API_URL}/multileg/deployments/${dep._id}/paper-twin`, {});
             await Promise.allSettled([refreshDeployments(), refreshTwins()]);
@@ -1432,6 +1483,16 @@ export default function MultiLeg() {
         </>
     );
 
+    // OPTION PRICES — real stored prices where they exist (server default) or the model; Backtest and Auto share it
+    const PriceSourceInput = (
+        <label className="text-fg-4 block" title={PRICE_SOURCE_HELP}>Option prices
+            <select value={priceSource} onChange={e => setPriceSource(e.target.value)} className={inputCls} aria-label="Option prices" data-testid="price-source">
+                {PRICE_SOURCE_OPTIONS.map((o) => <option key={o.v} value={o.v}>{o.label}{o.v === PRICE_SOURCE_DEFAULT ? ' (default)' : ''}</option>)}
+            </select>
+            <span className="block text-3xs text-fg-5 mt-0.5">{priceSource === 'model' ? 'Yours: the model prices every leg, even where real prices are stored.' : 'Default: NSE/BSE index options at their real traded prices (NSE from Oct-2018, BSE from Aug-2023), MCX and Delta the same; a strike or day with no stored price is refused and counted.'}</span>
+        </label>
+    );
+
     const ChainSourceInputs = (
         <div className="mb-3 text-xs">
             <label className="text-fg-4" title="broker: candles from the broker + the kernel's synthetic Black-Scholes option prices (any dates; an upper bound for short premium). archive: the real option-chain archive — actual bid/ask every ~60 s, shorts sold at bid, stops and targets on the real path (from 15 Sep 2026). quote tape: every live quote tick, and the live multileg engine itself replayed on them — its own 10-second loop and one-second stop check, strike choice, stops and square-off, filling as live paper trades fill (from the day the tape was deployed). stitched: the model over the whole range, with every day the archive recorded replaced by the archive replay on real quotes (NSE/BSE, clock entries).">Option prices
@@ -1442,6 +1503,7 @@ export default function MultiLeg() {
                     <option value="tape">Live engine replay (every tick from the quote tape · archive minutes before it)</option>
                 </select>
             </label>
+            {(chainSource === 'broker' || chainSource === 'stitched') && <div className="mt-2">{PriceSourceInput}</div>}
             {(chainSource === 'archive' || chainSource === 'tape') && <ResearchSourceLine className="mt-1" />}
             {chainSource === 'archive' && (
                 <div className="mt-1 text-3xs text-fg-5">
@@ -1624,6 +1686,19 @@ export default function MultiLeg() {
                     <input type="number" min="0" step="1" value={params.entry_max_drift_pct ?? 10} onChange={e => setParams(p => ({ ...p, entry_max_drift_pct: Number(e.target.value) }))}
                         className="w-full mt-0.5 bg-slate-800 border border-line rounded p-1 text-fg-2" />
                 </label>
+                {(() => {
+                    // spare kept on top of the margin (backend fundsGate.marginBufferPct): empty = the default
+                    const { pct, own } = marginSpare(params);
+                    return (
+                        <label className="text-fg-5" title={`LIVE only: before the first order, the margin this structure needs plus this share of it must fit what Fyers shows free — the smaller of its margin calculator and its funds ("Available Balance"). 0 = the broker's own figure. Backtests with an account capital use it too. 0–${MARGIN_BUFFER_MAX_PCT}%.`}>margin kept spare %<Help k="margin-spare" />
+                            <input type="number" min="0" max={MARGIN_BUFFER_MAX_PCT} step="0.5" value={params.margin_buffer_pct ?? ''} placeholder={`default ${MARGIN_BUFFER_DEFAULT_PCT}`}
+                                aria-label="Margin kept spare percent"
+                                onChange={(e) => { const raw = e.target.value; setParams((p) => { const n = { ...p }; if (raw === '') delete n.margin_buffer_pct; else n.margin_buffer_pct = Number(raw); return n; }); }}
+                                className="w-full mt-0.5 bg-slate-800 border border-line rounded p-1 text-fg-2" />
+                            <span className="text-3xs text-fg-5" data-testid="margin-spare-now">{pct}% {own ? '(yours)' : '(default)'}</span>
+                        </label>
+                    );
+                })()}
             </div>
 
             <div className="text-xs text-fg-4 mt-4 mb-1 font-semibold">Strike placement (how the SHORT strikes are chosen at entry)</div>
@@ -1719,7 +1794,7 @@ export default function MultiLeg() {
 
             <div className="text-xs text-fg-4 mt-4 mb-1 font-semibold">Parameters (every one editable + sweepable)</div>
             <div className="grid grid-cols-2 gap-2 text-xs">
-                {Object.entries(params).filter(([k]) => !['lots', 'size_mode', 'risk_per_trade', 'max_lots', 'max_loss_per_day', 'entry_slippage_cap_pct', 'min_ivp', 'max_ivp', 'ivp_lookback', 'delta_alert', 'spread_floor', 'spread_step_pct', 'iv_mult', 'disaster_stop', 'disaster_leg_mult', 'expiry_entry_time', 'expiry_square_off'].includes(k)).map(([k, v]) => (
+                {Object.entries(params).filter(([k]) => !['lots', 'size_mode', 'risk_per_trade', 'max_lots', 'max_loss_per_day', 'entry_slippage_cap_pct', 'min_ivp', 'max_ivp', 'ivp_lookback', 'delta_alert', 'spread_floor', 'spread_step_pct', 'iv_mult', 'disaster_stop', 'disaster_leg_mult', 'expiry_entry_time', 'expiry_square_off', 'book_stop_hold_s', 'margin_buffer_pct'].includes(k)).map(([k, v]) => (
                     <label key={k} className="text-fg-5">{k}
                         <input value={v ?? ''} onChange={e => {
                             const raw = e.target.value;
@@ -1727,6 +1802,19 @@ export default function MultiLeg() {
                         }} className="w-full mt-0.5 bg-slate-800 border border-line rounded p-1 text-fg-2" />
                     </label>
                 ))}
+                {(() => {
+                    // the wait before a stop only the bid shows fires (backend exitRules.bookStopHoldMs): empty = the default
+                    const { seconds, own } = stopWait(params);
+                    return (
+                        <label className="text-fg-5" title={`A stop the last trade has not reached but the bid has fires only after the bid stands past it this long; a trade past the stop fires at once. Leg, structure and rupee stops. 0 = fire on the bid at once. Live, the exact replay and the recorded-quote what-ifs read it. 0–${BOOK_STOP_HOLD_MAX_S} s.`}>Bid-only stop waits (s)<Help k="stop-wait" />
+                            <input type="number" min="0" max={BOOK_STOP_HOLD_MAX_S} step="5" value={params.book_stop_hold_s ?? ''} placeholder={`default ${BOOK_STOP_HOLD_DEFAULT_S}`}
+                                aria-label="Bid-only stop wait seconds"
+                                onChange={(e) => { const raw = e.target.value; setParams((p) => { const n = { ...p }; if (raw === '') delete n.book_stop_hold_s; else n.book_stop_hold_s = Number(raw); return n; }); }}
+                                className="w-full mt-0.5 bg-slate-800 border border-line rounded p-1 text-fg-2" />
+                            <span className="text-3xs text-fg-5" data-testid="stop-wait-now">{seconds === 0 ? 'fires at once' : `${seconds} s`} {own ? '(yours)' : '(default)'}</span>
+                        </label>
+                    );
+                })()}
                 {(() => {
                     // the Fyers safety stop (LIVE only): a switch and its multiple, not raw boxes — off = disaster_stop false,
                     // on = the key cleared (the default is on); an empty multiple = the default (backend safetyStop.js)
@@ -1878,10 +1966,10 @@ export default function MultiLeg() {
         { id: 'sweep', label: 'Optimizer', icon: FlaskConical, desc: 'Grid-sweep this structure\'s params with OOS ranking + refine' },
         { id: 'scan', label: 'Scan', icon: Radar, desc: 'Every structure × symbols at defaults — one leaderboard' },
         { id: 'auto', label: 'Auto ⚡', icon: Zap, desc: 'The full race: strategies × params × structures × symbols' },
-        { id: 'deploy', label: 'Deploy', icon: Rocket, desc: 'Saved strategies → PAPER or LIVE structure runners on the multileg engine' },
+        { id: 'deploy', label: 'Deploy', icon: Rocket, desc: 'Run your strategies: what is running today, start a saved one, the LIVE broker side, and the activity log' },
         { id: 'results', label: 'Results', icon: TrendingUp, desc: 'Live/paper deployment results — KPIs, equity curve, every structure round-trip' },
         { id: 'compare', label: 'Compare', icon: GitCompareArrows, desc: 'Deployed strategies side by side — results, settings, curves and how they behave together' },
-        { id: 'research', label: 'Research', icon: Microscope, desc: 'Saved experiments: each rule, the days it was chosen on and judged on, its result and verdict — re-run weekly on new data' },
+        { id: 'research', label: 'Research', icon: Microscope, desc: 'Ideas tested before they touch money: saved experiments, the leg-stop follow paper test and the market regime read — none changes a deployment' },
         { id: 'calendar', label: 'Calendar', icon: CalendarDays, desc: 'Expiries (holiday-moved ones too), events and holidays; who trades each day and on which times; past days by P&L and day type' },
     ];
 
@@ -1907,7 +1995,8 @@ export default function MultiLeg() {
         // page can start it — Resume only lifts a halt. Say so instead of offering a dead button.
         if (mlStatus.enabled === false) {
             return { level: 'off', msg: `Trading engines are switched off on this server (${mlStatus.disabledBy || 'by configuration'}).`,
-                detail: 'Deployments are listed, but nothing here enters, manages or exits them. Backtests, the optimizer, Auto and charts work as usual. To run the engines, change that setting and restart the server.' };
+                detail: 'Deployments are listed, but nothing here enters, manages or exits them. Backtests, the optimizer, Auto and charts work as usual. To run the engines, change that setting and restart the server.'
+                    + (mlStatus.realOrdersOff ? ' No real order ever leaves this server: placing, changing and cancelling broker orders are all refused here, and only production trades.' : '') };
         }
         if (mlStatus.halted) return { level: 'halt', msg: 'ENGINE HALTED — no new multileg entries. Open structures are still managed.', canResume: true };
         if (!mlStatus.started) {
@@ -2042,9 +2131,9 @@ export default function MultiLeg() {
                                 <div className="text-3xs text-fg-5 mt-1">{saveMsg || 'Saves template + all params + entry trigger to the DB — load or deploy it from the Deploy tab.'}</div>
                             </div>
                             {result?.chainSource && (
-                                <div className={`mt-3 rounded border p-2 text-2xs ${result.chainSource === 'tape' || result.chainSource === 'delta-marks' ? 'border-green-700/50 bg-green-950/20 text-success' : result.chainSource === 'archive' || result.chainSource === 'stitched' ? 'border-sky-700/50 bg-sky-950/20 text-sky-200' : 'border-amber-700/50 bg-amber-950/20 text-warning'}`}>
-                                    <div className="font-semibold mb-1">{result.chainSource === 'tape' ? 'The live engine, replayed on every recorded quote' : result.chainSource === 'archive' ? 'Real option quotes — archive replay' : result.chainSource === 'stitched' ? 'Stitched — the model before the archive, real option quotes on the days it recorded' : result.chainSource === 'delta-marks' ? 'Delta\'s real option prices — every leg at the venue\'s own mark' : 'Synthetic option prices — read this as an UPPER BOUND, not a forecast'}</div>
-                                    {result.pricing?.contracts != null && <div data-testid="pricing-coverage">• {fmt(result.pricing.contracts)} contracts priced from Delta\'s stored marks (settling {result.pricing.firstSettle} → {result.pricing.lastSettle}){result.pricing.empty ? ` · ${result.pricing.empty} contract(s) Delta keeps no marks for` : ''}.</div>}
+                                <div className={`mt-3 rounded border p-2 text-2xs ${result.chainSource === 'tape' || isRealPriceSource(result.chainSource) ? 'border-green-700/50 bg-green-950/20 text-success' : result.chainSource === 'archive' || result.chainSource === 'stitched' ? 'border-sky-700/50 bg-sky-950/20 text-sky-200' : 'border-amber-700/50 bg-amber-950/20 text-warning'}`}>
+                                    <div className="font-semibold mb-1">{result.chainSource === 'tape' ? 'The live engine, replayed on every recorded quote' : result.chainSource === 'archive' ? 'Real option quotes — archive replay' : result.chainSource === 'stitched' ? 'Stitched — the model before the archive, real option quotes on the days it recorded' : realPriceHeading(result.chainSource) ? realPriceHeading(result.chainSource) : 'Synthetic option prices — read this as an UPPER BOUND, not a forecast'}</div>
+                                    {result.pricing?.contracts != null && <div data-testid="pricing-coverage">• {fmt(result.pricing.contracts)} contracts priced from {priceSourceName(result.pricing.source)} (settling {result.pricing.firstSettle} → {result.pricing.lastSettle}){result.pricing.empty ? ` · ${result.pricing.empty} stored contract(s) never traded` : ''}.</div>}
                                     {result.pricing?.reason && <div className="text-danger" data-testid="pricing-reason">• Not on real prices: {result.pricing.reason}.</div>}
                                     <IvSourceLine iv={result.pricing?.iv} intrabar={result.pricing?.intrabar} />
                                     {(result.caveats || []).map((c, i) => <div key={i}>• {c}</div>)}
@@ -2345,6 +2434,7 @@ export default function MultiLeg() {
                                         </select>
                                     </label>
                                 </div>
+                                <div className="mt-2">{PriceSourceInput}</div>
                                 <label className="mt-2 flex items-start gap-2 text-fg-4 cursor-pointer">
                                     <input type="checkbox" className="mt-0.5 accent-sky-500" checked={autoConsistency === 'require'}
                                         onChange={(e) => setAutoConsistency(e.target.checked ? 'require' : 'off')} />
@@ -2531,8 +2621,8 @@ export default function MultiLeg() {
                                 {R.pricing && (
                                     <div className="text-2xs text-fg-4" data-testid="auto-pricing">
                                         Option prices: {Object.entries(R.pricing).map(([sym, p]) => (
-                                            <span key={sym} className={`mr-2 ${p.source === 'delta-marks' ? 'text-success' : 'text-warning'}`}>
-                                                {sym.replace(/^DELTA:/, '')} — {p.source === 'delta-marks' ? `Delta's real marks (${fmt(p.contracts)} contracts)` : `MODEL (${p.reason || 'no real prices'})`}
+                                            <span key={sym} className={`mr-2 ${isRealPriceSource(p.source) ? 'text-success' : 'text-warning'}`}>
+                                                {pricingText(sym, p)}
                                             </span>))}
                                     </div>
                                 )}
@@ -2566,9 +2656,9 @@ export default function MultiLeg() {
                                                 {ch.robustness.ratio != null ? ` · val/train ${ch.robustness.ratio}` : ''} — {ch.robustness.note}
                                             </div>
                                         )}
-                                        {ch.full?.pricing?.source === 'delta-marks' && (
-                                            <div className="text-2xs mb-1 text-success" data-testid="champion-real-prices" title="Every leg of every trade was entered, marked and closed at Delta's own MARK price of that option; fills at the mark ∓ the half-spread measured on Delta's books.">
-                                                ● Priced on Delta's real option prices{ch.full.pricing.entriesNoMark ? ` · ${ch.full.pricing.entriesNoMark} entr${ch.full.pricing.entriesNoMark === 1 ? 'y' : 'ies'} refused for want of a price` : ''}
+                                        {isRealPriceSource(ch.full?.pricing?.source) && (
+                                            <div className="text-2xs mb-1 text-success" data-testid="champion-real-prices" title={`Every leg of every trade was entered, marked and closed at ${priceSourceName(ch.full.pricing.source)} of that option; fills at that price ∓ the half-spread measured on the venue's books.`}>
+                                                ● Priced on {priceSourceName(ch.full.pricing.source)}{ch.full.pricing.entriesNoMark ? ` · ${ch.full.pricing.entriesNoMark} entr${ch.full.pricing.entriesNoMark === 1 ? 'y' : 'ies'} refused for want of a price` : ''}
                                             </div>
                                         )}
                                         {ch.full?.pricing?.iv && (
@@ -2666,133 +2756,6 @@ export default function MultiLeg() {
             {/* ═══════════════ DEPLOY TAB ═══════════════ */}
             {mode === 'deploy' && (
                 <>
-                    {/* Market regime & structure fit — pure-maths read, SHADOW verdicts per structure */}
-                    <RegimePanel />
-
-                    {/* Leg-stop follow — a short leg losing → a PAPER buy of that option, every exit recorded */}
-                    <LegStopFollowPanel />
-
-                    <SavedStrategiesPanel
-                        open={savedPanelOpen} onOpenChange={setSavedPanelOpen}
-                        list={savedList} templates={templates}
-                        deployLots={deployLots} onDeployLots={setDeployLots} pending={pending}
-                        openId={savedDetail} onToggle={setSavedDetail}
-                        onLoad={loadSaved} onDeploy={deploySaved} onDelete={deleteSaved}
-                        renderDetails={renderSavedDetails} live={liveByStrategy}
-                        onHistory={(s) => setHistoryFor({ kind: 'multileg-strategy', id: s._id, name: s.name })}
-                        onShowDeleted={() => setDeletedOpen(true)} />
-                    {historyFor && (
-                        <VersionHistory kind={historyFor.kind} id={historyFor.id} name={historyFor.name} live={!!historyFor.live} open
-                            onClose={() => setHistoryFor(null)}
-                            onRestored={() => (historyFor.kind === 'multileg-strategy' ? refreshSaved() : refreshDeployments())} />
-                    )}
-                    <DeletedStrategies kind="multileg-strategy" open={deletedOpen} onClose={() => setDeletedOpen(false)} onRestored={refreshSaved} />
-
-                    {/* ── Summary cards (live-engine dashboard parity) ───────────── */}
-                    {mlStatus && (() => {
-                        const realized = (mlStatus.realizedToday?.LIVE || 0) + (mlStatus.realizedToday?.PAPER || 0);
-                        const open = mlStatus.openMtmRupees || 0;
-                        const combined = realized + open;
-                        const cap = mlStatus.limits?.dailyLossLimit || 0;
-                        // worst-book loss vs the per-mode cap
-                        const worstLoss = Math.max(0, -(mlStatus.dayPnl?.LIVE || 0), -(mlStatus.dayPnl?.PAPER || 0));
-                        const lossPct = cap > 0 ? Math.min(100, Math.round(100 * worstLoss / cap)) : null;
-                        const engState = mlStatus.halted ? 'HALTED' : mlStatus.started ? 'RUNNING' : 'STOPPED';
-                        const brk = Object.entries(mlStatus.templateBreakdown || {});
-                        const tickAgeS = mlStatus.lastTickAt ? Math.round((Date.now() - new Date(mlStatus.lastTickAt).getTime()) / 1000) : null;
-                        const Card = ({ label, children, tone }) => (
-                            <div className={`rounded-xl border p-3 ${tone || 'border-line bg-slate-900/40'}`}>
-                                <div className="text-3xs uppercase tracking-wide text-fg-5 mb-1">{label}</div>
-                                {children}
-                            </div>
-                        );
-                        return (
-                            <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 mb-4">
-                                <Card label={<>Combined P&L (all books) <DocLink to="multi-leg#deploy-summary" /></>} tone={combined < 0 ? 'border-rose-800/50 bg-rose-950/10' : 'border-emerald-800/50 bg-emerald-950/10'}>
-                                    <div className={`text-xl font-mono font-bold ${combined < 0 ? 'text-danger' : 'text-success'}`}>₹{fmt(combined)}</div>
-                                    <div className="text-3xs text-fg-5">Realized ₹{fmt(realized)} · Open {open >= 0 ? '+' : ''}₹{fmt(open)}</div>
-                                </Card>
-                                <Card label="Structures closed today">
-                                    <div className="text-xl font-mono font-bold text-fg-2">{mlStatus.tradesToday || 0}</div>
-                                    <div className="text-3xs text-fg-5" title="Deployments that have used their one-per-day entry slot (including a structure carried in from a prior day).">{mlStatus.entriesUsed || 0}/{mlStatus.active || 0} used today’s entry slot</div>
-                                </Card>
-                                <Card label="Daily Loss Used" tone={lossPct >= 80 ? 'border-rose-800/50 bg-rose-950/10' : undefined}>
-                                    {cap > 0 ? (
-                                        <>
-                                            <div className={`text-xl font-mono font-bold ${lossPct >= 80 ? 'text-danger' : 'text-fg-2'}`}>{lossPct}%</div>
-                                            <div className="text-3xs text-fg-5">of ₹{fmt(cap)} cap (per book)</div>
-                                        </>
-                                    ) : (
-                                        <><div className="text-sm font-mono text-fg-4">no cap set</div><div className="text-3xs text-fg-5">MULTILEG_DAILY_LOSS_LIMIT</div></>
-                                    )}
-                                </Card>
-                                <Card label="Engine Status" tone={engState === 'HALTED' ? 'border-rose-800/50 bg-rose-950/10' : undefined}>
-                                    <div className={`text-lg font-bold ${engState === 'RUNNING' ? 'text-success' : engState === 'HALTED' ? 'text-danger' : 'text-fg-4'}`}>{engState}</div>
-                                    <div className="text-3xs text-fg-5 truncate" title={brk.map(([k, v]) => `${k} × ${v}`).join(' · ')}>
-                                        {mlStatus.openStructures || 0} open{brk.length ? ' · ' + brk.map(([k, v]) => `${k} × ${v}`).join(' · ') : ''}
-                                        {tickAgeS != null && tickAgeS > 30 ? ` · ⚠ loop ${tickAgeS}s ago` : ''}
-                                    </div>
-                                </Card>
-                            </div>
-                        );
-                    })()}
-
-                    {/* ── what the LIVE book needs, which strategy placed which broker order, LIVE vs PAPER ── */}
-                    <LiveCapitalPanel />
-                    <BrokerOrdersPanel />
-                    <TwinsPanel data={twins} />
-
-                    {/* ── Signal Status Timeline (per deployment) ────────────────── */}
-                    {mlDeps.signalStatus && Object.keys(mlDeps.signalStatus).length > 0 && (
-                        <Panel className="mb-4" icon={Activity} iconClassName="text-warning" title="Signal Status Timeline" docs="multi-leg#deploy-signal-timeline"
-                            open={sigTimelineOpen} onOpenChange={setSigTimelineOpen}
-                            right={sigTimelineOpen ? <span className="text-3xs text-fg-5">newest → · 🟢 entry · ⚪ neutral · 🔵 ready · 🟡 waiting</span> : null}
-                            summary={(() => {
-                                    // closed: still say what is inside — one count per current status
-                                    const counts = {};
-                                    for (const d of mlDeps.deployments) {
-                                        const a = mlDeps.signalStatus[d._id]?.current?.action;
-                                        if (a) counts[a] = (counts[a] || 0) + 1;
-                                    }
-                                    const ORDER = ['ENTRY', 'READY', 'WAIT', 'NEUTRAL', 'DONE'];
-                                    const keys = Object.keys(counts).sort((x, y) => (ORDER.indexOf(x) + 99 * (ORDER.indexOf(x) < 0)) - (ORDER.indexOf(y) + 99 * (ORDER.indexOf(y) < 0)));
-                                    return <span className="text-3xs text-fg-5">{keys.map(k => `${counts[k]} ${k.toLowerCase()}`).join(' · ') || 'no status yet'}</span>;
-                                })()}>
-                            <div className="space-y-1.5">
-                                {mlDeps.deployments.filter(d => mlDeps.signalStatus[d._id]).map(d => {
-                                    const info = mlDeps.signalStatus[d._id];
-                                    const cur = info?.current;
-                                    const hist = info?.history || [];
-                                    // The two neutral states are DOTS, i.e. ink-as-shape, so they belong on
-                                    // the fg ramp and not on the surface ramp: neutral-500/700 are surface
-                                    // shades that only happen to be visible in dark mode (on a light theme
-                                    // they are L 0.70 / L 0.93 — a 2.5:1 dot and a 1.2:1 invisible one).
-                                    // fg-5 is neutral-500's dark value so midnight's DONE dot is unchanged;
-                                    // both now stay legible on light (5.0:1 / 3.5:1) and fg-5 > fg-6 keeps
-                                    // DONE louder than "no signal", as before.
-                                    const colorFor = (a) => a === 'ENTRY' ? 'bg-emerald-500' : a === 'READY' ? 'bg-blue-500/70' : a === 'WAIT' ? 'bg-amber-500/70' : a === 'DONE' ? 'bg-fg-5' : 'bg-fg-6';
-                                    return (
-                                        <div key={d._id} className="flex items-center gap-3 text-xs">
-                                            <button type="button" onClick={() => focusJournal(d._id)} className="w-40 truncate text-left text-fg-3 hover:text-fg hover:underline" title={`${d.name} — show its engine journal`}>{d.name}</button>
-                                            <div className="flex items-center gap-1.5 w-24">
-                                                <span className={`w-2 h-2 rounded-full ${colorFor(cur?.action)}`} />
-                                                <span className={`uppercase text-3xs font-bold ${cur?.action === 'ENTRY' ? 'text-success' : cur?.action === 'READY' ? 'text-blue-300' : cur?.action === 'WAIT' ? 'text-warning' : 'text-fg-4'}`}>{cur?.action || '—'}</span>
-                                                {cur?.type && <span className="text-3xs text-fg-5">{cur.type}</span>}
-                                            </div>
-                                            <div className="flex-1 truncate text-2xs text-fg-5 italic" title={cur?.reason || ''}>{cur?.reason || '—'}</div>
-                                            <div className="flex items-center gap-0.5 flex-shrink-0">
-                                                {hist.map((h, i) => (
-                                                    <span key={i} className={`w-1.5 h-3 rounded-sm ${colorFor(h.action)}`}
-                                                        title={`${istTimeSec(h.ts)} IST\n${h.action}${h.type ? ' ' + h.type : ''}: ${h.reason || ''}`} />
-                                                ))}
-                                            </div>
-                                        </div>
-                                    );
-                                })}
-                            </div>
-                        </Panel>
-                    )}
-
                     {/* Engine-health banner — a halted engine or stale loop means open structures may be unmanaged */}
                     {engineHealth && (
                         <div className={`rounded-xl border px-4 py-2.5 mb-4 flex items-center gap-2 text-sm font-semibold ${engineHealth.level === 'halt' ? 'border-red-600 bg-red-950/40 text-danger' : engineHealth.level === 'stale' ? 'border-amber-500 bg-amber-950/40 text-warning' : 'border-line-2 bg-slate-900 text-fg-3'}`}
@@ -2822,785 +2785,964 @@ export default function MultiLeg() {
                         </div>
                     )}
 
-                    <Panel className="mb-4" icon={Rocket} iconClassName="text-warning" storageKey="fold:multi-leg|deployments" docs="multi-leg#deploy-toolbar"
-                        title={<>Deployments ({visibleDeps.length}{visibleDeps.length !== (mlDeps.deployments || []).length ? `/${(mlDeps.deployments || []).length}` : ''})</>}
-                        right={<div className="flex flex-wrap items-center gap-2 text-2xs">
-                                {/* freshness / connection */}
-                                <span data-testid="deploy-freshness" className={`flex items-center gap-1 ${!lastPoll.ok ? 'text-danger' : 'text-fg-5'}`}
-                                    title={streaming ? 'Live: marks every second and each change as it happens, pushed by the server (checked against a full read every minute)' : 'Live stream not connected: refreshing every 5 s'}>
-                                    <span className={`w-1.5 h-1.5 rounded-full ${!lastPoll.ok ? 'bg-red-500' : 'bg-emerald-500 animate-pulse'}`} />
-                                    {streaming ? 'live · ' : ''}{lastPoll.at ? `updated ${istTime(lastPoll.at)}` : '…'}{!lastPoll.ok ? ' (offline)' : ''}
-                                </span>
-                                <button onClick={() => bulkAction('stop-all')} disabled={pending.bulk} className="px-2 py-1 rounded border border-amber-700/50 bg-amber-900/20 text-warning hover:bg-amber-900/40 disabled:opacity-40">Stop all</button>
-                                <button onClick={() => bulkAction('close-all')} disabled={pending.bulk} className="px-2 py-1 rounded border border-red-700/50 bg-red-900/25 text-danger hover:bg-red-900/45 disabled:opacity-40">Close all</button>
-                            </div>}>
-                        {mlStatus && (
-                            <div className="flex flex-wrap gap-3 text-2xs font-mono mb-3 px-2 py-1.5 rounded border border-line-0 bg-slate-900/40"
-                                title="Whole-book exposure vs engine limits. Greeks: Δ ₹/spot-pt · V ₹/IV-pt · Θ ₹/day. Short vega is what the vega cap gates on.">
-                                <span className="text-fg-4">book:</span>
-                                <span className={mlStatus.openMtmRupees < 0 ? 'text-danger' : 'text-success'}>MTM ₹{fmt(mlStatus.openMtmRupees)}</span>
-                                <span className="text-fg-3">margin ₹{fmt(mlStatus.openMarginRupees)}{mlStatus.limits?.maxMargin > 0 ? `/${fmt(mlStatus.limits.maxMargin)}` : ''}</span>
-                                <span className="text-fg-3">short-prem ₹{fmt(mlStatus.openShortPremiumRupees)}</span>
-                                <span className={mlStatus.openShortVegaRupees > 0 ? 'text-warning' : 'text-fg-5'}>short-vega ₹{fmt(mlStatus.openShortVegaRupees)}/IVpt{mlStatus.limits?.maxVega > 0 ? `/${fmt(mlStatus.limits.maxVega)}` : ''}</span>
-                                {mlStatus.bookGreeks && (mlStatus.bookGreeks.delta !== 0 || mlStatus.bookGreeks.vega !== 0) && (
-                                    <span className="text-sky-300">Δ₹{fmt(mlStatus.bookGreeks.delta, 1)} V₹{fmt(mlStatus.bookGreeks.vega, 1)} Θ₹{fmt(mlStatus.bookGreeks.theta, 1)}</span>
-                                )}
-                                <span className="text-fg-5">LIVE day ₹{fmt(mlStatus.dayPnl?.LIVE)} · PAPER day ₹{fmt(mlStatus.dayPnl?.PAPER)}</span>
+                    {/* The Deploy tab's four views (user, 17-Dec-2026): one job each. The engine banner above
+                        stays on every view — a halted engine matters whichever one is open. The market
+                        regime read and the leg-stop follow test moved to Research: they never act. */}
+                    {(() => {
+                        const deps = mlDeps.deployments || [];
+                        const nLive = deps.filter((d) => d.trade_mode === 'LIVE').length;
+                        const nOpen = mlStatus?.openStructures || 0;
+                        const badge = { today: nOpen ? `${nOpen} open` : null, start: savedList.length ? String(savedList.length) : null, live: nLive ? `${nLive} LIVE` : null };
+                        return (
+                            <div className="mb-4">
+                                <Tabs size="sm" ariaLabel="Deploy views" value={deployView} onChange={setDeployView}
+                                    tabs={DEPLOY_VIEWS.map((v) => ({ id: v.id, label: v.label, icon: v.icon, hint: v.hint,
+                                        badge: badge[v.id] ? <span className="ml-1 px-1 rounded bg-card-2 text-3xs text-fg-4" data-testid={`deploy-view-badge-${v.id}`}>{badge[v.id]}</span> : null }))} />
+                                <p className="text-2xs text-fg-5 mt-1.5" data-testid="deploy-view-hint">{DEPLOY_VIEWS.find((v) => v.id === deployView)?.hint}</p>
                             </div>
-                        )}
-                        {mlDeps.deployments.length > 0 && (() => {
-                            const sel = 'bg-slate-800 border border-line rounded p-1 text-fg-3 max-w-[15rem]';
-                            // a remembered choice the current list no longer has still shows as chosen (at 0), never as another option
-                            const missing = (v, known) => (v !== 'all' && !known.includes(v) ? <option value={v}>{v.replace(/^u:/, '')} (0)</option> : null);
-                            const nFilters = activeDeployFilterCount(depFilters);
+                        );
+                    })()}
+
+                    {deployView === 'today' && (<>
+                        {/* ── Summary cards (live-engine dashboard parity) ───────────── */}
+                        {mlStatus && (() => {
+                            const realized = (mlStatus.realizedToday?.LIVE || 0) + (mlStatus.realizedToday?.PAPER || 0);
+                            const open = mlStatus.openMtmRupees || 0;
+                            const combined = realized + open;
+                            const cap = mlStatus.limits?.dailyLossLimit || 0;
+                            // worst-book loss vs the per-mode cap
+                            const worstLoss = Math.max(0, -(mlStatus.dayPnl?.LIVE || 0), -(mlStatus.dayPnl?.PAPER || 0));
+                            const lossPct = cap > 0 ? Math.min(100, Math.round(100 * worstLoss / cap)) : null;
+                            const engState = mlStatus.halted ? 'HALTED' : mlStatus.started ? 'RUNNING' : 'STOPPED';
+                            const brk = Object.entries(mlStatus.templateBreakdown || {});
+                            const tickAgeS = mlStatus.lastTickAt ? Math.round((Date.now() - new Date(mlStatus.lastTickAt).getTime()) / 1000) : null;
+                            const Card = ({ label, children, tone }) => (
+                                <div className={`rounded-xl border p-3 ${tone || 'border-line bg-slate-900/40'}`}>
+                                    <div className="text-3xs uppercase tracking-wide text-fg-5 mb-1">{label}</div>
+                                    {children}
+                                </div>
+                            );
                             return (
-                                <div className="flex flex-wrap items-center gap-2 text-2xs mb-3" data-testid="deploy-filters">
-                                    <select value={depFilter} onChange={e => setDepFilter(e.target.value)} className={sel} aria-label="Filter deployments by book">
-                                        <option value="all">All books</option><option value="LIVE">LIVE</option><option value="PAPER">PAPER</option><option value="open">Open only</option>
-                                    </select>
-                                    <select value={depType} onChange={e => setDepType(e.target.value)} className={sel} aria-label="Filter deployments by structure">
-                                        <option value="all">All structures</option>
-                                        {depFilterOpts.types.map(t => <option key={t.key} value={t.key}>{t.label} ({t.n})</option>)}
-                                        {missing(depType, depFilterOpts.types.map(t => t.key))}
-                                    </select>
-                                    <select value={depMarket} onChange={e => setDepMarket(e.target.value)} className={sel} aria-label="Filter deployments by market">
-                                        <option value="all">All markets</option>
-                                        <optgroup label="Market">
-                                            {depFilterOpts.marketGroups.map(g => <option key={g.key} value={g.key}>{g.label} ({g.n})</option>)}
-                                        </optgroup>
-                                        {depFilterOpts.underlyings.map(g => (
-                                            <optgroup key={g.group} label={g.label}>
-                                                {g.items.map(i => <option key={i.key} value={i.key}>{i.label} ({i.n})</option>)}
-                                            </optgroup>
-                                        ))}
-                                        {missing(depMarket, [...depFilterOpts.marketGroups.map(g => g.key), ...depFilterOpts.underlyings.flatMap(g => g.items.map(i => i.key))])}
-                                    </select>
-                                    <select value={depCons} onChange={e => setDepCons(e.target.value)} className={sel} aria-label="Filter deployments by consistency"
-                                        title="Consistency 0–100 on the deployment's own booked trades (the Results → Strategies number): the share of profitable months × how straight its equity line is. Under 10 trades it is not scored. The Auto tier is the backtest's steadiness verdict its saved strategy was deployed with.">
-                                        <option value="all">Any consistency</option>
-                                        <optgroup label="On its own trades">
-                                            {depFilterOpts.consistency.filter(o => o.on === 'own').map(o => <option key={o.key} value={o.key}>{o.label} ({o.n})</option>)}
-                                        </optgroup>
-                                        {depFilterOpts.consistency.some(o => o.on === 'tier') && (
-                                            <optgroup label="Auto steadiness (backtest)">
-                                                {depFilterOpts.consistency.filter(o => o.on === 'tier').map(o => <option key={o.key} value={o.key}>{o.label} ({o.n})</option>)}
-                                            </optgroup>
+                                <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 mb-4">
+                                    <Card label={<>Combined P&L (all books) <DocLink to="multi-leg#deploy-summary" /></>} tone={combined < 0 ? 'border-rose-800/50 bg-rose-950/10' : 'border-emerald-800/50 bg-emerald-950/10'}>
+                                        <div className={`text-xl font-mono font-bold ${combined < 0 ? 'text-danger' : 'text-success'}`}>₹{fmt(combined)}</div>
+                                        <div className="text-3xs text-fg-5">Realized ₹{fmt(realized)} · Open {open >= 0 ? '+' : ''}₹{fmt(open)}</div>
+                                    </Card>
+                                    <Card label="Structures closed today">
+                                        <div className="text-xl font-mono font-bold text-fg-2">{mlStatus.tradesToday || 0}</div>
+                                        <div className="text-3xs text-fg-5" title="Deployments that have used their one-per-day entry slot (including a structure carried in from a prior day).">{mlStatus.entriesUsed || 0}/{mlStatus.active || 0} used today’s entry slot</div>
+                                    </Card>
+                                    <Card label="Daily Loss Used" tone={lossPct >= 80 ? 'border-rose-800/50 bg-rose-950/10' : undefined}>
+                                        {cap > 0 ? (
+                                            <>
+                                                <div className={`text-xl font-mono font-bold ${lossPct >= 80 ? 'text-danger' : 'text-fg-2'}`}>{lossPct}%</div>
+                                                <div className="text-3xs text-fg-5">of ₹{fmt(cap)} cap (per book)</div>
+                                            </>
+                                        ) : (
+                                            <><div className="text-sm font-mono text-fg-4">no cap set</div><div className="text-3xs text-fg-5">MULTILEG_DAILY_LOSS_LIMIT</div></>
                                         )}
-                                        {missing(depCons, depFilterOpts.consistency.map(o => o.key))}
-                                    </select>
-                                    <select value={depSort} onChange={e => setDepSort(e.target.value)} className={sel} aria-label="Sort deployments">
-                                        {DEPLOY_SORTS.map(s => <option key={s.k} value={s.k}>{s.label}</option>)}
-                                    </select>
-                                    {nFilters > 0 && (
-                                        <button type="button" onClick={clearDepFilters} className="px-2 py-1 rounded border border-line-2 text-fg-3 hover:text-fg" data-testid="deploy-filters-clear">
-                                            Clear {nFilters} filter{nFilters === 1 ? '' : 's'} · {(mlDeps.deployments || []).length - visibleDeps.length} hidden
-                                        </button>
-                                    )}
-                                    {depScores.error
-                                        ? <span className="text-warning" data-testid="deploy-scores-error">Consistency could not be read: {depScores.error}. Consistency filters and sorts treat every card as unmeasured.</span>
-                                        : !depScores.rows && <span className="text-fg-5">reading consistency…</span>}
+                                    </Card>
+                                    <Card label="Engine Status" tone={engState === 'HALTED' ? 'border-rose-800/50 bg-rose-950/10' : undefined}>
+                                        <div className={`text-lg font-bold ${engState === 'RUNNING' ? 'text-success' : engState === 'HALTED' ? 'text-danger' : 'text-fg-4'}`}>{engState}</div>
+                                        <div className="text-3xs text-fg-5 truncate" title={brk.map(([k, v]) => `${k} × ${v}`).join(' · ')}>
+                                            {mlStatus.openStructures || 0} open{brk.length ? ' · ' + brk.map(([k, v]) => `${k} × ${v}`).join(' · ') : ''}
+                                            {tickAgeS != null && tickAgeS > 30 ? ` · ⚠ loop ${tickAgeS}s ago` : ''}
+                                        </div>
+                                    </Card>
                                 </div>
                             );
                         })()}
-                        {mlDeps.deployments.length === 0 ? (
-                            <div className="text-xs text-fg-5 py-4 text-center">No structure runners yet — deploy a saved strategy above (Paper first, always).</div>
-                        ) : visibleDeps.length === 0 ? (
-                            <div className="text-xs text-fg-5 py-4 text-center">No deployments match these filters ({(mlDeps.deployments || []).length} hidden). <button type="button" onClick={clearDepFilters} className="underline hover:text-fg">Clear filters</button></div>
-                        ) : (
-                            <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
-                                {visibleDeps.map(d => {
-                                    const st = d.position?.state || 'IDLE';
-                                    const open = ['OPEN', 'ENTERING', 'EXITING'].includes(st);
-                                    const pos = d.position || {};
-                                    const P = d.params || {};
-                                    // expiry + DTE from the structure's legs
-                                    const expiry = pos.legs?.map(l => l.expiry).filter(Boolean).sort()[0] || null;
-                                    const dte = expiry ? Math.round((new Date(expiry + 'T15:30:00+05:30') - Date.now()) / 86400e3) : null;
-                                    // the TEMPLATE decides whether square_off is an exit rule at all
-                                    const depTpl = templates.find(t => t.key === d.template) || null;
-                                    // what the engine is managing this structure TO (its exit config)
-                                    const exitBits = [];
-                                    if (P.tp_pct_credit) exitBits.push(`TP ${P.tp_pct_credit}% credit`);
-                                    if (P.tp_pct_max_profit) exitBits.push(`TP ${P.tp_pct_max_profit}% maxP`);
-                                    if (P.sl_x_credit) exitBits.push(`SL ${P.sl_x_credit}×`);
-                                    if (P.sl_pct_debit) exitBits.push(`SL ${P.sl_pct_debit}%`);
-                                    if (P.leg_sl_x) exitBits.push(`legSL ${P.leg_sl_x}×`);
-                                    if (P.dte_exit != null) exitBits.push(`DTE≤${P.dte_exit}`);
-                                    if (P.hold_days > 0) exitBits.push(`hold ≤${P.hold_days}d`);
-                                    if (P.tp_x_debit) exitBits.push(`TP ${P.tp_x_debit}× debit`);
-                                    if (P.use_signal_exit) exitBits.push('early-exit');
-                                    if (P.square_off) exitBits.push(depTpl && !depTpl.intraday ? `sq-off ${P.square_off} (entry window only)` : `sq-off ${P.square_off}`);
-                                    // the "if nothing moves" close date — knowable at entry, so show it
-                                    const proj = open ? projectExit(pos, P, expiry, { intraday: !!depTpl?.intraday, exchange: sessionExchangeOf(d.symbol) }) : null;
-                                    const heldSessions = open ? sessionsBetween(new Date(pos.entryAt).getTime(), Date.now()) : null;
-                                    // per-unit → ₹ multiplier = lotSize×lots. Prefer the engine's own
-                                    // ratio (lastMtmRupees/lastMtm), which is correct even after a broker
-                                    // lot-correction/partial-fill; fall back to leg.qty/ratio.
-                                    const unitToRupee = (pos.lastMtm && pos.lastMtmRupees) ? (pos.lastMtmRupees / pos.lastMtm)
-                                        : (pos.legs?.length ? Number(pos.legs[0].qty) / (pos.legs[0].ratio || 1) : null);
-                                    // computed exit PRICE LEVELS (₹ MTM thresholds the engine acts on —
-                                    // mirrors exits.js _monitor tpHit/slHit exactly, incl. tp_x_debit)
-                                    const isCredit = pos.origCredit > 0;
-                                    let tpUnit = null, slUnit = null;
-                                    if (pos.origCredit != null) {
-                                        if (isCredit) {
-                                            if (P.tp_pct_credit) tpUnit = pos.origCredit * P.tp_pct_credit / 100;
-                                            if (P.sl_x_credit) slUnit = -pos.origCredit * (P.sl_x_credit - 1);
-                                        } else {
-                                            if (P.tp_pct_max_profit && Number.isFinite(pos.maxProfit) && pos.maxProfit > 0) tpUnit = pos.maxProfit * P.tp_pct_max_profit / 100;
-                                            else if (P.tp_x_debit) tpUnit = Math.abs(pos.origCredit) * P.tp_x_debit;
-                                            if (P.sl_pct_debit) slUnit = -Math.abs(pos.origCredit) * P.sl_pct_debit / 100;
-                                        }
-                                    }
-                                    const rup = (u) => (u != null && unitToRupee) ? `₹${fmt(u * unitToRupee)}` : (u != null ? `₹${fmt(u, 1)}/u` : '—');
-                                    const detailOpen = depDetail === d._id;
-                                    const chartOpen = depChart === d._id;
-                                    const activityOpen = depActivity === d._id;
-                                    const act = (activityOpen && activityData && activityData.id === d._id && activityData.data && !activityData.data.error) ? activityData.data : null;
-                                    const actSeries = act ? [...(act.points || []), ...(act.openPoint ? [act.openPoint] : [])] : [];
-                                    const curve = (chartOpen && open) ? payoffCurve(pos, unitToRupee) : null;
-                                    const curSpot = pos.lastSpot || pos.entrySpot || null;
-                                    // backend risk-graph (expiry + live T+0 curves); client curve is the instant fallback
-                                    const pg = (chartOpen && depPayoff && depPayoff.id === d._id && depPayoff.data && !depPayoff.data.error && !depPayoff.data.empty) ? depPayoff.data : null;
-                                    const chartData = pg ? pg.curve : (curve ? curve.points.map(p => ({ spot: p.spot, expiry: p.pnl })) : []);
-                                    const chartBEs = pg ? pg.breakevens : (curve ? curve.breakevens : []);
-                                    const chartStrikes = pg ? pg.strikes : [...new Set((pos.legs || []).map(l => l.strike).filter(Boolean))];
-                                    const chartSpot = pg ? pg.spot : curSpot;
-                                    const chartNowPnl = pg ? pg.currentMtm : (pos.lastMtmRupees ?? null);
-                                    // Use curveMaxProfit, NOT maxProfit. The plotted expiry curve
-                                    // starts from pos.realizedLegPnl (server.js: `let expU = realized`),
-                                    // so on a structure with a leg already stopped out it INCLUDES that
-                                    // realized loss — while pg.maxProfit comes from payoff.analyze()
-                                    // over the still-open legs and does not. Reading maxProfit made the
-                                    // caption contradict the curve directly above it (₹5,636 printed
-                                    // over a curve topping out at ₹4,518).
-                                    const chartMaxP = pg ? (pg.curveMaxProfit ?? pg.maxProfit) : (curve ? Math.max(...curve.points.map(p => p.pnl)) : null);
-                                    const chartNetPnl = pg && pg.currentMtmNet != null ? pg.currentMtmNet : (pos.lastMtmNetRupees ?? null);
-                                    const chartCharges = pg && pg.currentMtmCharges != null ? pg.currentMtmCharges : null;
-                                    // TRUE tail, not the plot window. `pg.maxLoss` is now the
-                                    // analyzer's verdict and is NULL when the tail is undefined —
-                                    // an uncovered short must never render a comforting finite
-                                    // number (a narrow window could even make it positive).
-                                    const chartUnbounded = pg ? !!pg.unbounded : (pos.legs || []).some(l => l.action === 'SELL')
-                                        && !(pos.legs || []).some(b2 => b2.action === 'BUY' && b2.type === (pos.legs || []).find(x => x.action === 'SELL')?.type);
-                                    const chartMaxL = pg ? pg.maxLoss : (curve ? Math.min(...curve.points.map(p => p.pnl)) : null);
-                                    const tpRupee = (tpUnit != null && unitToRupee) ? Math.round(tpUnit * unitToRupee) : null;
-                                    const slRupee = (slUnit != null && unitToRupee) ? Math.round(slUnit * unitToRupee) : null;
-                                    // Y-DOMAIN — driven by the CURVES ACTUALLY PLOTTED, not by
-                                    // theoretical extremes.
-                                    //
-                                    // Framing it on max-profit and the stop level looks reasonable and
-                                    // is wrong: those are often unreachable inside the plotted spot
-                                    // window. A FINNIFTY strangle plotted between its break-evens spans
-                                    // +Rs753..+Rs45,507 and never goes negative, yet its SL sits at
-                                    // -Rs45,507 — including that level stretched the axis to +-68k and
-                                    // squeezed the live P&L of Rs832 into 0.6% of the height.
-                                    //
-                                    // So: fit the curve, then admit TP/SL only if they land near it.
-                                    // A level that is off-scale is reported in the footer instead of
-                                    // silently flattening the thing you came to look at.
-                                    const chartYDomain = (() => {
-                                        const vals = [];
-                                        for (const p of (chartData || [])) {
-                                            for (const k of ['expiry', 'now', 'tPlus', 'whatif']) {
-                                                const v = Number(p?.[k]);
-                                                if (Number.isFinite(v)) vals.push(v);
+
+                        <Panel className="mb-4" icon={Rocket} iconClassName="text-warning" storageKey="fold:multi-leg|deployments" docs="multi-leg#deploy-toolbar"
+                            title={<>Deployments ({visibleDeps.length}{visibleDeps.length !== (mlDeps.deployments || []).length ? `/${(mlDeps.deployments || []).length}` : ''})</>}
+                            right={<div className="flex flex-wrap items-center gap-2 text-2xs">
+                                    {/* freshness / connection */}
+                                    <span data-testid="deploy-freshness" className={`flex items-center gap-1 ${!lastPoll.ok ? 'text-danger' : 'text-fg-5'}`}
+                                        title={streaming ? 'Live: marks every second and each change as it happens, pushed by the server (checked against a full read every minute)' : 'Live stream not connected: refreshing every 5 s'}>
+                                        <span className={`w-1.5 h-1.5 rounded-full ${!lastPoll.ok ? 'bg-red-500' : 'bg-emerald-500 animate-pulse'}`} />
+                                        {streaming ? 'live · ' : ''}{lastPoll.at ? `updated ${istTime(lastPoll.at)}` : '…'}{!lastPoll.ok ? ' (offline)' : ''}
+                                    </span>
+                                    <button onClick={() => bulkAction('stop-all')} disabled={pending.bulk} className="px-2 py-1 rounded border border-amber-700/50 bg-amber-900/20 text-warning hover:bg-amber-900/40 disabled:opacity-40">Stop all</button>
+                                    <button onClick={() => bulkAction('close-all')} disabled={pending.bulk} className="px-2 py-1 rounded border border-red-700/50 bg-red-900/25 text-danger hover:bg-red-900/45 disabled:opacity-40">Close all</button>
+                                </div>}>
+                            {mlStatus && (
+                                <div className="flex flex-wrap gap-3 text-2xs font-mono mb-3 px-2 py-1.5 rounded border border-line-0 bg-slate-900/40"
+                                    title="Whole-book exposure vs engine limits. Greeks: Δ ₹/spot-pt · V ₹/IV-pt · Θ ₹/day. Short vega is what the vega cap gates on.">
+                                    <span className="text-fg-4">book:</span>
+                                    <span className={mlStatus.openMtmRupees < 0 ? 'text-danger' : 'text-success'}>MTM ₹{fmt(mlStatus.openMtmRupees)}</span>
+                                    <span className="text-fg-3">margin ₹{fmt(mlStatus.openMarginRupees)}{mlStatus.limits?.maxMargin > 0 ? `/${fmt(mlStatus.limits.maxMargin)}` : ''}</span>
+                                    <span className="text-fg-3">short-prem ₹{fmt(mlStatus.openShortPremiumRupees)}</span>
+                                    <span className={mlStatus.openShortVegaRupees > 0 ? 'text-warning' : 'text-fg-5'}>short-vega ₹{fmt(mlStatus.openShortVegaRupees)}/IVpt{mlStatus.limits?.maxVega > 0 ? `/${fmt(mlStatus.limits.maxVega)}` : ''}</span>
+                                    {mlStatus.bookGreeks && (mlStatus.bookGreeks.delta !== 0 || mlStatus.bookGreeks.vega !== 0) && (
+                                        <span className="text-sky-300">Δ₹{fmt(mlStatus.bookGreeks.delta, 1)} V₹{fmt(mlStatus.bookGreeks.vega, 1)} Θ₹{fmt(mlStatus.bookGreeks.theta, 1)}</span>
+                                    )}
+                                    <span className="text-fg-5">LIVE day ₹{fmt(mlStatus.dayPnl?.LIVE)} · PAPER day ₹{fmt(mlStatus.dayPnl?.PAPER)}</span>
+                                </div>
+                            )}
+                            {mlDeps.deployments.length > 0 && (() => {
+                                const sel = 'bg-slate-800 border border-line rounded p-1 text-fg-3 max-w-[15rem]';
+                                // a remembered choice the current list no longer has still shows as chosen (at 0), never as another option
+                                const missing = (v, known) => (v !== 'all' && !known.includes(v) ? <option value={v}>{v.replace(/^u:/, '')} (0)</option> : null);
+                                const nFilters = activeDeployFilterCount(depFilters);
+                                return (
+                                    <div className="flex flex-wrap items-center gap-2 text-2xs mb-3" data-testid="deploy-filters">
+                                        <select value={depFilter} onChange={e => setDepFilter(e.target.value)} className={sel} aria-label="Filter deployments by book">
+                                            <option value="all">All books</option><option value="LIVE">LIVE</option><option value="PAPER">PAPER</option><option value="open">Open only</option>
+                                        </select>
+                                        <select value={depType} onChange={e => setDepType(e.target.value)} className={sel} aria-label="Filter deployments by structure">
+                                            <option value="all">All structures</option>
+                                            {depFilterOpts.types.map(t => <option key={t.key} value={t.key}>{t.label} ({t.n})</option>)}
+                                            {missing(depType, depFilterOpts.types.map(t => t.key))}
+                                        </select>
+                                        <select value={depMarket} onChange={e => setDepMarket(e.target.value)} className={sel} aria-label="Filter deployments by market">
+                                            <option value="all">All markets</option>
+                                            <optgroup label="Market">
+                                                {depFilterOpts.marketGroups.map(g => <option key={g.key} value={g.key}>{g.label} ({g.n})</option>)}
+                                            </optgroup>
+                                            {depFilterOpts.underlyings.map(g => (
+                                                <optgroup key={g.group} label={g.label}>
+                                                    {g.items.map(i => <option key={i.key} value={i.key}>{i.label} ({i.n})</option>)}
+                                                </optgroup>
+                                            ))}
+                                            {missing(depMarket, [...depFilterOpts.marketGroups.map(g => g.key), ...depFilterOpts.underlyings.flatMap(g => g.items.map(i => i.key))])}
+                                        </select>
+                                        <select value={depCons} onChange={e => setDepCons(e.target.value)} className={sel} aria-label="Filter deployments by consistency"
+                                            title="Consistency 0–100 on the deployment's own booked trades (the Results → Strategies number): the share of profitable months × how straight its equity line is. Under 10 trades it is not scored. The Auto tier is the backtest's steadiness verdict its saved strategy was deployed with.">
+                                            <option value="all">Any consistency</option>
+                                            <optgroup label="On its own trades">
+                                                {depFilterOpts.consistency.filter(o => o.on === 'own').map(o => <option key={o.key} value={o.key}>{o.label} ({o.n})</option>)}
+                                            </optgroup>
+                                            {depFilterOpts.consistency.some(o => o.on === 'tier') && (
+                                                <optgroup label="Auto steadiness (backtest)">
+                                                    {depFilterOpts.consistency.filter(o => o.on === 'tier').map(o => <option key={o.key} value={o.key}>{o.label} ({o.n})</option>)}
+                                                </optgroup>
+                                            )}
+                                            {missing(depCons, depFilterOpts.consistency.map(o => o.key))}
+                                        </select>
+                                        <select value={depSort} onChange={e => setDepSort(e.target.value)} className={sel} aria-label="Sort deployments">
+                                            {DEPLOY_SORTS.map(s => <option key={s.k} value={s.k}>{s.label}</option>)}
+                                        </select>
+                                        {nFilters > 0 && (
+                                            <button type="button" onClick={clearDepFilters} className="px-2 py-1 rounded border border-line-2 text-fg-3 hover:text-fg" data-testid="deploy-filters-clear">
+                                                Clear {nFilters} filter{nFilters === 1 ? '' : 's'} · {(mlDeps.deployments || []).length - visibleDeps.length} hidden
+                                            </button>
+                                        )}
+                                        {depScores.error
+                                            ? <span className="text-warning" data-testid="deploy-scores-error">Consistency could not be read: {depScores.error}. Consistency filters and sorts treat every card as unmeasured.</span>
+                                            : !depScores.rows && <span className="text-fg-5">reading consistency…</span>}
+                                    </div>
+                                );
+                            })()}
+                            {mlDeps.source === 'database' && mlDeps.deployments.length > 0 && (
+                                <div className="text-2xs text-fg-4 mb-2" data-testid="deploy-from-database">
+                                    The trading engine is off on this server, so these cards are read from the database: prices do not move, and buttons that act on the engine (start, stop, close) do nothing here.
+                                </div>
+                            )}
+                            {mlDeps.deployments.length === 0 ? (
+                                <div className="text-xs text-fg-5 py-4 text-center">No structure runners yet — deploy a saved strategy from{' '}
+                                    <button type="button" onClick={() => setDeployView('start')} className="underline text-fg-3 hover:text-fg">Start a strategy</button> (PAPER first, always).</div>
+                            ) : visibleDeps.length === 0 ? (
+                                <div className="text-xs text-fg-5 py-4 text-center">No deployments match these filters ({(mlDeps.deployments || []).length} hidden). <button type="button" onClick={clearDepFilters} className="underline hover:text-fg">Clear filters</button></div>
+                            ) : (
+                                <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+                                    {visibleDeps.map(d => {
+                                        const st = d.position?.state || 'IDLE';
+                                        const open = ['OPEN', 'ENTERING', 'EXITING'].includes(st);
+                                        const pos = d.position || {};
+                                        const P = d.params || {};
+                                        // expiry + DTE from the structure's legs
+                                        const expiry = pos.legs?.map(l => l.expiry).filter(Boolean).sort()[0] || null;
+                                        const dte = expiry ? Math.round((new Date(expiry + 'T15:30:00+05:30') - Date.now()) / 86400e3) : null;
+                                        // the TEMPLATE decides whether square_off is an exit rule at all
+                                        const depTpl = templates.find(t => t.key === d.template) || null;
+                                        // what the engine is managing this structure TO (its exit config)
+                                        const exitBits = [];
+                                        if (P.tp_pct_credit) exitBits.push(`TP ${P.tp_pct_credit}% credit`);
+                                        if (P.tp_pct_max_profit) exitBits.push(`TP ${P.tp_pct_max_profit}% maxP`);
+                                        if (P.sl_x_credit) exitBits.push(`SL ${P.sl_x_credit}×`);
+                                        if (P.sl_pct_debit) exitBits.push(`SL ${P.sl_pct_debit}%`);
+                                        if (P.leg_sl_x) exitBits.push(`legSL ${P.leg_sl_x}×`);
+                                        // the wait a stop only the bid shows must stand (book_stop_hold_s): the deployment's or the default
+                                        if (P.leg_sl_x || P.sl_x_credit || P.max_loss_rupees) exitBits.push(stopWaitText(P));
+                                        if (P.dte_exit != null) exitBits.push(`DTE≤${P.dte_exit}`);
+                                        if (P.hold_days > 0) exitBits.push(`hold ≤${P.hold_days}d`);
+                                        if (P.tp_x_debit) exitBits.push(`TP ${P.tp_x_debit}× debit`);
+                                        if (P.use_signal_exit) exitBits.push('early-exit');
+                                        if (P.square_off) exitBits.push(depTpl && !depTpl.intraday ? `sq-off ${P.square_off} (entry window only)` : `sq-off ${P.square_off}`);
+                                        // the "if nothing moves" close date — knowable at entry, so show it
+                                        const proj = open ? projectExit(pos, P, expiry, { intraday: !!depTpl?.intraday, exchange: sessionExchangeOf(d.symbol) }) : null;
+                                        const heldSessions = open ? sessionsBetween(new Date(pos.entryAt).getTime(), Date.now()) : null;
+                                        // per-unit → ₹ multiplier = lotSize×lots. Prefer the engine's own
+                                        // ratio (lastMtmRupees/lastMtm), which is correct even after a broker
+                                        // lot-correction/partial-fill; fall back to leg.qty/ratio.
+                                        const unitToRupee = (pos.lastMtm && pos.lastMtmRupees) ? (pos.lastMtmRupees / pos.lastMtm)
+                                            : (pos.legs?.length ? Number(pos.legs[0].qty) / (pos.legs[0].ratio || 1) : null);
+                                        // computed exit PRICE LEVELS (₹ MTM thresholds the engine acts on —
+                                        // mirrors exits.js _monitor tpHit/slHit exactly, incl. tp_x_debit)
+                                        const isCredit = pos.origCredit > 0;
+                                        let tpUnit = null, slUnit = null;
+                                        if (pos.origCredit != null) {
+                                            if (isCredit) {
+                                                if (P.tp_pct_credit) tpUnit = pos.origCredit * P.tp_pct_credit / 100;
+                                                if (P.sl_x_credit) slUnit = -pos.origCredit * (P.sl_x_credit - 1);
+                                            } else {
+                                                if (P.tp_pct_max_profit && Number.isFinite(pos.maxProfit) && pos.maxProfit > 0) tpUnit = pos.maxProfit * P.tp_pct_max_profit / 100;
+                                                else if (P.tp_x_debit) tpUnit = Math.abs(pos.origCredit) * P.tp_x_debit;
+                                                if (P.sl_pct_debit) slUnit = -Math.abs(pos.origCredit) * P.sl_pct_debit / 100;
                                             }
                                         }
-                                        [chartNowPnl, chartNetPnl].forEach(v => { if (Number.isFinite(v)) vals.push(v); });
-                                        if (vals.length < 2) return ['auto', 'auto'];
-                                        let lo = Math.min(0, ...vals), hi = Math.max(0, ...vals);
-                                        const span = Math.max(hi - lo, 1);
-                                        // a TP/SL within half a span of the curve is worth showing to scale
-                                        [tpRupee, slRupee].forEach(v => {
-                                            if (!Number.isFinite(v)) return;
-                                            if (v > lo - span * 0.5 && v < hi + span * 0.5) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
-                                        });
-                                        const pad = Math.max((hi - lo) * 0.12, 200);
-                                        return [Math.round(lo - pad), Math.round(hi + pad)];
-                                    })();
-                                    // levels that could not be shown to scale — named in the footer
-                                    const offScale = [
-                                        Number.isFinite(tpRupee) && (tpRupee < chartYDomain[0] || tpRupee > chartYDomain[1]) ? `TP ₹${fmt(tpRupee)}` : null,
-                                        Number.isFinite(slRupee) && (slRupee < chartYDomain[0] || slRupee > chartYDomain[1]) ? `SL ₹${fmt(slRupee)}` : null,
-                                    ].filter(Boolean);
-                                    const mtmHist = mlDeps.mtmHistory?.[d._id] || null;    // intraday sparkline
-                                    const feed = d._feed || null;                          // signal-feed health (IDLE deployments)
-                                    const isLive = d.trade_mode === 'LIVE';
-                                    const busy = Object.keys(pending).some(k => k.endsWith(`:${d._id}`));
-                                    // MTM is only live during market hours; flag a stale mark so an
-                                    // after-hours frozen number isn't read as a live P&L.
-                                    const mtmAgeMs = pos.lastMtmAt ? Date.now() - new Date(pos.lastMtmAt).getTime() : null;
-                                    const mtmStale = open && mtmAgeMs != null && mtmAgeMs > 3 * 60000;
-                                    // A STALE mark must never headline while a FRESH one exists lower on
-                                    // the same card. Observed live: the tile showed net −₹64 from 15:15
-                                    // yesterday (8.6h old) while the reconciliation panel three rows down
-                                    // showed the true current net +₹161 — two authoritative-looking numbers
-                                    // ₹224 apart. Prefer the freshly-marked value when we have one.
-                                    const freshRecon = (depRecon?.id === d._id && depRecon.data && !depRecon.data.error && depRecon.data.netRupees != null) ? depRecon.data : null;
-                                    // NOT a freshness signal. The payoff endpoint returns
-                                    // `currentMtm: pos.lastMtmRupees` — literally the same stored
-                                    // number the tile already shows; live quotes there drive only the
-                                    // curve SHAPE and spot, and the T+0 level is anchored to
-                                    // pos.lastMtm. Treating its presence as "live" relabelled an
-                                    // 8-hour-stale mark green the moment the chart was opened, and
-                                    // because the endpoint's own `stale` flag uses the SAME 3-minute
-                                    // threshold as mtmStale, the contradiction was guaranteed rather
-                                    // than occasional. Only a genuine recompute (freshRecon) counts.
-                                    const shownNet = freshRecon ? freshRecon.netRupees : pos.lastMtmNetRupees;
-                                    const shownGross = freshRecon ? freshRecon.grossRupees : pos.lastMtmRupees;
-                                    const shownChg = freshRecon ? freshRecon.chargesRupees : pos.lastMtmChargesEst;
-                                    // If a recon ran, the number ON SCREEN is that recompute, so it is
-                                    // fresh whatever the stored mark's age. Otherwise we are showing
-                                    // pos.lastMtmNetRupees and its freshness IS the stored mark's age.
-                                    const shownIsFresh = freshRecon ? true : !mtmStale;
-                                    const ageTxt = mtmAgeMs == null ? '' : mtmAgeMs < 90 * 60000 ? `${Math.round(mtmAgeMs / 60000)}m old` : `${(mtmAgeMs / 3600000).toFixed(1)}h old`;
-                                    return (
-                                        <div key={d._id} className={`rounded-lg border p-3 relative ${isLive ? 'border-red-600 bg-red-950/20 ring-1 ring-red-800/40' : 'border-line bg-slate-900/40'} ${busy ? 'opacity-70' : ''}`}>
-                                            {isLive && <div className="absolute -top-2 left-3 text-5xs font-bold px-1.5 py-0.5 rounded bg-red-700 text-white tracking-wider">● REAL MONEY</div>}
-                                            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 mb-1">
-                                                <div className="min-w-0 break-words text-xs font-semibold text-fg-2 flex items-center gap-1.5">{d.name}{busy && <RefreshCw className="w-3 h-3 animate-spin text-fg-4" />}<DocLink to="multi-leg#deployment-card" /></div>
-                                                <div className="flex flex-wrap gap-1">
-                                                    <span className={`text-3xs px-1.5 py-0.5 rounded border ${d.trade_mode === 'LIVE' ? 'border-red-700 text-danger' : 'border-sky-700 text-sky-300'}`}>{d.trade_mode}</span>
-                                                    <span className={`text-3xs px-1.5 py-0.5 rounded border ${d.status === 'ACTIVE' ? 'border-emerald-700 text-success' : 'border-line-2 text-fg-4'}`}>{d.status}</span>
-                                                    <span className={`text-3xs px-1.5 py-0.5 rounded border ${open ? 'border-amber-600 text-warning' : 'border-line text-fg-5'}`}>{st}</span>
-                                                    {open && <button onClick={() => setDepChart(depChart === d._id ? null : d._id)}
-                                                        className={`text-3xs px-1.5 py-0.5 rounded border ${depChart === d._id ? 'border-sky-600 text-sky-300' : 'border-line-2 text-fg-4'} hover:text-fg`}
-                                                        title="Live payoff diagram — the spread's P&L-at-expiry curve with a 'you are here' marker at the current spot">📈 chart</button>}
-                                                    {(d.totals?.trades > 0 || open) && <button onClick={() => setDepActivity(depActivity === d._id ? null : d._id)}
-                                                        className={`text-3xs px-1.5 py-0.5 rounded border ${depActivity === d._id ? 'border-violet-600 text-violet-300' : 'border-line-2 text-fg-4'} hover:text-fg`}
-                                                        title="P&L activity — the cumulative equity curve of every booked trade, plus the live unrealized MTM of the current open structure">📊 activity</button>}
-                                                    {/* A LINK, not a button: it is navigation — middle-click opens it
-                                                        in a new tab, Back returns here, a refresh keeps the scope. */}
-                                                    <Link to={{ search: `?tab=results&deployment=${encodeURIComponent(String(d._id))}` }} onClick={scrollPageToTop}
-                                                        className="text-3xs px-1.5 py-0.5 rounded border border-line-2 text-fg-4 hover:text-fg"
-                                                        title={d.totals?.trades > 0
-                                                            ? `Open Results for ${d.name} only — every booked trade with its P&L, margin and legs, plus the breakdowns and curves`
-                                                            : `Open Results for ${d.name} only — nothing booked yet, so it fills in after the first exit`}>🧾 results</Link>
-                                                    <NewTabLink href={resultsHref(d._id)} label={d.name} />
-                                                    <button onClick={() => focusJournal(d._id)}
-                                                        className="text-3xs px-1.5 py-0.5 rounded border border-line-2 text-fg-4 hover:text-fg"
-                                                        title={`Engine journal for ${d.name} only — every event it raised (signals, skips, stand-downs, entries, exits), paged back to its first day`}>📜 journal</button>
-                                                    <button onClick={() => setDepDetail(detailOpen ? null : d._id)}
-                                                        className={`text-3xs px-1.5 py-0.5 rounded border ${detailOpen ? 'border-amber-600 text-warning' : 'border-line-2 text-fg-4'} hover:text-fg`}
-                                                        title="Full order detail — legs, prices, SL/TP levels, exit deadlines">{detailOpen ? '▲' : '▾'} details</button>
-                                                </div>
-                                            </div>
-                                            <div className="text-2xs text-fg-4 mb-1 flex flex-wrap items-center gap-x-1">
-                                                <span>{templates.find(t => t.key === d.template)?.name || d.template} · {shortSym(d.symbol)} ·{' '}</span>
-                                                {(() => {
-                                                    const L = cardLots(d);
-                                                    return (
-                                                        <button type="button" onClick={() => setLotsFor(d)}
-                                                            className={`text-3xs px-1.5 py-0.5 rounded border hover:text-fg ${L.capped ? 'border-amber-600 text-warning' : 'border-line-2 text-fg-3'}`}
-                                                            aria-label={`Lots for ${d.name}: ${L.text} — change`}
-                                                            title={L.title}>
-                                                            📦 {L.text}
-                                                        </button>
-                                                    );
-                                                })()}
-                                                {d.trade_mode === 'LIVE' && d.safetyStop && (
-                                                    <button type="button" onClick={() => setSafetyFor(d)}
-                                                        className={`ml-1 text-3xs px-1.5 py-0.5 rounded border hover:text-fg ${d.safetyStop.enabled ? 'border-line-2 text-fg-3' : 'border-amber-600 text-warning'}`}
-                                                        aria-label={`Fyers safety stop of ${d.name}: ${d.safetyStop.enabled ? 'on' : 'off'} — change`}
-                                                        title={`${safetyStateLine(d.safetyStop)} Click to change.`}>
-                                                        {safetyChipText(d.safetyStop)}
-                                                    </button>
-                                                )}
-                                                <span>{d.entry_mode === 'signal' ? ` · signal: ${d.signal_strategy}` : ' · time entry'}</span>
-                                                {depScores.rows && (() => {
-                                                    const row = depCtx.rowById.get(String(d._id)) || null;
-                                                    const c = consistencyOfRow(row);
-                                                    const tone = c.band === 'min60' ? 'border-emerald-700 text-success' : c.band === 'fair' ? 'border-line-2 text-fg-3' : c.band === 'below50' ? 'border-amber-700 text-warning' : 'border-line text-fg-5';
-                                                    return (
-                                                        <span data-testid="card-consistency" className={`ml-1 text-3xs px-1.5 py-0.5 rounded border ${tone}`}
-                                                            title={`Consistency 0–100 on this deployment's own booked trades, as Results → Strategies shows it: the share of profitable months (weeks under 120 days) × how straight the equity line is. Under 10 trades it is not scored.${row?.readiness ? `\nLive check: ${row.readiness.passed} of ${row.readiness.total} checks pass${row.readiness.failing?.length ? ` (failing: ${row.readiness.failing.join(', ')})` : ''}.` : ''}`}>
-                                                            {c.text}{row?.readiness && c.score != null ? ` · checks ${row.readiness.passed}/${row.readiness.total}` : ''}
-                                                        </span>
-                                                    );
-                                                })()}
-                                                {depCtx.tierById.get(String(d._id)) && (
-                                                    <span data-testid="card-auto-tier" className="ml-1 text-3xs px-1.5 py-0.5 rounded border border-sky-800 text-sky-300"
-                                                        title={{ A: 'Auto tier A: its backtest was profitable in rising, falling and flat markets, and out-of-sample.', B: 'Auto tier B: its backtest passed one steadiness check only.', C: 'Auto tier C: a tier-A strategy\'s settings on the mini contract; no optimizer ran on it.' }[depCtx.tierById.get(String(d._id))] || 'Auto steadiness tier'}>
-                                                        Auto tier {depCtx.tierById.get(String(d._id))}
-                                                    </span>
-                                                )}
-                                                {feed && d.entry_mode === 'signal' && !open && (
-                                                    <span className={`ml-1 ${feed.ok ? 'text-success' : 'text-warning'}`} title={`Feed: ${feed.note}${feed.bars != null ? ` · ${feed.bars} bars` : ''} · last check ${istTimeSec(feed.at)} IST`}>
-                                                        ● {feed.ok ? 'feed ok' : feed.note}
-                                                    </span>
-                                                )}
-                                            </div>
-                                            <div className="grid grid-cols-3 gap-1 text-2xs mb-2">
-                                                {/* NET is the headline number: gross premium difference flatters a
-                                                    multi-leg structure by the whole round-trip cost (~₹230 on a 4-leg
-                                                    index fly), which is often larger than the MTM itself. */}
-                                                <div title={mtmStale
-                                                    ? `Mark is STALE — last updated ${istTime(pos.lastMtmAt)} IST (market likely closed). Not a live P&L; option quotes are frozen at their last trade.`
-                                                    : `NET = what actually lands in the account if you close now: gross premium difference MINUS estimated round-trip charges (brokerage + STT + exchange + GST + stamp).\n\ngross ₹${fmt(pos.lastMtmRupees ?? 0)}  −  charges ₹${fmt(pos.lastMtmChargesEst ?? 0)}  =  net ₹${fmt(pos.lastMtmNetRupees ?? 0)}\n\nYour broker's unrealised P&L usually excludes charges — compare it to GROSS, and your ledger to NET.`}>
-                                                    {/* A STALE tile is not just old, it can be WRONG. The engine's
-                                                        final mark of the session is taken a second after the bell
-                                                        and can still carry pre-settlement prices (measured on prod:
-                                                        stamped 15:30:58, priced ~15:25, off by ₹179). Say so, and
-                                                        point at the one action that re-prices from the broker. */}
-                                                    <Tile help="mtm-net"
-                                                        title={shownIsFresh
-                                                            ? 'Re-priced from the broker just now.'
-                                                            : (mtmStale
-                                                                ? `Last marked ${ageTxt}. The market has been shut since, so this is the engine's final in-session mark — which can pre-date the closing prints. Open Details to re-price from the broker; that number is authoritative.`
-                                                                : 'Marked by the engine within the last few minutes.')}
-                                                        label={shownIsFresh ? 'MTM net (after charges)' : (mtmStale ? `⚠ MTM net · ${ageTxt}` : 'MTM net (after charges)')}
-                                                        value={shownNet != null
-                                                            ? `₹${fmt(shownNet)}`
-                                                            : (pos.lastMtm != null ? `₹${fmt(pos.lastMtmRupees ?? 0)} gross` : '—')}
-                                                        good={(shownIsFresh || !mtmStale) && shownNet > 0} bad={(shownIsFresh || !mtmStale) && shownNet < 0} />
-                                                    {!shownIsFresh && mtmStale && (
-                                                        <div className="text-4xs text-warning/80 mt-0.5">
-                                                            may pre-date the close — open Details to re-price
-                                                        </div>
-                                                    )}
-                                                    {shownNet != null && (
-                                                        <div className="text-4xs text-fg-5 mt-0.5 font-mono">
-                                                            gross ₹{fmt(shownGross)} · chg ₹{fmt(shownChg)}
-                                                            {/* emerald-400, not -600: 600 is a solid-bg/border shade and
-                                                                as ink it was already under 3:1 on the dark themes. */}
-                                                            {shownIsFresh ? <span className="text-success"> · live</span>
-                                                                          : <span className="text-warning"> · {ageTxt}</span>}
-                                                        </div>
-                                                    )}
-                                                </div>
-                                                <Tile label="Today" value={`₹${fmt(d.daily?.pnlToday)}`} good={d.daily?.pnlToday > 0} bad={d.daily?.pnlToday < 0} />
-                                                <Tile label={`Total (${d.totals?.trades || 0})`} value={`₹${fmt(d.totals?.netPnl)}`} good={d.totals?.netPnl > 0} bad={d.totals?.netPnl < 0} />
-                                            </div>
-                                            {open && mtmHist && mtmHist.length > 1 && (
-                                                <div className="flex items-center gap-2 mb-2 text-4xs text-fg-5" title="Intraday MTM path (₹) since the engine started tracking">
-                                                    <span>MTM today</span><Sparkline data={mtmHist} />
-                                                    <span className={pnlTone(mtmHist[mtmHist.length - 1].pnl)}>₹{fmt(mtmHist[mtmHist.length - 1].pnl)}</span>
-                                                </div>
-                                            )}
-                                            {open && d.position?.greeks && (
-                                                <div className="text-3xs font-mono mb-2 flex flex-wrap gap-x-3 gap-y-0.5"
-                                                    title="Live book greeks — Δ: ₹ per 1pt spot move · V: ₹ per 1 IV point · Θ: ₹ per day. IVP = vol percentile at entry.">
-                                                    <span className={d.position.greeks.delta < 0 ? 'text-danger' : 'text-success'}>Δ ₹{fmt(d.position.greeks.delta, 1)}/pt</span>
-                                                    <span className={d.position.greeks.vega < 0 ? 'text-warning' : 'text-sky-300'} title="Live vega of the legs still OPEN, per 1 IV point. A leg closed by its leg-SL drops out of this, so it can differ from vega@in — which is a frozen snapshot over ALL legs at entry.">V ₹{fmt(d.position.greeks.vega, 1)}/IVpt<span className="text-fg-5"> open</span></span>
-                                                    <span className={d.position.greeks.theta > 0 ? 'text-success' : 'text-danger'}>Θ ₹{fmt(d.position.greeks.theta, 1)}/day</span>
-                                                    {d.position.ivpAtEntry != null && <span className="text-fg-5">IVP@in {fmt(d.position.ivpAtEntry, 0)}</span>}
-                                                </div>
-                                            )}
-                                            {/* Live RISK GRAPH — expiry payoff + current T+0 MTM curve, every level marked */}
-                                            {chartOpen && chartData.length > 0 && (
-                                                <div className="mb-2 border-t border-line-0 pt-2">
-                                                    <div className="flex items-center justify-between text-3xs text-fg-4 mb-1 flex-wrap gap-x-3">
-                                                        <span className="flex items-center gap-2">
-                                                            <DocLink to="multi-leg#risk-graph" />
-                                                            <span className="text-success">━ expiry</span>
-                                                            {pg && <span className="text-sky-300">┅ now (T+0)</span>}
-                                                            {pg && <span className="text-violet-300/70">▨ ±1σ move</span>}
-                                                            <span className="text-sky-300 font-semibold">spot {fmt(chartSpot)}</span>
-                                                            <span className="text-fg-5">entry {fmt(pos.entrySpot)}</span>
-                                                            {pg && <span className="text-fg-5">IV {pg.ivAvgPct}% · {pg.dte}DTE</span>}
-                                                            {pg && pg.pop != null && <span className={pg.pop >= 50 ? 'text-success' : 'text-warning'} title="Probability of finishing profitable (lognormal, from IV)">POP {pg.pop}%</span>}
-                                                        </span>
-                                                        <span title="break-even spot levels">BE {chartBEs.length ? chartBEs.map(b => fmt(b)).join(' / ') : '—'}</span>
+                                        const rup = (u) => (u != null && unitToRupee) ? `₹${fmt(u * unitToRupee)}` : (u != null ? `₹${fmt(u, 1)}/u` : '—');
+                                        const detailOpen = depDetail === d._id;
+                                        const chartOpen = depChart === d._id;
+                                        const activityOpen = depActivity === d._id;
+                                        const act = (activityOpen && activityData && activityData.id === d._id && activityData.data && !activityData.data.error) ? activityData.data : null;
+                                        const actSeries = act ? [...(act.points || []), ...(act.openPoint ? [act.openPoint] : [])] : [];
+                                        const curve = (chartOpen && open) ? payoffCurve(pos, unitToRupee) : null;
+                                        const curSpot = pos.lastSpot || pos.entrySpot || null;
+                                        // backend risk-graph (expiry + live T+0 curves); client curve is the instant fallback
+                                        const pg = (chartOpen && depPayoff && depPayoff.id === d._id && depPayoff.data && !depPayoff.data.error && !depPayoff.data.empty) ? depPayoff.data : null;
+                                        const chartData = pg ? pg.curve : (curve ? curve.points.map(p => ({ spot: p.spot, expiry: p.pnl })) : []);
+                                        const chartBEs = pg ? pg.breakevens : (curve ? curve.breakevens : []);
+                                        const chartStrikes = pg ? pg.strikes : [...new Set((pos.legs || []).map(l => l.strike).filter(Boolean))];
+                                        const chartSpot = pg ? pg.spot : curSpot;
+                                        const chartNowPnl = pg ? pg.currentMtm : (pos.lastMtmRupees ?? null);
+                                        // Use curveMaxProfit, NOT maxProfit. The plotted expiry curve
+                                        // starts from pos.realizedLegPnl (server.js: `let expU = realized`),
+                                        // so on a structure with a leg already stopped out it INCLUDES that
+                                        // realized loss — while pg.maxProfit comes from payoff.analyze()
+                                        // over the still-open legs and does not. Reading maxProfit made the
+                                        // caption contradict the curve directly above it (₹5,636 printed
+                                        // over a curve topping out at ₹4,518).
+                                        const chartMaxP = pg ? (pg.curveMaxProfit ?? pg.maxProfit) : (curve ? Math.max(...curve.points.map(p => p.pnl)) : null);
+                                        const chartNetPnl = pg && pg.currentMtmNet != null ? pg.currentMtmNet : (pos.lastMtmNetRupees ?? null);
+                                        const chartCharges = pg && pg.currentMtmCharges != null ? pg.currentMtmCharges : null;
+                                        // TRUE tail, not the plot window. `pg.maxLoss` is now the
+                                        // analyzer's verdict and is NULL when the tail is undefined —
+                                        // an uncovered short must never render a comforting finite
+                                        // number (a narrow window could even make it positive).
+                                        const chartUnbounded = pg ? !!pg.unbounded : (pos.legs || []).some(l => l.action === 'SELL')
+                                            && !(pos.legs || []).some(b2 => b2.action === 'BUY' && b2.type === (pos.legs || []).find(x => x.action === 'SELL')?.type);
+                                        const chartMaxL = pg ? pg.maxLoss : (curve ? Math.min(...curve.points.map(p => p.pnl)) : null);
+                                        const tpRupee = (tpUnit != null && unitToRupee) ? Math.round(tpUnit * unitToRupee) : null;
+                                        const slRupee = (slUnit != null && unitToRupee) ? Math.round(slUnit * unitToRupee) : null;
+                                        // Y-DOMAIN — driven by the CURVES ACTUALLY PLOTTED, not by
+                                        // theoretical extremes.
+                                        //
+                                        // Framing it on max-profit and the stop level looks reasonable and
+                                        // is wrong: those are often unreachable inside the plotted spot
+                                        // window. A FINNIFTY strangle plotted between its break-evens spans
+                                        // +Rs753..+Rs45,507 and never goes negative, yet its SL sits at
+                                        // -Rs45,507 — including that level stretched the axis to +-68k and
+                                        // squeezed the live P&L of Rs832 into 0.6% of the height.
+                                        //
+                                        // So: fit the curve, then admit TP/SL only if they land near it.
+                                        // A level that is off-scale is reported in the footer instead of
+                                        // silently flattening the thing you came to look at.
+                                        const chartYDomain = (() => {
+                                            const vals = [];
+                                            for (const p of (chartData || [])) {
+                                                for (const k of ['expiry', 'now', 'tPlus', 'whatif']) {
+                                                    const v = Number(p?.[k]);
+                                                    if (Number.isFinite(v)) vals.push(v);
+                                                }
+                                            }
+                                            [chartNowPnl, chartNetPnl].forEach(v => { if (Number.isFinite(v)) vals.push(v); });
+                                            if (vals.length < 2) return ['auto', 'auto'];
+                                            let lo = Math.min(0, ...vals), hi = Math.max(0, ...vals);
+                                            const span = Math.max(hi - lo, 1);
+                                            // a TP/SL within half a span of the curve is worth showing to scale
+                                            [tpRupee, slRupee].forEach(v => {
+                                                if (!Number.isFinite(v)) return;
+                                                if (v > lo - span * 0.5 && v < hi + span * 0.5) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+                                            });
+                                            const pad = Math.max((hi - lo) * 0.12, 200);
+                                            return [Math.round(lo - pad), Math.round(hi + pad)];
+                                        })();
+                                        // levels that could not be shown to scale — named in the footer
+                                        const offScale = [
+                                            Number.isFinite(tpRupee) && (tpRupee < chartYDomain[0] || tpRupee > chartYDomain[1]) ? `TP ₹${fmt(tpRupee)}` : null,
+                                            Number.isFinite(slRupee) && (slRupee < chartYDomain[0] || slRupee > chartYDomain[1]) ? `SL ₹${fmt(slRupee)}` : null,
+                                        ].filter(Boolean);
+                                        const mtmHist = mlDeps.mtmHistory?.[d._id] || null;    // intraday sparkline
+                                        const feed = d._feed || null;                          // signal-feed health (IDLE deployments)
+                                        const isLive = d.trade_mode === 'LIVE';
+                                        const busy = Object.keys(pending).some(k => k.endsWith(`:${d._id}`));
+                                        // MTM is only live during market hours; flag a stale mark so an
+                                        // after-hours frozen number isn't read as a live P&L.
+                                        const mtmAgeMs = pos.lastMtmAt ? Date.now() - new Date(pos.lastMtmAt).getTime() : null;
+                                        const mtmStale = open && mtmAgeMs != null && mtmAgeMs > 3 * 60000;
+                                        // A STALE mark must never headline while a FRESH one exists lower on
+                                        // the same card. Observed live: the tile showed net −₹64 from 15:15
+                                        // yesterday (8.6h old) while the reconciliation panel three rows down
+                                        // showed the true current net +₹161 — two authoritative-looking numbers
+                                        // ₹224 apart. Prefer the freshly-marked value when we have one.
+                                        const freshRecon = (depRecon?.id === d._id && depRecon.data && !depRecon.data.error && depRecon.data.netRupees != null) ? depRecon.data : null;
+                                        // NOT a freshness signal. The payoff endpoint returns
+                                        // `currentMtm: pos.lastMtmRupees` — literally the same stored
+                                        // number the tile already shows; live quotes there drive only the
+                                        // curve SHAPE and spot, and the T+0 level is anchored to
+                                        // pos.lastMtm. Treating its presence as "live" relabelled an
+                                        // 8-hour-stale mark green the moment the chart was opened, and
+                                        // because the endpoint's own `stale` flag uses the SAME 3-minute
+                                        // threshold as mtmStale, the contradiction was guaranteed rather
+                                        // than occasional. Only a genuine recompute (freshRecon) counts.
+                                        const shownNet = freshRecon ? freshRecon.netRupees : pos.lastMtmNetRupees;
+                                        const shownGross = freshRecon ? freshRecon.grossRupees : pos.lastMtmRupees;
+                                        const shownChg = freshRecon ? freshRecon.chargesRupees : pos.lastMtmChargesEst;
+                                        // If a recon ran, the number ON SCREEN is that recompute, so it is
+                                        // fresh whatever the stored mark's age. Otherwise we are showing
+                                        // pos.lastMtmNetRupees and its freshness IS the stored mark's age.
+                                        const shownIsFresh = freshRecon ? true : !mtmStale;
+                                        const ageTxt = mtmAgeMs == null ? '' : mtmAgeMs < 90 * 60000 ? `${Math.round(mtmAgeMs / 60000)}m old` : `${(mtmAgeMs / 3600000).toFixed(1)}h old`;
+                                        return (
+                                            <div key={d._id} className={`rounded-lg border p-3 relative ${isLive ? 'border-red-600 bg-red-950/20 ring-1 ring-red-800/40' : 'border-line bg-slate-900/40'} ${busy ? 'opacity-70' : ''}`}>
+                                                {isLive && <div className="absolute -top-2 left-3 text-5xs font-bold px-1.5 py-0.5 rounded bg-red-700 text-white tracking-wider">● REAL MONEY</div>}
+                                                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 mb-1">
+                                                    <div className="min-w-0 break-words text-xs font-semibold text-fg-2 flex items-center gap-1.5">{d.name}{busy && <RefreshCw className="w-3 h-3 animate-spin text-fg-4" />}<DocLink to="multi-leg#deployment-card" /></div>
+                                                    <div className="flex flex-wrap gap-1">
+                                                        <span className={`text-3xs px-1.5 py-0.5 rounded border ${d.trade_mode === 'LIVE' ? 'border-red-700 text-danger' : 'border-sky-700 text-sky-300'}`}>{d.trade_mode}</span>
+                                                        <span className={`text-3xs px-1.5 py-0.5 rounded border ${d.status === 'ACTIVE' ? 'border-emerald-700 text-success' : 'border-line-2 text-fg-4'}`}>{d.status}</span>
+                                                        <span className={`text-3xs px-1.5 py-0.5 rounded border ${open ? 'border-amber-600 text-warning' : 'border-line text-fg-5'}`}>{st}</span>
+                                                        {open && <button onClick={() => setDepChart(depChart === d._id ? null : d._id)}
+                                                            className={`text-3xs px-1.5 py-0.5 rounded border ${depChart === d._id ? 'border-sky-600 text-sky-300' : 'border-line-2 text-fg-4'} hover:text-fg`}
+                                                            title="Live payoff diagram — the spread's P&L-at-expiry curve with a 'you are here' marker at the current spot">📈 chart</button>}
+                                                        {(d.totals?.trades > 0 || open) && <button onClick={() => setDepActivity(depActivity === d._id ? null : d._id)}
+                                                            className={`text-3xs px-1.5 py-0.5 rounded border ${depActivity === d._id ? 'border-violet-600 text-violet-300' : 'border-line-2 text-fg-4'} hover:text-fg`}
+                                                            title="P&L activity — the cumulative equity curve of every booked trade, plus the live unrealized MTM of the current open structure">📊 activity</button>}
+                                                        {/* A LINK, not a button: it is navigation — middle-click opens it
+                                                            in a new tab, Back returns here, a refresh keeps the scope. */}
+                                                        <Link to={{ search: `?tab=results&deployment=${encodeURIComponent(String(d._id))}` }} onClick={scrollPageToTop}
+                                                            className="text-3xs px-1.5 py-0.5 rounded border border-line-2 text-fg-4 hover:text-fg"
+                                                            title={d.totals?.trades > 0
+                                                                ? `Open Results for ${d.name} only — every booked trade with its P&L, margin and legs, plus the breakdowns and curves`
+                                                                : `Open Results for ${d.name} only — nothing booked yet, so it fills in after the first exit`}>🧾 results</Link>
+                                                        <NewTabLink href={resultsHref(d._id)} label={d.name} />
+                                                        <button onClick={() => focusJournal(d._id)}
+                                                            className="text-3xs px-1.5 py-0.5 rounded border border-line-2 text-fg-4 hover:text-fg"
+                                                            title={`Engine journal for ${d.name} only — every event it raised (signals, skips, stand-downs, entries, exits), paged back to its first day`}>📜 journal</button>
+                                                        <button onClick={() => setDepDetail(detailOpen ? null : d._id)}
+                                                            className={`text-3xs px-1.5 py-0.5 rounded border ${detailOpen ? 'border-amber-600 text-warning' : 'border-line-2 text-fg-4'} hover:text-fg`}
+                                                            title="Full order detail — legs, prices, SL/TP levels, exit deadlines">{detailOpen ? '▲' : '▾'} details</button>
                                                     </div>
-                                                    <ZoomableChart data={chartData} height={230}>
-                                                        <LineChart margin={{ top: 8, right: 62, bottom: 2, left: 8 }}>
-                                                            <CartesianGrid strokeDasharray="3 3" stroke={ct.gridSoft} />
-                                                            {pg && pg.expectedMove > 0 && <ReferenceArea x1={pg.spot - pg.expectedMove} x2={pg.spot + pg.expectedMove} fill={ct.mark.region} fillOpacity={0.08} stroke={ct.mark.region} strokeOpacity={0.25} />}
-                                                            <XAxis dataKey="spot" type="number" domain={['dataMin', 'dataMax']} tick={{ fontSize: ct.type['4xs'], fill: ct.text.secondary }}
-                                                                ticks={[...new Set([...chartStrikes, ...(pos.entrySpot ? [Math.round(pos.entrySpot)] : []), ...(chartSpot ? [Math.round(chartSpot)] : [])])].sort((a, b) => a - b)} />
-                                                            <YAxis tick={{ fontSize: ct.type['4xs'], fill: ct.text.secondary }} width={54} domain={chartYDomain} allowDataOverflow tickFormatter={(v) => `₹${Math.round(v / 1000)}k`} />
-                                                            {/* Name every series explicitly: an `else 'P&L @ expiry'` fallback
-                                                                printed the next-open curve as a second "P&L @ expiry" row. */}
-                                                            <Tooltip contentStyle={ct.tooltipStyle({ fontSize: ct.type['2xs'] })} cursor={{ stroke: ct.mark.live, strokeDasharray: '3 3' }}
-                                                                formatter={(v, n) => [`₹${fmt(v)}`, n === 'now' ? 'P&L now' : n === 'next open' ? 'P&L @ next open' : n === 'expiry' ? 'P&L @ expiry' : n]}
-                                                                labelFormatter={(l) => {
-                                                                    // Distance from BOTH marked lines: from entry is how far the
-                                                                    // index has run since you got in, from now is how far it
-                                                                    // still has to run to reach the hovered level.
-                                                                    const fromEntry = spotMove(l, pos.entrySpot);
-                                                                    const fromNow = spotMove(l, chartSpot);
-                                                                    // "now" sitting on entry (fresh fill, or no live spot yet)
-                                                                    // would only repeat the entry line
-                                                                    const nowOnEntry = spotMove(chartSpot, pos.entrySpot)?.at;
-                                                                    return (<>
-                                                                        <span className="block">spot {fmt(l)}</span>
-                                                                        {fromEntry && <span className="block">{fromEntry.at ? 'at the entry spot' : `${fromEntry.label} from entry ${fmt(pos.entrySpot)}`}</span>}
-                                                                        {fromNow && !nowOnEntry && <span className="block">{fromNow.at ? 'at the current spot' : `${fromNow.label} from now ${fmt(chartSpot)}`}</span>}
-                                                                    </>);
-                                                                }} />
-                                                            <Legend wrapperStyle={{ fontSize: ct.type['4xs'] }} />
-                                                            <ReferenceLine y={0} stroke={ct.axis} />
-                                                            {tpRupee != null && <ReferenceLine y={tpRupee} stroke={ct.status.good} strokeDasharray="5 4" ifOverflow="extendDomain" label={{ value: `TP ₹${fmt(tpRupee)}`, fontSize: ct.type['5xs'], fill: ct.status.good, position: 'right' }} />}
-                                                            {slRupee != null && <ReferenceLine y={slRupee} stroke={ct.status.critical} strokeDasharray="5 4" ifOverflow="extendDomain" label={{ value: `SL ₹${fmt(slRupee)}`, fontSize: ct.type['5xs'], fill: ct.status.critical, position: 'right' }} />}
-                                                            {chartStrikes.map(k => <ReferenceLine key={k} x={k} stroke={ct.grid} strokeDasharray="2 2" label={{ value: k, fontSize: ct.type['5xs'], fill: ct.text.muted, position: 'insideBottom' }} />)}
-                                                            {pos.entrySpot && <ReferenceLine x={Math.round(pos.entrySpot)} stroke={ct.text.secondary} strokeDasharray="4 3" label={{ value: 'entry', fontSize: ct.type['5xs'], fill: ct.text.secondary, position: 'insideTopLeft' }} />}
-                                                            {chartSpot && <ReferenceLine x={Math.round(chartSpot)} stroke={ct.mark.live} strokeWidth={2} label={{ value: 'now', fontSize: ct.type['4xs'], fill: ct.mark.live, position: 'top' }} />}
-                                                            <Line type="monotone" name="expiry" dataKey="expiry" stroke={ct.mark.terminal} dot={false} strokeWidth={2} />
-                                                            {pg && <Line type="monotone" name="now" dataKey="now" stroke={ct.mark.live} dot={false} strokeWidth={1.5} strokeDasharray="5 3" />}
-                                                            {pg?.tPlus && <Line type="monotone" name="next open" dataKey="tPlus" stroke={ct.mark.projection} dot={false} strokeWidth={1.5} strokeDasharray="2 3" />}
-                                                            {pg && chartSpot && chartNowPnl != null && <ReferenceDot x={Math.round(chartSpot)} y={pg.currentNowRupees} r={4} fill={ct.mark.live} stroke={ct.background} />}
-                                                        </LineChart>
-                                                    </ZoomableChart>
-                                                    <div className="text-3xs text-fg-5 mt-0.5">
-                                                        {pg ? '● dot = your P&L right now. ' : ''}MTM now <span className={!mtmStale && pos.lastMtm > 0 ? 'text-success' : !mtmStale && pos.lastMtm < 0 ? 'text-danger' : ''}>₹{fmt(chartNowPnl ?? 0)}</span>
-                                                        {/* Every number on this chart is GROSS — say so, and put the net
-                                                            beside it. The headline tile above shows NET, so an unlabelled
-                                                            gross figure here reads as a contradiction. */}
-                                                        <span className="text-fg-5"> gross</span>
-                                                        {chartNetPnl != null && <> · net <span className={chartNetPnl > 0 ? 'text-success' : chartNetPnl < 0 ? 'text-danger' : ''}>₹{fmt(chartNetPnl)}</span>{chartCharges != null ? <span className="text-fg-5"> (chg ₹{fmt(chartCharges)})</span> : null}</>}
-                                                        {offScale.length > 0 && (
-                                                            <span className="text-warning/80" title="Outside the plotted range, so not drawn — showing it to scale would flatten the curve you came to read.">
-                                                                {' · '}off-scale: {offScale.join(', ')}
-                                                            </span>
-                                                        )}
-                                                        {' · '}max profit ₹{fmt(chartMaxP)}<span className="text-fg-5"> gross</span> · max loss {chartUnbounded || chartMaxL == null
-                                                            ? <span className="text-danger font-bold">UNBOUNDED</span>
-                                                            : <>₹{fmt(chartMaxL)}</>}
-                                                        {!pg && <span className="text-fg-5"> · loading live T+0 curve…</span>}
-                                                        {pg && pg.stale && <span className="text-warning"> · ⚠ mark {pg.mtmAgeMin}m old (market closed — quotes frozen, not live)</span>}
-                                                    </div>
-                                                    {/* ── NEXT-OPEN DECAY PROJECTION ────────────────────────
-                                                        Deliberately shows the vega counterweight on the same
-                                                        line as the theta number. For anything past ~2 DTE one
-                                                        IV point outweighs a full day of decay, so a theta
-                                                        projection printed alone is a misleading number. */}
-                                                    {pg?.tPlus && (
-                                                        <div className="mt-1 rounded border border-purple-800/40 bg-purple-950/20 p-1.5 text-3xs leading-relaxed">
-                                                            <div className="text-purple-200">
-                                                                <span className="font-semibold">If nothing moves</span>, at the next open
-                                                                (<span className="text-fg-3">{pg.tPlus.dayKey}</span>
-                                                                {pg.tPlus.skipped?.length ? <span className="text-fg-5"> · skips {pg.tPlus.skipped.map(x => x.why).join(' + ')}</span> : null})
-                                                                {' → '}
-                                                                <span className={pg.tPlus.decayRupees >= 0 ? 'text-success font-semibold' : 'text-danger font-semibold'}>
-                                                                    {pg.tPlus.decayRupees >= 0 ? '+' : '−'}₹{fmt(Math.abs(pg.tPlus.decayRupees))}
-                                                                </span>
-                                                                <span className="text-fg-5"> from time decay alone</span>
-                                                            </div>
-                                                            <div className="text-fg-4">
-                                                                But a <span className="text-warning" title="Vega of the still-open legs repriced AT THE NEXT TRADING OPEN, so it is smaller than the live vega shown on the card above — an option has less time value left after the gap. Same legs, same scale, different moment.">1-point IV move is worth ₹{fmt(Math.abs(pg.tPlus.bookVegaRupeesPerIvPt))} <span className="text-fg-5">at that open</span></span>
-                                                                {Math.abs(pg.tPlus.bookVegaRupeesPerIvPt) > Math.abs(pg.tPlus.decayRupees)
-                                                                    ? <span className="text-warning"> — more than this whole projection.</span>
-                                                                    : '.'}
-                                                                {' '}Overnight the index typically moves ±{fmt(pg.tPlus.sigmaOvernight)} pts, which this number ignores.
-                                                            </div>
-                                                            <div className="text-fg-5">
-                                                                Decay counted as {pg.tPlus.businessDaysEquivalent} trading-days-equivalent, not {pg.tPlus.calendarDaysAhead} calendar days
-                                                                (weekends decay slower than the clock). Gross, before charges. Only true at today&apos;s spot — the dotted purple line shows every other spot.
-                                                                {pg.tPlus.multiExpiry && <span className="text-warning"> ⚠ multi-expiry structure: legs decay at different rates.</span>}
-                                                                {pg.tPlus.calendarStale && <span className="text-warning"> ⚠ holiday calendar out of date — weekends only.</span>}
-                                                            </div>
-                                                        </div>
-                                                    )}
                                                 </div>
-                                            )}
-                                            {/* P&L ACTIVITY — cumulative equity curve of every booked trade + live open MTM */}
-                                            {activityOpen && (
-                                                <div className="mb-2 border-t border-line-0 pt-2">
-                                                    {!act ? (
-                                                        <div className="text-3xs text-fg-5 py-3 text-center">{activityData?.data?.error ? 'could not load activity' : 'loading activity…'}</div>
-                                                    ) : actSeries.length === 0 ? (
-                                                        <div className="text-3xs text-fg-5 py-3 text-center">No booked trades yet — the equity curve appears after the first exit.</div>
-                                                    ) : (
-                                                        <EquityChart rows={actSeries} unit="structure" storageKey="deploy-card" height={230}
-                                                            title={`${d.name} — P&L`}
-                                                            tipLabel={(pt) => `trade #${pt.i} · ${istStr(pt.t, { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })} · ${pt.open ? 'OPEN' : pt.reason}`}
-                                                            header={(
-                                                                <span className="flex items-center gap-x-2 flex-wrap">
-                                                                    <span className="text-fg-3">{act.summary.trades} trades · {act.summary.winRate}% win</span>
-                                                                    <span className={pnlTone(act.summary.realized)}>realized ₹{fmt(act.summary.realized)}</span>
-                                                                    {act.summary.openMtm != null && <span className={pnlTone(act.summary.openMtm)}>+ open ₹{fmt(act.summary.openMtm)} → ₹{fmt(act.summary.withOpen)}</span>}
-                                                                    <span className="text-fg-5">best ₹{fmt(act.summary.best)} · worst ₹{fmt(act.summary.worst)}</span>
-                                                                </span>
-                                                            )} />
-                                                    )}
-                                                </div>
-                                            )}
-                                            {/* Entry timing + position detail (the trade's story) */}
-                                            {open && pos.entryAt && (
-                                                <div className="text-3xs font-mono text-fg-4 mb-2 space-y-0.5 border-t border-line-0 pt-1.5">
-                                                    <div title={heldSessions != null ? `held = CALENDAR elapsed since entry (what the hold_days cap counts). ${heldSessions} trading session(s) touched — weekends/holidays age the position without a single tick.` : undefined}>
-                                                        ⏱ <span className="text-fg-3">Entered {fmtClock(pos.entryAt)}</span> · held {fmtDur(pos.entryAt)}
-                                                        {heldSessions != null && <span className="text-fg-5"> ({heldSessions} sess)</span>}
-                                                        {pos.entryDir ? ` · dir ${pos.entryDir}` : ''}
-                                                    </div>
-                                                    <div>
-                                                        spot@in {fmt(pos.entrySpot)}
-                                                        {pos.origCredit != null && <> · net {pos.origCredit > 0 ? 'credit' : 'debit'} <span className="text-fg-3">₹{fmt(Math.abs(pos.origCredit), 1)}/u</span></>}
-                                                        {Number.isFinite(pos.maxProfit) && pos.maxProfit != null && <> · maxP ₹{fmt(pos.maxProfit, 1)}/u</>}
-                                                        {pos.marginEst > 0 && <> · margin ₹{fmt(pos.marginEst)}</>}
-                                                        {pos.marginEst > 0 && (pos.brokerHold ?? pos.stopHoldEst) > 0 && (
-                                                            <span title={`The broker also holds the limit value of the resting safety stop on each short leg${pos.brokerHold == null ? ' (estimated: the stops are not resting yet)' : ''}. Margin + stops = what it takes from the account.`}>
-                                                                {' '}+ ₹{fmt(pos.brokerHold ?? pos.stopHoldEst)} stops{pos.brokerHold == null ? '~' : ''} = ₹{fmt(pos.marginEst + (pos.brokerHold ?? pos.stopHoldEst))}
-                                                            </span>
-                                                        )}
-                                                    </div>
-                                                    {expiry && <div>expiry {expiry}{dte != null ? ` · ${dte} DTE` : ''} · {pos.lots || d.lots} lot(s){pos.vegaEst != null ? ` · vega@in ₹${fmt(pos.vegaEst, 0)} (all legs, frozen)` : ''}</div>}
-                                                    {exitBits.length > 0 && <div className="text-fg-5">manages to: {exitBits.join(' · ')}</div>}
-                                                </div>
-                                            )}
-                                            {st === 'OPEN' && d.position?.legs?.length > 0 && (
-                                                <div className="text-3xs font-mono text-fg-5 mb-2">
-                                                    {d.position.legs.map((l, i) => <div key={i}>{l.action} {l.symbol?.split(':')[1]} @ ₹{l.entryPrice}{l.exitPrice ? ` → ₹${l.exitPrice}` : ''}</div>)}
-                                                </div>
-                                            )}
-                                            {/* IDLE deployments: show what it's waiting for + config summary */}
-                                            {!open && d.status === 'ACTIVE' && (
-                                                <div className="text-3xs font-mono text-fg-5 mb-2 border-t border-line-0 pt-1.5">
-                                                    flat — waiting for {d.entry_mode === 'signal' ? `a ${d.signal_strategy} signal` : `the ${P.entry_time || '09:20'} entry`}
-                                                    {/* `entered` is the one-per-day SLOT; a stand-down (DTE guard, uncapped
-                                                        tail, funds) uses it WITHOUT a trade — say which */}
-                                                    {/* `entered` is the one-per-day SLOT: say what used it — a failed entry
-                                                        (27-Oct-2026: PE rejected for margin, CE unwound) is not "entered" */}
-                                                    {d.daily?.entryFailure
-                                                        ? <span className="text-danger"> · no structure today: the {istTime(d.daily.entryFailure.at)} entry failed ({d.daily.entryFailure.leg?.action} {String(d.daily.entryFailure.leg?.symbol || '').replace(/^(NSE|BSE):/, '')} {d.daily.entryFailure.kind === 'rejected' ? 'rejected' : d.daily.entryFailure.kind === 'moved' ? 'not sent, the market moved too far' : 'not filled'}{d.daily.entryFailure.attempts?.length > 1 ? ` after ${d.daily.entryFailure.attempts.length} attempts` : ''}: {d.daily.entryFailure.message}){d.daily.entryFailure.unwound?.length ? ' — the filled leg was bought back' : ''}</span>
-                                                        : d.daily?.standDown
-                                                            ? <span className="text-warning" title={`Stood down ${istTimeSec(d.daily.standDown.at)} IST — no structure was entered today`}> · no entry today: {d.daily.standDown.reason}</span>
-                                                            : d.daily?.entered ? ' · already traded today' : ''}{exitBits.length ? ` · exits: ${exitBits.slice(0, 3).join(' · ')}` : ''}
-                                                </div>
-                                            )}
-                                            {/* ── Full order detail (professional view) ── */}
-                                            {detailOpen && (
-                                                <div className="text-3xs mb-2 border-t border-line-0 pt-2 space-y-2">
-                                                    <DocLink to="multi-leg#order-details" label="What these fields mean" />
-                                                    <div className="grid grid-cols-2 gap-x-4 gap-y-0.5 font-mono text-fg-4">
-                                                        <div>Deployment <span className="text-fg-3">{d.name}</span></div>
-                                                        <div>Created <span className="text-fg-3">{istDateTime(d.createdAt)}</span></div>
-                                                        <div>Mode <span className={d.trade_mode === 'LIVE' ? 'text-danger' : 'text-sky-300'}>{d.trade_mode}</span> · {d.status}</div>
-                                                        <div>Entry <span className="text-fg-3">{d.entry_mode === 'signal' ? `${d.signal_strategy}${P.use_signal_exit ? ' +exit' : ''}` : `time ${P.entry_time || '09:20'}`}</span></div>
-                                                        {open && <><div>Entered <span className="text-fg-3">{istDateTime(pos.entryAt)}</span> · held {fmtDur(pos.entryAt)}{heldSessions != null ? ` (${heldSessions} sess)` : ''}</div>
-                                                        <div>Entry spot <span className="text-fg-3">{fmt(pos.entrySpot)}</span>{pos.entryDir ? ` · dir ${pos.entryDir}` : ''}</div></>}
-                                                    </div>
-                                                    {open && pos.legs?.length > 0 && (
-                                                        <div className="overflow-x-auto">
-                                                            <table className="w-full font-mono text-fg-3">
-                                                                <thead><tr className="text-fg-5 text-left"><th>Leg</th><th>Strike</th><th className="text-right">Qty</th><th className="text-right">Entry ₹</th><th className="text-right">Now/Exit</th><th>Filled</th><th>Status</th>{d.trade_mode === 'LIVE' && <th>OrderId</th>}</tr></thead>
-                                                                <tbody>
-                                                                    {pos.legs.map((l, i) => (
-                                                                        <tr key={i} className="border-t border-line-0/60">
-                                                                            <td className={l.action === 'BUY' ? 'text-success' : 'text-danger'}>{l.action} {l.type}</td>
-                                                                            <td>{l.strike}{l.ratio > 1 ? ` ×${l.ratio}` : ''}</td>
-                                                                            <td className="text-right">{l.qty}</td>
-                                                                            <td className="text-right">{fmt(l.entryPrice, 2)}</td>
-                                                                            <td className="text-right text-fg-5">{l.exitPrice ? fmt(l.exitPrice, 2) : '—'}</td>
-                                                                            <td className="text-fg-5 whitespace-nowrap" title={l.filledAt ? `${istDateTimeSec(l.filledAt)} IST` : ''}>{l.filledAt ? istSmartSec(l.filledAt, pos.entryAt) : '—'}</td>
-                                                                            <td className="text-fg-5">{l.status}</td>
-                                                                            {d.trade_mode === 'LIVE' && <td className="text-fg-5 truncate max-w-[5.625rem]" title={l.orderId}>{l.orderId || '—'}</td>}
-                                                                        </tr>
-                                                                    ))}
-                                                                    {pos.closedLegs?.map((l, i) => (
-                                                                        <tr key={`c${i}`} className="border-t border-line-0/60 opacity-60">
-                                                                            <td className={l.action === 'BUY' ? 'text-success' : 'text-danger'}>{l.action} {l.type}</td>
-                                                                            <td>{l.strike}</td><td className="text-right">{l.qty}</td>
-                                                                            <td className="text-right">{fmt(l.entryPrice, 2)}</td>
-                                                                            <td className="text-right">{fmt(l.exitPrice, 2)}</td>
-                                                                            <td className="text-fg-5 whitespace-nowrap" title={l.filledAt ? `${istDateTimeSec(l.filledAt)} IST` : ''}>{l.filledAt ? istSmartSec(l.filledAt, pos.entryAt) : '—'}</td>
-                                                                            <td className="text-fg-5">{l.closeReason || l.status}</td>
-                                                                            {d.trade_mode === 'LIVE' && <td className="text-fg-5">closed</td>}
-                                                                        </tr>
-                                                                    ))}
-                                                                </tbody>
-                                                            </table>
-                                                        </div>
-                                                    )}
-                                                    {open && (
-                                                        <div className="grid grid-cols-2 md:grid-cols-3 gap-x-4 gap-y-0.5 font-mono text-fg-4">
-                                                            <div>Net {isCredit ? 'credit' : 'debit'}<Help k="net-credit-debit" /> <span className="text-fg-3">₹{fmt(Math.abs(pos.origCredit), 1)}/u</span>{unitToRupee ? ` (₹${fmt(Math.abs(pos.origCredit) * unitToRupee)})` : ''}</div>
-                                                            {Number.isFinite(pos.maxProfit) && <div>Max profit ₹{fmt(pos.maxProfit, 1)}/u{unitToRupee ? ` (₹${fmt(pos.maxProfit * unitToRupee)})` : ''}</div>}
-                                                            <div>Margin<Help k="margin" /> <span className="text-fg-3">₹{fmt(pos.marginEst || 0)}</span></div>
-                                                            {(pos.brokerHold ?? pos.stopHoldEst) > 0 && (
-                                                                <div>Held for safety stops<Help k="stop-hold" /> <span className="text-fg-3">₹{fmt(pos.brokerHold ?? pos.stopHoldEst)}</span>{pos.brokerHold == null ? <span className="text-fg-5"> (est.)</span> : null}</div>
-                                                            )}
-                                                            <div className="text-success">TP level<Help k="tp-level" /> {rup(tpUnit)}{tpUnit != null && unitToRupee ? ` (${fmt(tpUnit,1)}/u)` : ''}</div>
-                                                            <div className="text-danger">SL level<Help k="sl-level" /> {rup(slUnit)}{slUnit != null && unitToRupee ? ` (${fmt(slUnit,1)}/u)` : ''}</div>
-                                                            {P.leg_sl_x > 0 && <div className="text-warning">leg-SL<Help k="leg-sl" /> @ entry ×{P.leg_sl_x}</div>}
-                                                            <div>MTM now <span className={pos.lastMtm > 0 ? 'text-success' : pos.lastMtm < 0 ? 'text-danger' : 'text-fg-3'}>₹{fmt(pos.lastMtmRupees ?? 0)}</span></div>
-                                                            {expiry && <div>Expiry {expiry} · {dte} DTE<Help k="dte" /></div>}
-                                                            {proj ? (
-                                                                <div className={`col-span-2 md:col-span-3 ${proj.overdue ? 'text-warning' : 'text-fg-4'}`}
-                                                                    title={`Time-based close if price does nothing. Binding rule: ${proj.rule} (${proj.why}), due ${istDateTime(new Date(proj.at).toISOString())}.`
-                                                                        + (proj.fires !== proj.at ? ` The engine only acts on a tick, so it fires at the next session open: ${istDateTime(new Date(proj.fires).toISOString())}.` : '')
-                                                                        + (proj.others.length ? ` Then: ${proj.others.map(o => `${o.why} ${istDateTime(new Date(o.at).toISOString())}`).join(' · ')}.` : '')
-                                                                        + ' TP/SL/early-exit can close it sooner.'}>
-                                                                    Closes<Help k="projected-close" /> <span className={proj.overdue ? 'text-warning font-semibold' : 'text-fg-3'}>{istDateTime(new Date(proj.fires).toISOString())}</span>
-                                                                    <span className="text-fg-5"> · {proj.why}</span>
-                                                                    {proj.overdue
-                                                                        ? <span className="text-warning"> · already tripped — closes at the next tick</span>
-                                                                        : <span className="text-fg-5"> · in {fmtDurTo(proj.fires)}</span>}
-                                                                    {proj.others.length > 0 && <span className="text-fg-5"> · then {proj.others[0].why}</span>}
-                                                                </div>
-                                                            ) : null}
-                                                            {proj?.none && (
-                                                                <div className="col-span-2 md:col-span-3 text-fg-5">Closes: no time-based rule that can fire — TP/SL only</div>
-                                                            )}
-                                                            {!proj && (
-                                                                <div className="col-span-2 md:col-span-3 text-fg-5">Exit by: no time-based rule — TP/SL only</div>
-                                                            )}
-                                                            {/* Params that are SET but cannot close this structure. Shown because
-                                                                the alternative is a card that quietly implies they can. */}
-                                                            {proj?.noops?.length > 0 && (
-                                                                <div className="col-span-2 md:col-span-3 text-warning/80">
-                                                                    {proj.noops.map((t, i) => <div key={i}>⚠ {t}</div>)}
-                                                                </div>
-                                                            )}
-                                                        </div>
-                                                    )}
-                                                    {!open && <div className="font-mono text-fg-5">Flat. Last daily P&L ₹{fmt(d.daily?.pnlToday)} · lifetime {d.totals?.trades || 0} trades ₹{fmt(d.totals?.netPnl)}. Config → {exitBits.join(' · ') || 'defaults'}.</div>}
-
-                                                    {/* ── BROKER RECONCILIATION (LIVE only) ───────────────────
-                                                        Does our book match the broker's? Per-leg: our recorded fill
-                                                        vs trade-book VWAP vs net-position avg. Then P&L restated
-                                                        gross (what the broker's unrealised P&L shows) vs net after
-                                                        charges (what the ledger shows). */}
-                                                    {isLive && open && depRecon?.id === d._id && (() => {
-                                                        const R = depRecon.data || {};
-                                                        if (R.error) return <div className="text-3xs text-danger border-t border-line-0 pt-1.5">Reconcile failed: {R.error}</div>;
-                                                        if (R.notApplicable || R.empty) return null;
+                                                <div className="text-2xs text-fg-4 mb-1 flex flex-wrap items-center gap-x-1">
+                                                    <span>{templates.find(t => t.key === d.template)?.name || d.template} · {shortSym(d.symbol)} ·{' '}</span>
+                                                    {(() => {
+                                                        const L = cardLots(d);
                                                         return (
-                                                            <div className="border-t border-line-0 pt-2 space-y-1">
-                                                                <div className="flex items-center gap-2 flex-wrap">
-                                                                    <span className="text-3xs font-semibold text-fg-3">Broker reconciliation</span>
-                                                                    {R.priceReconciled
-                                                                        ? <span className="text-4xs px-1.5 py-0.5 rounded border border-emerald-700 text-success">✓ fills match broker</span>
-                                                                        : <span className="text-4xs px-1.5 py-0.5 rounded border border-amber-600 text-warning">⚠ {R.mismatches || 0} leg(s) differ</span>}
-                                                                    {R.mtmAgeMinutes != null && R.mtmAgeMinutes > 5 && <span className="text-4xs text-fg-5">mark {R.mtmAgeMinutes}m old</span>}
-                                                                </div>
-                                                                <div className="overflow-x-auto">
-                                                                    <table className="w-full text-4xs font-mono text-fg-3">
-                                                                        <thead><tr className="text-fg-5 text-left"><th>Leg</th><th className="text-right">Ours</th><th className="text-right">Broker VWAP</th><th className="text-right">Pos avg</th><th className="text-right">Drift</th><th>Source</th></tr></thead>
-                                                                        <tbody>
-                                                                            {(R.legs || []).map((l, i) => (
-                                                                                <tr key={i} className="border-t border-line-0/60">
-                                                                                    <td className={l.action === 'BUY' ? 'text-success' : 'text-danger'}>{l.action} {l.strike}</td>
-                                                                                    <td className="text-right">{fmt(l.ourEntryPrice, 2)}</td>
-                                                                                    <td className="text-right">{l.brokerVwap != null ? fmt(l.brokerVwap, 2) : '—'}</td>
-                                                                                    <td className="text-right text-fg-5">{l.brokerAvgPrice != null ? fmt(l.brokerAvgPrice, 2) : '—'}</td>
-                                                                                    <td className={`text-right ${l.material ? 'text-warning font-bold' : 'text-fg-5'}`}>{l.drift != null ? `${l.drift > 0 ? '+' : ''}${fmt(l.drift, 2)}` : '—'}</td>
-                                                                                    <td className={l.priceSource === 'broker_vwap' ? 'text-success' : 'text-warning'} title={l.qtyMatch === false ? `qty/direction mismatch: broker net ${l.brokerNetQty}, expected ${l.action === 'BUY' ? '+' : '−'}${l.qty}` : ''}>{l.priceSource === 'broker_vwap' ? 'broker' : l.priceSource}{l.qtyMatch === false ? ' ⚠qty' : ''}</td>
-                                                                                </tr>
-                                                                            ))}
-                                                                        </tbody>
-                                                                    </table>
-                                                                </div>
-                                                                <div className="font-mono text-fg-4">
-                                                                    {R.netRupees == null ? (
-                                                                        <span className="text-warning">P&L restatement unavailable — no live marks for every leg (₹0 would read as “flat”, so nothing is shown).</span>
-                                                                    ) : (<>
-                                                                        P&L at our prices: gross <span className={R.grossRupees > 0 ? 'text-success' : R.grossRupees < 0 ? 'text-danger' : 'text-fg-3'}>₹{fmt(R.grossRupees)}</span>
-                                                                        {' '}− charges ₹{fmt(R.chargesRupees)} = net <span className={R.netRupees > 0 ? 'text-success' : R.netRupees < 0 ? 'text-danger' : 'text-fg-3'}>₹{fmt(R.netRupees)}</span>
-                                                                        {R.realizedLegRupees_informational ? <span className="text-fg-5" title="Realized P&L of legs already closed (e.g. a leg stop-loss). Shown for context — it is ALREADY inside the gross figure, not added to it.">{' '}(incl. ₹{fmt(R.realizedLegRupees_informational)} booked legs)</span> : null}
-                                                                    </>)}
-                                                                </div>
-                                                                <div className="text-4xs text-fg-5">Broker unrealised P&L excludes charges → compare it to <span className="text-fg-4">gross</span>; compare your ledger to <span className="text-fg-4">net</span>.</div>
-                                                                {(R.warnings || []).map((w, i) => <div key={i} className="text-4xs text-warning">⚠ {w}</div>)}
-                                                            </div>
+                                                            <button type="button" onClick={() => setLotsFor(d)}
+                                                                className={`text-3xs px-1.5 py-0.5 rounded border hover:text-fg ${L.capped ? 'border-amber-600 text-warning' : 'border-line-2 text-fg-3'}`}
+                                                                aria-label={`Lots for ${d.name}: ${L.text} — change`}
+                                                                title={L.title}>
+                                                                📦 {L.text}
+                                                            </button>
                                                         );
                                                     })()}
+                                                    {d.trade_mode === 'LIVE' && d.safetyStop && (
+                                                        <button type="button" onClick={() => setSafetyFor(d)}
+                                                            className={`ml-1 text-3xs px-1.5 py-0.5 rounded border hover:text-fg ${d.safetyStop.enabled ? 'border-line-2 text-fg-3' : 'border-amber-600 text-warning'}`}
+                                                            aria-label={`Fyers safety stop of ${d.name}: ${d.safetyStop.enabled ? 'on' : 'off'} — change`}
+                                                            title={`${safetyStateLine(d.safetyStop)} Click to change.`}>
+                                                            {safetyChipText(d.safetyStop)}
+                                                        </button>
+                                                    )}
+                                                    <span>{d.entry_mode === 'signal' ? ` · signal: ${d.signal_strategy}` : ' · time entry'}</span>
+                                                    {depScores.rows && (() => {
+                                                        const row = depCtx.rowById.get(String(d._id)) || null;
+                                                        const c = consistencyOfRow(row);
+                                                        const tone = c.band === 'min60' ? 'border-emerald-700 text-success' : c.band === 'fair' ? 'border-line-2 text-fg-3' : c.band === 'below50' ? 'border-amber-700 text-warning' : 'border-line text-fg-5';
+                                                        return (
+                                                            <span data-testid="card-consistency" className={`ml-1 text-3xs px-1.5 py-0.5 rounded border ${tone}`}
+                                                                title={`Consistency 0–100 on this deployment's own booked trades, as Results → Strategies shows it: the share of profitable months (weeks under 120 days) × how straight the equity line is. Under 10 trades it is not scored.${row?.readiness ? `\nLive check: ${row.readiness.passed} of ${row.readiness.total} checks pass${row.readiness.failing?.length ? ` (failing: ${row.readiness.failing.join(', ')})` : ''}.` : ''}`}>
+                                                                {c.text}{row?.readiness && c.score != null ? ` · checks ${row.readiness.passed}/${row.readiness.total}` : ''}
+                                                            </span>
+                                                        );
+                                                    })()}
+                                                    {depCtx.tierById.get(String(d._id)) && (
+                                                        <span data-testid="card-auto-tier" className="ml-1 text-3xs px-1.5 py-0.5 rounded border border-sky-800 text-sky-300"
+                                                            title={{ A: 'Auto tier A: its backtest was profitable in rising, falling and flat markets, and out-of-sample.', B: 'Auto tier B: its backtest passed one steadiness check only.', C: 'Auto tier C: a tier-A strategy\'s settings on the mini contract; no optimizer ran on it.' }[depCtx.tierById.get(String(d._id))] || 'Auto steadiness tier'}>
+                                                            Auto tier {depCtx.tierById.get(String(d._id))}
+                                                        </span>
+                                                    )}
+                                                    {feed && d.entry_mode === 'signal' && !open && (
+                                                        <span className={`ml-1 ${feed.ok ? 'text-success' : 'text-warning'}`} title={`Feed: ${feed.note}${feed.bars != null ? ` · ${feed.bars} bars` : ''} · last check ${istTimeSec(feed.at)} IST`}>
+                                                            ● {feed.ok ? 'feed ok' : feed.note}
+                                                        </span>
+                                                    )}
                                                 </div>
-                                            )}
-                                            {d.lastError && <div className="text-3xs text-danger mb-2">⚠ {d.lastError}</div>}
-                                            <TodayStory story={todayStory?.deployments?.[d._id] || null} istTime={istTime} />
-                                            <div className="flex gap-1 flex-wrap">
-                                                {d.status === 'ACTIVE'
-                                                    ? <button onClick={() => depAction(d, open ? 'stop-close' : 'stop')} disabled={busy} aria-label={open ? `Stop and close ${d.name}` : `Stop ${d.name}`} className="px-2 py-0.5 rounded border border-amber-700/50 bg-amber-900/20 text-warning text-2xs hover:bg-amber-900/40 disabled:opacity-40"><StopCircle className="w-3 h-3 inline mr-0.5" />{open ? 'Stop + close' : 'Stop'}</button>
-                                                    : <button onClick={() => depAction(d, 'start')} disabled={busy} aria-label={`Resume ${d.name}`} className="px-2 py-0.5 rounded border border-emerald-700/50 bg-emerald-900/20 text-success text-2xs hover:bg-emerald-900/40 disabled:opacity-40"><Play className="w-3 h-3 inline mr-0.5" />Resume</button>}
-                                                <button onClick={() => editDeployment(d)} disabled={busy} aria-label={`Edit ${d.name}`} title="Load its settings into the builder, change them, and save them back to this deployment" className="px-2 py-0.5 rounded border border-line bg-slate-800 text-fg-3 text-2xs hover:text-fg disabled:opacity-40"><Pencil className="w-3 h-3 inline mr-0.5" />Edit</button>
-                                                <button onClick={() => setHistoryFor({ kind: 'multileg-deployment', id: d._id, name: d.name, live: d.trade_mode === 'LIVE' })} aria-label={`History of ${d.name}`} title="Every change to its settings, and going back to an earlier version" className="px-2 py-0.5 rounded border border-line bg-slate-800 text-fg-3 text-2xs hover:text-fg"><History className="w-3 h-3 inline mr-0.5" />History</button>
-                                                {d.trade_mode === 'LIVE' && twins && Array.isArray(twins.pairs) && !twinOf.has(d._id) && (
-                                                    <button onClick={() => makePaperTwin(d)} disabled={!!pending[`twin:${d._id}`]} aria-label={`Make a paper twin of ${d.name}`} title="A PAPER copy with the same settings, to compare real and simulated trading" className="px-2 py-0.5 rounded border border-line bg-slate-800 text-fg-3 text-2xs hover:text-fg disabled:opacity-40"><Copy className="w-3 h-3 inline mr-0.5" />Paper twin</button>
+                                                <div className="grid grid-cols-3 gap-1 text-2xs mb-2">
+                                                    {/* NET is the headline number: gross premium difference flatters a
+                                                        multi-leg structure by the whole round-trip cost (~₹230 on a 4-leg
+                                                        index fly), which is often larger than the MTM itself. */}
+                                                    <div title={mtmStale
+                                                        ? `Mark is STALE — last updated ${istTime(pos.lastMtmAt)} IST (market likely closed). Not a live P&L; option quotes are frozen at their last trade.`
+                                                        : `NET = what actually lands in the account if you close now: gross premium difference MINUS estimated round-trip charges (brokerage + STT + exchange + GST + stamp).\n\ngross ₹${fmt(pos.lastMtmRupees ?? 0)}  −  charges ₹${fmt(pos.lastMtmChargesEst ?? 0)}  =  net ₹${fmt(pos.lastMtmNetRupees ?? 0)}\n\nYour broker's unrealised P&L usually excludes charges — compare it to GROSS, and your ledger to NET.`}>
+                                                        {/* A STALE tile is not just old, it can be WRONG. The engine's
+                                                            final mark of the session is taken a second after the bell
+                                                            and can still carry pre-settlement prices (measured on prod:
+                                                            stamped 15:30:58, priced ~15:25, off by ₹179). Say so, and
+                                                            point at the one action that re-prices from the broker. */}
+                                                        <Tile help="mtm-net"
+                                                            title={shownIsFresh
+                                                                ? 'Re-priced from the broker just now.'
+                                                                : (mtmStale
+                                                                    ? `Last marked ${ageTxt}. The market has been shut since, so this is the engine's final in-session mark — which can pre-date the closing prints. Open Details to re-price from the broker; that number is authoritative.`
+                                                                    : 'Marked by the engine within the last few minutes.')}
+                                                            label={shownIsFresh ? 'MTM net (after charges)' : (mtmStale ? `⚠ MTM net · ${ageTxt}` : 'MTM net (after charges)')}
+                                                            value={shownNet != null
+                                                                ? `₹${fmt(shownNet)}`
+                                                                : (pos.lastMtm != null ? `₹${fmt(pos.lastMtmRupees ?? 0)} gross` : '—')}
+                                                            good={(shownIsFresh || !mtmStale) && shownNet > 0} bad={(shownIsFresh || !mtmStale) && shownNet < 0} />
+                                                        {!shownIsFresh && mtmStale && (
+                                                            <div className="text-4xs text-warning/80 mt-0.5">
+                                                                may pre-date the close — open Details to re-price
+                                                            </div>
+                                                        )}
+                                                        {shownNet != null && (
+                                                            <div className="text-4xs text-fg-5 mt-0.5 font-mono">
+                                                                gross ₹{fmt(shownGross)} · chg ₹{fmt(shownChg)}
+                                                                {/* emerald-400, not -600: 600 is a solid-bg/border shade and
+                                                                    as ink it was already under 3:1 on the dark themes. */}
+                                                                {shownIsFresh ? <span className="text-success"> · live</span>
+                                                                              : <span className="text-warning"> · {ageTxt}</span>}
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                    <Tile label="Today" value={`₹${fmt(d.daily?.pnlToday)}`} good={d.daily?.pnlToday > 0} bad={d.daily?.pnlToday < 0} />
+                                                    <Tile label={`Total (${d.totals?.trades || 0})`} value={`₹${fmt(d.totals?.netPnl)}`} good={d.totals?.netPnl > 0} bad={d.totals?.netPnl < 0} />
+                                                </div>
+                                                {open && mtmHist && mtmHist.length > 1 && (
+                                                    <div className="flex items-center gap-2 mb-2 text-4xs text-fg-5" title="Intraday MTM path (₹) since the engine started tracking">
+                                                        <span>MTM today</span><Sparkline data={mtmHist} />
+                                                        <span className={pnlTone(mtmHist[mtmHist.length - 1].pnl)}>₹{fmt(mtmHist[mtmHist.length - 1].pnl)}</span>
+                                                    </div>
                                                 )}
-                                                {d.trade_mode === 'PAPER' && twins && Array.isArray(twins.pairs) && !twinOf.has(d._id) && (
-                                                    <button onClick={() => setCloneLive({ id: d._id, name: d.name })} aria-label={`Clone ${d.name} as LIVE`} title="A LIVE copy with the same settings, through the go-live checks and canary — this PAPER one keeps running as its twin" className="px-2 py-0.5 rounded border border-red-700/50 bg-red-900/20 text-danger text-2xs hover:bg-red-900/40"><Copy className="w-3 h-3 inline mr-0.5" />Clone as LIVE</button>
+                                                {open && d.position?.greeks && (
+                                                    <div className="text-3xs font-mono mb-2 flex flex-wrap gap-x-3 gap-y-0.5"
+                                                        title="Live book greeks — Δ: ₹ per 1pt spot move · V: ₹ per 1 IV point · Θ: ₹ per day. IVP = vol percentile at entry.">
+                                                        <span className={d.position.greeks.delta < 0 ? 'text-danger' : 'text-success'}>Δ ₹{fmt(d.position.greeks.delta, 1)}/pt</span>
+                                                        <span className={d.position.greeks.vega < 0 ? 'text-warning' : 'text-sky-300'} title="Live vega of the legs still OPEN, per 1 IV point. A leg closed by its leg-SL drops out of this, so it can differ from vega@in — which is a frozen snapshot over ALL legs at entry.">V ₹{fmt(d.position.greeks.vega, 1)}/IVpt<span className="text-fg-5"> open</span></span>
+                                                        <span className={d.position.greeks.theta > 0 ? 'text-success' : 'text-danger'}>Θ ₹{fmt(d.position.greeks.theta, 1)}/day</span>
+                                                        {d.position.ivpAtEntry != null && <span className="text-fg-5">IVP@in {fmt(d.position.ivpAtEntry, 0)}</span>}
+                                                    </div>
                                                 )}
-                                                {!open && d.status === 'ACTIVE' && d.daily?.standDown && !(Number(d.daily?.tradesToday) > 0) && (
-                                                    <button onClick={() => rearmToday(d)} disabled={!!pending[`rearm:${d._id}`]} aria-label={`Re-arm ${d.name} for today`} title="Lift today's stand-down so it can enter at its next check" className="px-2 py-0.5 rounded border border-amber-700/50 bg-amber-900/20 text-warning text-2xs hover:bg-amber-900/40 disabled:opacity-40"><RefreshCw className="w-3 h-3 inline mr-0.5" />Re-arm today</button>
+                                                {/* Live RISK GRAPH — expiry payoff + current T+0 MTM curve, every level marked */}
+                                                {chartOpen && chartData.length > 0 && (
+                                                    <div className="mb-2 border-t border-line-0 pt-2">
+                                                        <div className="flex items-center justify-between text-3xs text-fg-4 mb-1 flex-wrap gap-x-3">
+                                                            <span className="flex items-center gap-2">
+                                                                <DocLink to="multi-leg#risk-graph" />
+                                                                <span className="text-success">━ expiry</span>
+                                                                {pg && <span className="text-sky-300">┅ now (T+0)</span>}
+                                                                {pg && <span className="text-violet-300/70">▨ ±1σ move</span>}
+                                                                <span className="text-sky-300 font-semibold">spot {fmt(chartSpot)}</span>
+                                                                <span className="text-fg-5">entry {fmt(pos.entrySpot)}</span>
+                                                                {pg && <span className="text-fg-5">IV {pg.ivAvgPct}% · {pg.dte}DTE</span>}
+                                                                {pg && pg.pop != null && <span className={pg.pop >= 50 ? 'text-success' : 'text-warning'} title="Probability of finishing profitable (lognormal, from IV)">POP {pg.pop}%</span>}
+                                                            </span>
+                                                            <span title="break-even spot levels">BE {chartBEs.length ? chartBEs.map(b => fmt(b)).join(' / ') : '—'}</span>
+                                                        </div>
+                                                        <ZoomableChart data={chartData} height={230}>
+                                                            <LineChart margin={{ top: 8, right: 62, bottom: 2, left: 8 }}>
+                                                                <CartesianGrid strokeDasharray="3 3" stroke={ct.gridSoft} />
+                                                                {pg && pg.expectedMove > 0 && <ReferenceArea x1={pg.spot - pg.expectedMove} x2={pg.spot + pg.expectedMove} fill={ct.mark.region} fillOpacity={0.08} stroke={ct.mark.region} strokeOpacity={0.25} />}
+                                                                <XAxis dataKey="spot" type="number" domain={['dataMin', 'dataMax']} tick={{ fontSize: ct.type['4xs'], fill: ct.text.secondary }}
+                                                                    ticks={[...new Set([...chartStrikes, ...(pos.entrySpot ? [Math.round(pos.entrySpot)] : []), ...(chartSpot ? [Math.round(chartSpot)] : [])])].sort((a, b) => a - b)} />
+                                                                <YAxis tick={{ fontSize: ct.type['4xs'], fill: ct.text.secondary }} width={54} domain={chartYDomain} allowDataOverflow tickFormatter={(v) => `₹${Math.round(v / 1000)}k`} />
+                                                                {/* Name every series explicitly: an `else 'P&L @ expiry'` fallback
+                                                                    printed the next-open curve as a second "P&L @ expiry" row. */}
+                                                                <Tooltip contentStyle={ct.tooltipStyle({ fontSize: ct.type['2xs'] })} cursor={{ stroke: ct.mark.live, strokeDasharray: '3 3' }}
+                                                                    formatter={(v, n) => [`₹${fmt(v)}`, n === 'now' ? 'P&L now' : n === 'next open' ? 'P&L @ next open' : n === 'expiry' ? 'P&L @ expiry' : n]}
+                                                                    labelFormatter={(l) => {
+                                                                        // Distance from BOTH marked lines: from entry is how far the
+                                                                        // index has run since you got in, from now is how far it
+                                                                        // still has to run to reach the hovered level.
+                                                                        const fromEntry = spotMove(l, pos.entrySpot);
+                                                                        const fromNow = spotMove(l, chartSpot);
+                                                                        // "now" sitting on entry (fresh fill, or no live spot yet)
+                                                                        // would only repeat the entry line
+                                                                        const nowOnEntry = spotMove(chartSpot, pos.entrySpot)?.at;
+                                                                        return (<>
+                                                                            <span className="block">spot {fmt(l)}</span>
+                                                                            {fromEntry && <span className="block">{fromEntry.at ? 'at the entry spot' : `${fromEntry.label} from entry ${fmt(pos.entrySpot)}`}</span>}
+                                                                            {fromNow && !nowOnEntry && <span className="block">{fromNow.at ? 'at the current spot' : `${fromNow.label} from now ${fmt(chartSpot)}`}</span>}
+                                                                        </>);
+                                                                    }} />
+                                                                <Legend wrapperStyle={{ fontSize: ct.type['4xs'] }} />
+                                                                <ReferenceLine y={0} stroke={ct.axis} />
+                                                                {tpRupee != null && <ReferenceLine y={tpRupee} stroke={ct.status.good} strokeDasharray="5 4" ifOverflow="extendDomain" label={{ value: `TP ₹${fmt(tpRupee)}`, fontSize: ct.type['5xs'], fill: ct.status.good, position: 'right' }} />}
+                                                                {slRupee != null && <ReferenceLine y={slRupee} stroke={ct.status.critical} strokeDasharray="5 4" ifOverflow="extendDomain" label={{ value: `SL ₹${fmt(slRupee)}`, fontSize: ct.type['5xs'], fill: ct.status.critical, position: 'right' }} />}
+                                                                {chartStrikes.map(k => <ReferenceLine key={k} x={k} stroke={ct.grid} strokeDasharray="2 2" label={{ value: k, fontSize: ct.type['5xs'], fill: ct.text.muted, position: 'insideBottom' }} />)}
+                                                                {pos.entrySpot && <ReferenceLine x={Math.round(pos.entrySpot)} stroke={ct.text.secondary} strokeDasharray="4 3" label={{ value: 'entry', fontSize: ct.type['5xs'], fill: ct.text.secondary, position: 'insideTopLeft' }} />}
+                                                                {chartSpot && <ReferenceLine x={Math.round(chartSpot)} stroke={ct.mark.live} strokeWidth={2} label={{ value: 'now', fontSize: ct.type['4xs'], fill: ct.mark.live, position: 'top' }} />}
+                                                                <Line type="monotone" name="expiry" dataKey="expiry" stroke={ct.mark.terminal} dot={false} strokeWidth={2} />
+                                                                {pg && <Line type="monotone" name="now" dataKey="now" stroke={ct.mark.live} dot={false} strokeWidth={1.5} strokeDasharray="5 3" />}
+                                                                {pg?.tPlus && <Line type="monotone" name="next open" dataKey="tPlus" stroke={ct.mark.projection} dot={false} strokeWidth={1.5} strokeDasharray="2 3" />}
+                                                                {pg && chartSpot && chartNowPnl != null && <ReferenceDot x={Math.round(chartSpot)} y={pg.currentNowRupees} r={4} fill={ct.mark.live} stroke={ct.background} />}
+                                                            </LineChart>
+                                                        </ZoomableChart>
+                                                        <div className="text-3xs text-fg-5 mt-0.5">
+                                                            {pg ? '● dot = your P&L right now. ' : ''}MTM now <span className={!mtmStale && pos.lastMtm > 0 ? 'text-success' : !mtmStale && pos.lastMtm < 0 ? 'text-danger' : ''}>₹{fmt(chartNowPnl ?? 0)}</span>
+                                                            {/* Every number on this chart is GROSS — say so, and put the net
+                                                                beside it. The headline tile above shows NET, so an unlabelled
+                                                                gross figure here reads as a contradiction. */}
+                                                            <span className="text-fg-5"> gross</span>
+                                                            {chartNetPnl != null && <> · net <span className={chartNetPnl > 0 ? 'text-success' : chartNetPnl < 0 ? 'text-danger' : ''}>₹{fmt(chartNetPnl)}</span>{chartCharges != null ? <span className="text-fg-5"> (chg ₹{fmt(chartCharges)})</span> : null}</>}
+                                                            {offScale.length > 0 && (
+                                                                <span className="text-warning/80" title="Outside the plotted range, so not drawn — showing it to scale would flatten the curve you came to read.">
+                                                                    {' · '}off-scale: {offScale.join(', ')}
+                                                                </span>
+                                                            )}
+                                                            {' · '}max profit ₹{fmt(chartMaxP)}<span className="text-fg-5"> gross</span> · max loss {chartUnbounded || chartMaxL == null
+                                                                ? <span className="text-danger font-bold">UNBOUNDED</span>
+                                                                : <>₹{fmt(chartMaxL)}</>}
+                                                            {!pg && <span className="text-fg-5"> · loading live T+0 curve…</span>}
+                                                            {pg && pg.stale && <span className="text-warning"> · ⚠ mark {pg.mtmAgeMin}m old (market closed — quotes frozen, not live)</span>}
+                                                        </div>
+                                                        {/* ── NEXT-OPEN DECAY PROJECTION ────────────────────────
+                                                            Deliberately shows the vega counterweight on the same
+                                                            line as the theta number. For anything past ~2 DTE one
+                                                            IV point outweighs a full day of decay, so a theta
+                                                            projection printed alone is a misleading number. */}
+                                                        {pg?.tPlus && (
+                                                            <div className="mt-1 rounded border border-purple-800/40 bg-purple-950/20 p-1.5 text-3xs leading-relaxed">
+                                                                <div className="text-purple-200">
+                                                                    <span className="font-semibold">If nothing moves</span>, at the next open
+                                                                    (<span className="text-fg-3">{pg.tPlus.dayKey}</span>
+                                                                    {pg.tPlus.skipped?.length ? <span className="text-fg-5"> · skips {pg.tPlus.skipped.map(x => x.why).join(' + ')}</span> : null})
+                                                                    {' → '}
+                                                                    <span className={pg.tPlus.decayRupees >= 0 ? 'text-success font-semibold' : 'text-danger font-semibold'}>
+                                                                        {pg.tPlus.decayRupees >= 0 ? '+' : '−'}₹{fmt(Math.abs(pg.tPlus.decayRupees))}
+                                                                    </span>
+                                                                    <span className="text-fg-5"> from time decay alone</span>
+                                                                </div>
+                                                                <div className="text-fg-4">
+                                                                    But a <span className="text-warning" title="Vega of the still-open legs repriced AT THE NEXT TRADING OPEN, so it is smaller than the live vega shown on the card above — an option has less time value left after the gap. Same legs, same scale, different moment.">1-point IV move is worth ₹{fmt(Math.abs(pg.tPlus.bookVegaRupeesPerIvPt))} <span className="text-fg-5">at that open</span></span>
+                                                                    {Math.abs(pg.tPlus.bookVegaRupeesPerIvPt) > Math.abs(pg.tPlus.decayRupees)
+                                                                        ? <span className="text-warning"> — more than this whole projection.</span>
+                                                                        : '.'}
+                                                                    {' '}Overnight the index typically moves ±{fmt(pg.tPlus.sigmaOvernight)} pts, which this number ignores.
+                                                                </div>
+                                                                <div className="text-fg-5">
+                                                                    Decay counted as {pg.tPlus.businessDaysEquivalent} trading-days-equivalent, not {pg.tPlus.calendarDaysAhead} calendar days
+                                                                    (weekends decay slower than the clock). Gross, before charges. Only true at today&apos;s spot — the dotted purple line shows every other spot.
+                                                                    {pg.tPlus.multiExpiry && <span className="text-warning"> ⚠ multi-expiry structure: legs decay at different rates.</span>}
+                                                                    {pg.tPlus.calendarStale && <span className="text-warning"> ⚠ holiday calendar out of date — weekends only.</span>}
+                                                                </div>
+                                                            </div>
+                                                        )}
+                                                    </div>
                                                 )}
-                                                {d.trade_mode === 'LIVE' && Number(d.priority) >= 1 && (
-                                                    <span className="px-2 py-0.5 rounded border border-line-0 text-fg-4 text-2xs" title="Margin priority: set in LIVE capital. Lower numbers claim margin first.">priority #{d.priority}</span>
+                                                {/* P&L ACTIVITY — cumulative equity curve of every booked trade + live open MTM */}
+                                                {activityOpen && (
+                                                    <div className="mb-2 border-t border-line-0 pt-2">
+                                                        {!act ? (
+                                                            <div className="text-3xs text-fg-5 py-3 text-center">{activityData?.data?.error ? 'could not load activity' : 'loading activity…'}</div>
+                                                        ) : actSeries.length === 0 ? (
+                                                            <div className="text-3xs text-fg-5 py-3 text-center">No booked trades yet — the equity curve appears after the first exit.</div>
+                                                        ) : (
+                                                            <EquityChart rows={actSeries} unit="structure" storageKey="deploy-card" height={230}
+                                                                title={`${d.name} — P&L`}
+                                                                tipLabel={(pt) => `trade #${pt.i} · ${istStr(pt.t, { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })} · ${pt.open ? 'OPEN' : pt.reason}`}
+                                                                header={(
+                                                                    <span className="flex items-center gap-x-2 flex-wrap">
+                                                                        <span className="text-fg-3">{act.summary.trades} trades · {act.summary.winRate}% win</span>
+                                                                        <span className={pnlTone(act.summary.realized)}>realized ₹{fmt(act.summary.realized)}</span>
+                                                                        {act.summary.openMtm != null && <span className={pnlTone(act.summary.openMtm)}>+ open ₹{fmt(act.summary.openMtm)} → ₹{fmt(act.summary.withOpen)}</span>}
+                                                                        <span className="text-fg-5">best ₹{fmt(act.summary.best)} · worst ₹{fmt(act.summary.worst)}</span>
+                                                                    </span>
+                                                                )} />
+                                                        )}
+                                                    </div>
                                                 )}
-                                                {twinOf.has(d._id) && (
-                                                    <span className="px-2 py-0.5 rounded border border-line-0 text-fg-5 text-2xs" title={`Compared under "LIVE vs PAPER twins"`}>⇄ twin: {twinOf.get(d._id).name}</span>
+                                                {/* Entry timing + position detail (the trade's story) */}
+                                                {open && pos.entryAt && (
+                                                    <div className="text-3xs font-mono text-fg-4 mb-2 space-y-0.5 border-t border-line-0 pt-1.5">
+                                                        <div title={heldSessions != null ? `held = CALENDAR elapsed since entry (what the hold_days cap counts). ${heldSessions} trading session(s) touched — weekends/holidays age the position without a single tick.` : undefined}>
+                                                            ⏱ <span className="text-fg-3">Entered {fmtClock(pos.entryAt)}</span> · held {fmtDur(pos.entryAt)}
+                                                            {heldSessions != null && <span className="text-fg-5"> ({heldSessions} sess)</span>}
+                                                            {pos.entryDir ? ` · dir ${pos.entryDir}` : ''}
+                                                        </div>
+                                                        <div>
+                                                            spot@in {fmt(pos.entrySpot)}
+                                                            {pos.origCredit != null && <> · net {pos.origCredit > 0 ? 'credit' : 'debit'} <span className="text-fg-3">₹{fmt(Math.abs(pos.origCredit), 1)}/u</span></>}
+                                                            {Number.isFinite(pos.maxProfit) && pos.maxProfit != null && <> · maxP ₹{fmt(pos.maxProfit, 1)}/u</>}
+                                                            {pos.marginEst > 0 && <> · margin ₹{fmt(pos.marginEst)}</>}
+                                                            {pos.marginEst > 0 && (pos.brokerHold ?? pos.stopHoldEst) > 0 && (
+                                                                <span title={`The broker also holds the limit value of the resting safety stop on each short leg${pos.brokerHold == null ? ' (estimated: the stops are not resting yet)' : ''}. Margin + stops = what it takes from the account.`}>
+                                                                    {' '}+ ₹{fmt(pos.brokerHold ?? pos.stopHoldEst)} stops{pos.brokerHold == null ? '~' : ''} = ₹{fmt(pos.marginEst + (pos.brokerHold ?? pos.stopHoldEst))}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                        {fundsCheckText(pos.fundsCheck) && (
+                                                            <div className="text-fg-5" data-testid="funds-check-line" title="What the LIVE funds check saw before the first order: Fyers' margin calculator, its funds, the spare kept (margin kept spare %) and the room it used — the smaller of the two">{fundsCheckText(pos.fundsCheck)}</div>
+                                                        )}
+                                                        {expiry && <div>expiry {expiry}{dte != null ? ` · ${dte} DTE` : ''} · {pos.lots || d.lots} lot(s){pos.vegaEst != null ? ` · vega@in ₹${fmt(pos.vegaEst, 0)} (all legs, frozen)` : ''}</div>}
+                                                        {exitBits.length > 0 && <div className="text-fg-5">manages to: {exitBits.join(' · ')}</div>}
+                                                    </div>
                                                 )}
-                                                {st === 'OPEN' && <button onClick={() => depAction(d, 'close')} disabled={busy} aria-label={`Close ${d.name} now`} className="px-2 py-0.5 rounded border border-red-700/50 bg-red-900/20 text-danger text-2xs hover:bg-red-900/40 disabled:opacity-40"><Square className="w-3 h-3 inline mr-0.5" />Close now</button>}
-                                                {!open && <button onClick={() => depAction(d, 'delete')} disabled={busy} aria-label={`Delete ${d.name}`} className="px-2 py-0.5 rounded border border-line bg-slate-800 text-fg-4 text-2xs hover:text-danger disabled:opacity-40"><Trash2 className="w-3 h-3 inline mr-0.5" />Delete</button>}
+                                                {st === 'OPEN' && d.position?.legs?.length > 0 && (
+                                                    <div className="text-3xs font-mono text-fg-5 mb-2">
+                                                        {d.position.legs.map((l, i) => <div key={i}>{l.action} {l.symbol?.split(':')[1]} @ ₹{l.entryPrice}{l.exitPrice ? ` → ₹${l.exitPrice}` : ''}</div>)}
+                                                    </div>
+                                                )}
+                                                {/* IDLE deployments: show what it's waiting for + config summary */}
+                                                {!open && d.status === 'ACTIVE' && (
+                                                    <div className="text-3xs font-mono text-fg-5 mb-2 border-t border-line-0 pt-1.5">
+                                                        flat — waiting for {d.entry_mode === 'signal' ? `a ${d.signal_strategy} signal` : `the ${P.entry_time || '09:20'} entry`}
+                                                        {/* `entered` is the one-per-day SLOT; a stand-down (DTE guard, uncapped
+                                                            tail, funds) uses it WITHOUT a trade — say which */}
+                                                        {/* `entered` is the one-per-day SLOT: say what used it — a failed entry
+                                                            (27-Oct-2026: PE rejected for margin, CE unwound) is not "entered" */}
+                                                        {d.daily?.entryFailure
+                                                            ? <span className="text-danger"> · no structure today: the {istTime(d.daily.entryFailure.at)} entry failed ({d.daily.entryFailure.leg?.action} {String(d.daily.entryFailure.leg?.symbol || '').replace(/^(NSE|BSE):/, '')} {d.daily.entryFailure.kind === 'rejected' ? 'rejected' : d.daily.entryFailure.kind === 'moved' ? 'not sent, the market moved too far' : 'not filled'}{d.daily.entryFailure.attempts?.length > 1 ? ` after ${d.daily.entryFailure.attempts.length} attempts` : ''}: {d.daily.entryFailure.message}){d.daily.entryFailure.unwound?.length ? ' — the filled leg was bought back' : ''}</span>
+                                                            : d.daily?.standDown
+                                                                ? <span className="text-warning" title={`Stood down ${istTimeSec(d.daily.standDown.at)} IST — no structure was entered today`}> · no entry today: {d.daily.standDown.reason}</span>
+                                                                : d.daily?.entered ? ' · already traded today' : ''}{exitBits.length ? ` · exits: ${exitBits.slice(0, 3).join(' · ')}` : ''}
+                                                    </div>
+                                                )}
+                                                {/* ── Full order detail (professional view) ── */}
+                                                {detailOpen && (
+                                                    <div className="text-3xs mb-2 border-t border-line-0 pt-2 space-y-2">
+                                                        <DocLink to="multi-leg#order-details" label="What these fields mean" />
+                                                        <div className="grid grid-cols-2 gap-x-4 gap-y-0.5 font-mono text-fg-4">
+                                                            <div>Deployment <span className="text-fg-3">{d.name}</span></div>
+                                                            <div>Created <span className="text-fg-3">{istDateTime(d.createdAt)}</span></div>
+                                                            <div>Mode <span className={d.trade_mode === 'LIVE' ? 'text-danger' : 'text-sky-300'}>{d.trade_mode}</span> · {d.status}</div>
+                                                            <div>Entry <span className="text-fg-3">{d.entry_mode === 'signal' ? `${d.signal_strategy}${P.use_signal_exit ? ' +exit' : ''}` : `time ${P.entry_time || '09:20'}`}</span></div>
+                                                            {open && <><div>Entered <span className="text-fg-3">{istDateTime(pos.entryAt)}</span> · held {fmtDur(pos.entryAt)}{heldSessions != null ? ` (${heldSessions} sess)` : ''}</div>
+                                                            <div>Entry spot <span className="text-fg-3">{fmt(pos.entrySpot)}</span>{pos.entryDir ? ` · dir ${pos.entryDir}` : ''}</div></>}
+                                                        </div>
+                                                        {open && pos.legs?.length > 0 && (
+                                                            <div className="overflow-x-auto">
+                                                                <table className="w-full font-mono text-fg-3">
+                                                                    <thead><tr className="text-fg-5 text-left"><th>Leg</th><th>Strike</th><th className="text-right">Qty</th><th className="text-right">Entry ₹</th><th className="text-right">Now/Exit</th><th>Filled</th><th>Status</th>{d.trade_mode === 'LIVE' && <th>OrderId</th>}</tr></thead>
+                                                                    <tbody>
+                                                                        {pos.legs.map((l, i) => (
+                                                                            <tr key={i} className="border-t border-line-0/60">
+                                                                                <td className={l.action === 'BUY' ? 'text-success' : 'text-danger'}>{l.action} {l.type}</td>
+                                                                                <td>{l.strike}{l.ratio > 1 ? ` ×${l.ratio}` : ''}</td>
+                                                                                <td className="text-right">{l.qty}</td>
+                                                                                <td className="text-right">{fmt(l.entryPrice, 2)}</td>
+                                                                                <td className="text-right text-fg-5">{l.exitPrice ? fmt(l.exitPrice, 2) : '—'}</td>
+                                                                                <td className="text-fg-5 whitespace-nowrap" title={l.filledAt ? `${istDateTimeSec(l.filledAt)} IST` : ''}>{l.filledAt ? istSmartSec(l.filledAt, pos.entryAt) : '—'}</td>
+                                                                                <td className="text-fg-5">{l.status}</td>
+                                                                                {d.trade_mode === 'LIVE' && <td className="text-fg-5 truncate max-w-[5.625rem]" title={l.orderId}>{l.orderId || '—'}</td>}
+                                                                            </tr>
+                                                                        ))}
+                                                                        {pos.closedLegs?.map((l, i) => (
+                                                                            <tr key={`c${i}`} className="border-t border-line-0/60 opacity-60">
+                                                                                <td className={l.action === 'BUY' ? 'text-success' : 'text-danger'}>{l.action} {l.type}</td>
+                                                                                <td>{l.strike}</td><td className="text-right">{l.qty}</td>
+                                                                                <td className="text-right">{fmt(l.entryPrice, 2)}</td>
+                                                                                <td className="text-right">{fmt(l.exitPrice, 2)}</td>
+                                                                                <td className="text-fg-5 whitespace-nowrap" title={l.filledAt ? `${istDateTimeSec(l.filledAt)} IST` : ''}>{l.filledAt ? istSmartSec(l.filledAt, pos.entryAt) : '—'}</td>
+                                                                                <td className="text-fg-5">{l.closeReason || l.status}</td>
+                                                                                {d.trade_mode === 'LIVE' && <td className="text-fg-5">closed</td>}
+                                                                            </tr>
+                                                                        ))}
+                                                                    </tbody>
+                                                                </table>
+                                                            </div>
+                                                        )}
+                                                        {open && (
+                                                            <div className="grid grid-cols-2 md:grid-cols-3 gap-x-4 gap-y-0.5 font-mono text-fg-4">
+                                                                <div>Net {isCredit ? 'credit' : 'debit'}<Help k="net-credit-debit" /> <span className="text-fg-3">₹{fmt(Math.abs(pos.origCredit), 1)}/u</span>{unitToRupee ? ` (₹${fmt(Math.abs(pos.origCredit) * unitToRupee)})` : ''}</div>
+                                                                {Number.isFinite(pos.maxProfit) && <div>Max profit ₹{fmt(pos.maxProfit, 1)}/u{unitToRupee ? ` (₹${fmt(pos.maxProfit * unitToRupee)})` : ''}</div>}
+                                                                <div>Margin<Help k="margin" /> <span className="text-fg-3">₹{fmt(pos.marginEst || 0)}</span></div>
+                                                                {(pos.brokerHold ?? pos.stopHoldEst) > 0 && (
+                                                                    <div>Held for safety stops<Help k="stop-hold" /> <span className="text-fg-3">₹{fmt(pos.brokerHold ?? pos.stopHoldEst)}</span>{pos.brokerHold == null ? <span className="text-fg-5"> (est.)</span> : null}</div>
+                                                                )}
+                                                                <div className="text-success">TP level<Help k="tp-level" /> {rup(tpUnit)}{tpUnit != null && unitToRupee ? ` (${fmt(tpUnit,1)}/u)` : ''}</div>
+                                                                <div className="text-danger">SL level<Help k="sl-level" /> {rup(slUnit)}{slUnit != null && unitToRupee ? ` (${fmt(slUnit,1)}/u)` : ''}</div>
+                                                                {P.leg_sl_x > 0 && <div className="text-warning">leg-SL<Help k="leg-sl" /> @ entry ×{P.leg_sl_x}</div>}
+                                                                <div>MTM now <span className={pos.lastMtm > 0 ? 'text-success' : pos.lastMtm < 0 ? 'text-danger' : 'text-fg-3'}>₹{fmt(pos.lastMtmRupees ?? 0)}</span></div>
+                                                                {expiry && <div>Expiry {expiry} · {dte} DTE<Help k="dte" /></div>}
+                                                                {proj ? (
+                                                                    <div className={`col-span-2 md:col-span-3 ${proj.overdue ? 'text-warning' : 'text-fg-4'}`}
+                                                                        title={`Time-based close if price does nothing. Binding rule: ${proj.rule} (${proj.why}), due ${istDateTime(new Date(proj.at).toISOString())}.`
+                                                                            + (proj.fires !== proj.at ? ` The engine only acts on a tick, so it fires at the next session open: ${istDateTime(new Date(proj.fires).toISOString())}.` : '')
+                                                                            + (proj.others.length ? ` Then: ${proj.others.map(o => `${o.why} ${istDateTime(new Date(o.at).toISOString())}`).join(' · ')}.` : '')
+                                                                            + ' TP/SL/early-exit can close it sooner.'}>
+                                                                        Closes<Help k="projected-close" /> <span className={proj.overdue ? 'text-warning font-semibold' : 'text-fg-3'}>{istDateTime(new Date(proj.fires).toISOString())}</span>
+                                                                        <span className="text-fg-5"> · {proj.why}</span>
+                                                                        {proj.overdue
+                                                                            ? <span className="text-warning"> · already tripped — closes at the next tick</span>
+                                                                            : <span className="text-fg-5"> · in {fmtDurTo(proj.fires)}</span>}
+                                                                        {proj.others.length > 0 && <span className="text-fg-5"> · then {proj.others[0].why}</span>}
+                                                                    </div>
+                                                                ) : null}
+                                                                {proj?.none && (
+                                                                    <div className="col-span-2 md:col-span-3 text-fg-5">Closes: no time-based rule that can fire — TP/SL only</div>
+                                                                )}
+                                                                {!proj && (
+                                                                    <div className="col-span-2 md:col-span-3 text-fg-5">Exit by: no time-based rule — TP/SL only</div>
+                                                                )}
+                                                                {/* Params that are SET but cannot close this structure. Shown because
+                                                                    the alternative is a card that quietly implies they can. */}
+                                                                {proj?.noops?.length > 0 && (
+                                                                    <div className="col-span-2 md:col-span-3 text-warning/80">
+                                                                        {proj.noops.map((t, i) => <div key={i}>⚠ {t}</div>)}
+                                                                    </div>
+                                                                )}
+                                                            </div>
+                                                        )}
+                                                        {!open && <div className="font-mono text-fg-5">Flat. Last daily P&L ₹{fmt(d.daily?.pnlToday)} · lifetime {d.totals?.trades || 0} trades ₹{fmt(d.totals?.netPnl)}. Config → {exitBits.join(' · ') || 'defaults'}.</div>}
+
+                                                        {/* ── BROKER RECONCILIATION (LIVE only) ───────────────────
+                                                            Does our book match the broker's? Per-leg: our recorded fill
+                                                            vs trade-book VWAP vs net-position avg. Then P&L restated
+                                                            gross (what the broker's unrealised P&L shows) vs net after
+                                                            charges (what the ledger shows). */}
+                                                        {isLive && open && depRecon?.id === d._id && (() => {
+                                                            const R = depRecon.data || {};
+                                                            if (R.error) return <div className="text-3xs text-danger border-t border-line-0 pt-1.5">Reconcile failed: {R.error}</div>;
+                                                            if (R.notApplicable || R.empty) return null;
+                                                            return (
+                                                                <div className="border-t border-line-0 pt-2 space-y-1">
+                                                                    <div className="flex items-center gap-2 flex-wrap">
+                                                                        <span className="text-3xs font-semibold text-fg-3">Broker reconciliation</span>
+                                                                        {R.priceReconciled
+                                                                            ? <span className="text-4xs px-1.5 py-0.5 rounded border border-emerald-700 text-success">✓ fills match broker</span>
+                                                                            : <span className="text-4xs px-1.5 py-0.5 rounded border border-amber-600 text-warning">⚠ {R.mismatches || 0} leg(s) differ</span>}
+                                                                        {R.mtmAgeMinutes != null && R.mtmAgeMinutes > 5 && <span className="text-4xs text-fg-5">mark {R.mtmAgeMinutes}m old</span>}
+                                                                    </div>
+                                                                    <div className="overflow-x-auto">
+                                                                        <table className="w-full text-4xs font-mono text-fg-3">
+                                                                            <thead><tr className="text-fg-5 text-left"><th>Leg</th><th className="text-right">Ours</th><th className="text-right">Broker VWAP</th><th className="text-right">Pos avg</th><th className="text-right">Drift</th><th>Source</th></tr></thead>
+                                                                            <tbody>
+                                                                                {(R.legs || []).map((l, i) => (
+                                                                                    <tr key={i} className="border-t border-line-0/60">
+                                                                                        <td className={l.action === 'BUY' ? 'text-success' : 'text-danger'}>{l.action} {l.strike}</td>
+                                                                                        <td className="text-right">{fmt(l.ourEntryPrice, 2)}</td>
+                                                                                        <td className="text-right">{l.brokerVwap != null ? fmt(l.brokerVwap, 2) : '—'}</td>
+                                                                                        <td className="text-right text-fg-5">{l.brokerAvgPrice != null ? fmt(l.brokerAvgPrice, 2) : '—'}</td>
+                                                                                        <td className={`text-right ${l.material ? 'text-warning font-bold' : 'text-fg-5'}`}>{l.drift != null ? `${l.drift > 0 ? '+' : ''}${fmt(l.drift, 2)}` : '—'}</td>
+                                                                                        <td className={l.priceSource === 'broker_vwap' ? 'text-success' : 'text-warning'} title={l.qtyMatch === false ? `qty/direction mismatch: broker net ${l.brokerNetQty}, expected ${l.action === 'BUY' ? '+' : '−'}${l.qty}` : ''}>{l.priceSource === 'broker_vwap' ? 'broker' : l.priceSource}{l.qtyMatch === false ? ' ⚠qty' : ''}</td>
+                                                                                    </tr>
+                                                                                ))}
+                                                                            </tbody>
+                                                                        </table>
+                                                                    </div>
+                                                                    <div className="font-mono text-fg-4">
+                                                                        {R.netRupees == null ? (
+                                                                            <span className="text-warning">P&L restatement unavailable — no live marks for every leg (₹0 would read as “flat”, so nothing is shown).</span>
+                                                                        ) : (<>
+                                                                            P&L at our prices: gross <span className={R.grossRupees > 0 ? 'text-success' : R.grossRupees < 0 ? 'text-danger' : 'text-fg-3'}>₹{fmt(R.grossRupees)}</span>
+                                                                            {' '}− charges ₹{fmt(R.chargesRupees)} = net <span className={R.netRupees > 0 ? 'text-success' : R.netRupees < 0 ? 'text-danger' : 'text-fg-3'}>₹{fmt(R.netRupees)}</span>
+                                                                            {R.realizedLegRupees_informational ? <span className="text-fg-5" title="Realized P&L of legs already closed (e.g. a leg stop-loss). Shown for context — it is ALREADY inside the gross figure, not added to it.">{' '}(incl. ₹{fmt(R.realizedLegRupees_informational)} booked legs)</span> : null}
+                                                                        </>)}
+                                                                    </div>
+                                                                    <div className="text-4xs text-fg-5">Broker unrealised P&L excludes charges → compare it to <span className="text-fg-4">gross</span>; compare your ledger to <span className="text-fg-4">net</span>.</div>
+                                                                    {(R.warnings || []).map((w, i) => <div key={i} className="text-4xs text-warning">⚠ {w}</div>)}
+                                                                </div>
+                                                            );
+                                                        })()}
+                                                    </div>
+                                                )}
+                                                {d.lastError && <div className="text-3xs text-danger mb-2">⚠ {d.lastError}</div>}
+                                                <TodayStory story={todayStory?.deployments?.[d._id] || null} istTime={istTime} />
+                                                <div className="flex gap-1 flex-wrap">
+                                                    {d.status === 'ACTIVE'
+                                                        ? <button onClick={() => depAction(d, open ? 'stop-close' : 'stop')} disabled={busy} aria-label={open ? `Stop and close ${d.name}` : `Stop ${d.name}`} className="px-2 py-0.5 rounded border border-amber-700/50 bg-amber-900/20 text-warning text-2xs hover:bg-amber-900/40 disabled:opacity-40"><StopCircle className="w-3 h-3 inline mr-0.5" />{open ? 'Stop + close' : 'Stop'}</button>
+                                                        : <button onClick={() => depAction(d, 'start')} disabled={busy} aria-label={`Resume ${d.name}`} className="px-2 py-0.5 rounded border border-emerald-700/50 bg-emerald-900/20 text-success text-2xs hover:bg-emerald-900/40 disabled:opacity-40"><Play className="w-3 h-3 inline mr-0.5" />Resume</button>}
+                                                    <button onClick={() => editDeployment(d)} disabled={busy} aria-label={`Edit ${d.name}`} title="Load its settings into the builder, change them, and save them back to this deployment" className="px-2 py-0.5 rounded border border-line bg-slate-800 text-fg-3 text-2xs hover:text-fg disabled:opacity-40"><Pencil className="w-3 h-3 inline mr-0.5" />Edit</button>
+                                                    <button onClick={() => setHistoryFor({ kind: 'multileg-deployment', id: d._id, name: d.name, live: d.trade_mode === 'LIVE' })} aria-label={`History of ${d.name}`} title="Every change to its settings, and going back to an earlier version" className="px-2 py-0.5 rounded border border-line bg-slate-800 text-fg-3 text-2xs hover:text-fg"><History className="w-3 h-3 inline mr-0.5" />History</button>
+                                                    {d.trade_mode === 'LIVE' && twins && Array.isArray(twins.pairs) && !twinOf.has(d._id) && (
+                                                        <button onClick={() => makePaperTwin(d)} disabled={!!pending[`twin:${d._id}`]} aria-label={`Make a paper twin of ${d.name}`} title="A PAPER copy with the same settings, to compare real and simulated trading" className="px-2 py-0.5 rounded border border-line bg-slate-800 text-fg-3 text-2xs hover:text-fg disabled:opacity-40"><Copy className="w-3 h-3 inline mr-0.5" />Paper twin</button>
+                                                    )}
+                                                    {d.trade_mode === 'PAPER' && twins && Array.isArray(twins.pairs) && !twinOf.has(d._id) && (
+                                                        <button onClick={() => setCloneLive({ id: d._id, name: d.name })} aria-label={`Clone ${d.name} as LIVE`} title="A LIVE copy with the same settings, through the go-live checks and canary — this PAPER one keeps running as its twin" className="px-2 py-0.5 rounded border border-red-700/50 bg-red-900/20 text-danger text-2xs hover:bg-red-900/40"><Copy className="w-3 h-3 inline mr-0.5" />Clone as LIVE</button>
+                                                    )}
+                                                    {!open && d.status === 'ACTIVE' && d.daily?.standDown && !(Number(d.daily?.tradesToday) > 0) && (
+                                                        <button onClick={() => rearmToday(d)} disabled={!!pending[`rearm:${d._id}`]} aria-label={`Re-arm ${d.name} for today`} title="Lift today's stand-down so it can enter at its next check" className="px-2 py-0.5 rounded border border-amber-700/50 bg-amber-900/20 text-warning text-2xs hover:bg-amber-900/40 disabled:opacity-40"><RefreshCw className="w-3 h-3 inline mr-0.5" />Re-arm today</button>
+                                                    )}
+                                                    {d.trade_mode === 'LIVE' && Number(d.priority) >= 1 && (
+                                                        <span className="px-2 py-0.5 rounded border border-line-0 text-fg-4 text-2xs" title="Margin priority: set in LIVE capital. Lower numbers claim margin first.">priority #{d.priority}</span>
+                                                    )}
+                                                    {twinOf.has(d._id) && (
+                                                        <span className="px-2 py-0.5 rounded border border-line-0 text-fg-5 text-2xs" title={`Compared under "LIVE vs PAPER twins"`}>⇄ twin: {twinOf.get(d._id).name}</span>
+                                                    )}
+                                                    {st === 'OPEN' && <button onClick={() => depAction(d, 'close')} disabled={busy} aria-label={`Close ${d.name} now`} className="px-2 py-0.5 rounded border border-red-700/50 bg-red-900/20 text-danger text-2xs hover:bg-red-900/40 disabled:opacity-40"><Square className="w-3 h-3 inline mr-0.5" />Close now</button>}
+                                                    {!open && <button onClick={() => depAction(d, 'delete')} disabled={busy} aria-label={`Delete ${d.name}`} className="px-2 py-0.5 rounded border border-line bg-slate-800 text-fg-4 text-2xs hover:text-danger disabled:opacity-40"><Trash2 className="w-3 h-3 inline mr-0.5" />Delete</button>}
+                                                </div>
                                             </div>
-                                        </div>
-                                    );
-                                })}
-                            </div>
-                        )}
-                    </Panel>
-
-                    {/*
-                      Both cards are flex columns that FILL their grid cell, and the
-                      scrolling region inside each is `flex-1 min-h-0`.
-
-                      Before: the grid stretched both cards to the taller one (default
-                      align-items: stretch), but the events list was capped at a fixed
-                      300px, so it could not grow into the space it had been given —
-                      leaving a large dead gap under it whenever the trades table was
-                      long. The table meanwhile had no cap at all, so it set the row
-                      height: 23 trades made it ~800px, and 200 would have made the page
-                      unusable.
-
-                      `min-h-0` is the load-bearing part — a flex item defaults to
-                      min-height:auto, which floors it at content height and defeats
-                      overflow. The cap is in `rem`, not px, so it scales with the Text
-                      Size axis instead of clipping more rows as text grows.
-                    */}
-                    <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-stretch">
-                        {/* Pages the DURABLE journal with deployment/type filters — the old
-                            panel showed the engine's last 60 in-memory rows, which one
-                            flooding deployment could fill in minutes. */}
-                        <EngineJournal deployments={mlDeps.deployments || []} repeats={mlDeps.repeats || {}} focus={journalFocus} active={mode === 'deploy'} />
-                        <Panel className="flex flex-col max-h-[40rem]" bodyClassName="flex-1 min-h-0 flex flex-col" title={`Structure trades (${mlTrades.length})`} docs="multi-leg#engine-journal">
-                            {mlTrades.length === 0 ? <div className="text-xs text-fg-5">No completed structure round-trips yet.</div> : (
-                              <div className="flex-1 min-h-0 overflow-auto">
-                                <table className="w-full text-2xs text-fg-3 [&_th]:px-1.5 [&_td]:px-1.5">
-                                    {/* The header sticks now that the body scrolls — a
-                                        column of bare rupee figures with the labels
-                                        scrolled off is unreadable. */}
-                                    <thead className="sticky top-0 z-10 bg-surface"><tr className="text-fg-5 text-left"><th>Entry</th><th>Exit</th><th>Name</th><th>Mode</th><th className="text-right" title='Lots traded. "1 of 2" = the go-live canary held it below the lots set.'>Lots</th><th>Reason</th><th className="text-right">Gross ₹</th><th className="text-right">Charges</th><th className="text-right">Net ₹</th></tr></thead>
-                                    <tbody>
-                                        {mlTrades.map((t, i) => (
-                                            /* A quarantined trade is shown, struck through, NOT hidden — it was
-                                               booked on a price that never existed (an LTP carried over from
-                                               another session on a contract with zero OI and zero volume), so
-                                               its P&L is excluded from every total. Hiding it would make the
-                                               correction invisible. */
-                                            <tr key={i} className={`border-t border-line-0 ${t.quarantined ? 'opacity-45 line-through' : ''}`}
-                                                title={t.quarantined ? `EXCLUDED from all totals — ${t.quarantineReason || 'untrustworthy fill price'}` : undefined}>
-                                                <td className="whitespace-nowrap" title="Entry (IST)">{istDateTime(t.entryAt)}</td>
-                                                <td className="whitespace-nowrap" title="Exit (IST) — date shown when it differs from entry">{istSmart(t.exitAt, t.entryAt)}<DayGap from={t.entryAt} to={t.exitAt} /></td>
-                                                <td>{t.name}</td>
-                                                <td className={t.trade_mode === 'LIVE' ? 'text-danger' : 'text-sky-300'}>{t.trade_mode}</td>
-                                                {(() => { const L = tradeLots(t); return <td className={`text-right tabular-nums whitespace-nowrap ${t.canaryCapped || t.marginCapped ? 'text-warning' : ''}`} title={L.title}>{L.text}</td>; })()}
-                                                <td className="text-fg-4">{t.exitReason}</td>
-                                                <td className="text-right">₹{fmt(t.grossPnl)}</td>
-                                                <td className="text-right text-fg-5">₹{fmt(t.charges)}</td>
-                                                <td className={`text-right font-semibold ${t.quarantined ? 'text-fg-5' : t.netPnl > 0 ? 'text-success' : 'text-danger'}`}>
-                                                    ₹{fmt(t.netPnl)}
-                                                    {t.quarantined && <span className="ml-1 text-4xs text-warning no-underline" title="fake fill — not counted">⚠ void</span>}
-                                                </td>
-                                            </tr>
-                                        ))}
-                                    </tbody>
-                                </table>
-                              </div>
+                                        );
+                                    })}
+                                </div>
                             )}
                         </Panel>
-                    </div>
+
+                    </>)}
+
+                    {deployView === 'start' && (<>
+                        <SavedStrategiesPanel
+                            open={savedPanelOpen} onOpenChange={setSavedPanelOpen}
+                            list={savedList} templates={templates}
+                            deployLots={deployLots} onDeployLots={setDeployLots} pending={pending}
+                            openId={savedDetail} onToggle={setSavedDetail}
+                            onLoad={loadSaved} onDeploy={deploySaved} onDelete={deleteSaved}
+                            renderDetails={renderSavedDetails} live={liveByStrategy}
+                            onHistory={(s) => setHistoryFor({ kind: 'multileg-strategy', id: s._id, name: s.name })}
+                            onShowDeleted={() => setDeletedOpen(true)} />
+                    </>)}
+
+                    {deployView === 'live' && (<>
+                        {/* ── what the LIVE book needs, which strategy placed which broker order, LIVE vs PAPER ── */}
+                        <LiveCapitalPanel />
+                        <BrokerOrdersPanel />
+                        <TwinsPanel data={twins} />
+
+                    </>)}
+
+                    {deployView === 'log' && (<>
+                        {/* ── Signal Status Timeline (per deployment) ────────────────── */}
+                        {mlDeps.signalStatus && Object.keys(mlDeps.signalStatus).length > 0 && (
+                            <Panel className="mb-4" icon={Activity} iconClassName="text-warning" title="Signal Status Timeline" docs="multi-leg#deploy-signal-timeline"
+                                open={sigTimelineOpen} onOpenChange={setSigTimelineOpen}
+                                right={sigTimelineOpen ? <span className="text-3xs text-fg-5">newest → · 🟢 entry · ⚪ neutral · 🔵 ready · 🟡 waiting</span> : null}
+                                summary={(() => {
+                                        // closed: still say what is inside — one count per current status
+                                        const counts = {};
+                                        for (const d of mlDeps.deployments) {
+                                            const a = mlDeps.signalStatus[d._id]?.current?.action;
+                                            if (a) counts[a] = (counts[a] || 0) + 1;
+                                        }
+                                        const ORDER = ['ENTRY', 'READY', 'WAIT', 'NEUTRAL', 'DONE'];
+                                        const keys = Object.keys(counts).sort((x, y) => (ORDER.indexOf(x) + 99 * (ORDER.indexOf(x) < 0)) - (ORDER.indexOf(y) + 99 * (ORDER.indexOf(y) < 0)));
+                                        return <span className="text-3xs text-fg-5">{keys.map(k => `${counts[k]} ${k.toLowerCase()}`).join(' · ') || 'no status yet'}</span>;
+                                    })()}>
+                                <div className="space-y-1.5">
+                                    {mlDeps.deployments.filter(d => mlDeps.signalStatus[d._id]).map(d => {
+                                        const info = mlDeps.signalStatus[d._id];
+                                        const cur = info?.current;
+                                        const hist = info?.history || [];
+                                        // The two neutral states are DOTS, i.e. ink-as-shape, so they belong on
+                                        // the fg ramp and not on the surface ramp: neutral-500/700 are surface
+                                        // shades that only happen to be visible in dark mode (on a light theme
+                                        // they are L 0.70 / L 0.93 — a 2.5:1 dot and a 1.2:1 invisible one).
+                                        // fg-5 is neutral-500's dark value so midnight's DONE dot is unchanged;
+                                        // both now stay legible on light (5.0:1 / 3.5:1) and fg-5 > fg-6 keeps
+                                        // DONE louder than "no signal", as before.
+                                        const colorFor = (a) => a === 'ENTRY' ? 'bg-emerald-500' : a === 'READY' ? 'bg-blue-500/70' : a === 'WAIT' ? 'bg-amber-500/70' : a === 'DONE' ? 'bg-fg-5' : 'bg-fg-6';
+                                        return (
+                                            <div key={d._id} className="flex items-center gap-3 text-xs">
+                                                <button type="button" onClick={() => focusJournal(d._id)} className="w-40 truncate text-left text-fg-3 hover:text-fg hover:underline" title={`${d.name} — show its engine journal`}>{d.name}</button>
+                                                <div className="flex items-center gap-1.5 w-24">
+                                                    <span className={`w-2 h-2 rounded-full ${colorFor(cur?.action)}`} />
+                                                    <span className={`uppercase text-3xs font-bold ${cur?.action === 'ENTRY' ? 'text-success' : cur?.action === 'READY' ? 'text-blue-300' : cur?.action === 'WAIT' ? 'text-warning' : 'text-fg-4'}`}>{cur?.action || '—'}</span>
+                                                    {cur?.type && <span className="text-3xs text-fg-5">{cur.type}</span>}
+                                                </div>
+                                                <div className="flex-1 truncate text-2xs text-fg-5 italic" title={cur?.reason || ''}>{cur?.reason || '—'}</div>
+                                                <div className="flex items-center gap-0.5 flex-shrink-0">
+                                                    {hist.map((h, i) => (
+                                                        <span key={i} className={`w-1.5 h-3 rounded-sm ${colorFor(h.action)}`}
+                                                            title={`${istTimeSec(h.ts)} IST\n${h.action}${h.type ? ' ' + h.type : ''}: ${h.reason || ''}`} />
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            </Panel>
+                        )}
+
+                        {/*
+                          Both cards are flex columns that FILL their grid cell, and the
+                          scrolling region inside each is `flex-1 min-h-0`.
+
+                          Before: the grid stretched both cards to the taller one (default
+                          align-items: stretch), but the events list was capped at a fixed
+                          300px, so it could not grow into the space it had been given —
+                          leaving a large dead gap under it whenever the trades table was
+                          long. The table meanwhile had no cap at all, so it set the row
+                          height: 23 trades made it ~800px, and 200 would have made the page
+                          unusable.
+
+                          `min-h-0` is the load-bearing part — a flex item defaults to
+                          min-height:auto, which floors it at content height and defeats
+                          overflow. The cap is in `rem`, not px, so it scales with the Text
+                          Size axis instead of clipping more rows as text grows.
+                        */}
+                        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-stretch">
+                            {/* Pages the DURABLE journal with deployment/type filters — the old
+                                panel showed the engine's last 60 in-memory rows, which one
+                                flooding deployment could fill in minutes. */}
+                            <EngineJournal deployments={mlDeps.deployments || []} repeats={mlDeps.repeats || {}} focus={journalFocus} onFocusUsed={journalFocusUsed} active={mode === 'deploy'} />
+                            <Panel className="flex flex-col max-h-[40rem]" bodyClassName="flex-1 min-h-0 flex flex-col" title={`Structure trades (${mlTrades.length})`} docs="multi-leg#engine-journal">
+                                {mlTrades.length === 0 ? <div className="text-xs text-fg-5">No completed structure round-trips yet.</div> : (
+                                  <div className="flex-1 min-h-0 overflow-auto">
+                                    <table className="w-full text-2xs text-fg-3 [&_th]:px-1.5 [&_td]:px-1.5">
+                                        {/* The header sticks now that the body scrolls — a
+                                            column of bare rupee figures with the labels
+                                            scrolled off is unreadable. */}
+                                        <thead className="sticky top-0 z-10 bg-surface"><tr className="text-fg-5 text-left"><th>Entry</th><th>Exit</th><th>Name</th><th>Mode</th><th className="text-right" title='Lots traded. "1 of 2" = the go-live canary held it below the lots set.'>Lots</th><th>Reason</th><th className="text-right">Gross ₹</th><th className="text-right">Charges</th><th className="text-right">Net ₹</th></tr></thead>
+                                        <tbody>
+                                            {mlTrades.map((t, i) => (
+                                                /* A quarantined trade is shown, struck through, NOT hidden — it was
+                                                   booked on a price that never existed (an LTP carried over from
+                                                   another session on a contract with zero OI and zero volume), so
+                                                   its P&L is excluded from every total. Hiding it would make the
+                                                   correction invisible. */
+                                                <tr key={i} className={`border-t border-line-0 ${t.quarantined ? 'opacity-45 line-through' : ''}`}
+                                                    title={t.quarantined ? `EXCLUDED from all totals — ${t.quarantineReason || 'untrustworthy fill price'}` : undefined}>
+                                                    <td className="whitespace-nowrap" title="Entry (IST)">{istDateTime(t.entryAt)}</td>
+                                                    <td className="whitespace-nowrap" title="Exit (IST) — date shown when it differs from entry">{istSmart(t.exitAt, t.entryAt)}<DayGap from={t.entryAt} to={t.exitAt} /></td>
+                                                    <td>{t.name}</td>
+                                                    <td className={t.trade_mode === 'LIVE' ? 'text-danger' : 'text-sky-300'}>{t.trade_mode}</td>
+                                                    {(() => { const L = tradeLots(t); return <td className={`text-right tabular-nums whitespace-nowrap ${t.canaryCapped || t.marginCapped ? 'text-warning' : ''}`} title={L.title}>{L.text}</td>; })()}
+                                                    <td className="text-fg-4">{t.exitReason}</td>
+                                                    <td className="text-right">₹{fmt(t.grossPnl)}</td>
+                                                    <td className="text-right text-fg-5">₹{fmt(t.charges)}</td>
+                                                    <td className={`text-right font-semibold ${t.quarantined ? 'text-fg-5' : t.netPnl > 0 ? 'text-success' : 'text-danger'}`}>
+                                                        ₹{fmt(t.netPnl)}
+                                                        {t.quarantined && <span className="ml-1 text-4xs text-warning no-underline" title="fake fill — not counted">⚠ void</span>}
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                  </div>
+                                )}
+                            </Panel>
+                        </div>
+                    </>)}
+
+                    {historyFor && (
+                        <VersionHistory kind={historyFor.kind} id={historyFor.id} name={historyFor.name} live={!!historyFor.live} open
+                            onClose={() => setHistoryFor(null)}
+                            onRestored={() => (historyFor.kind === 'multileg-strategy' ? refreshSaved() : refreshDeployments())} />
+                    )}
+                    <DeletedStrategies kind="multileg-strategy" open={deletedOpen} onClose={() => setDeletedOpen(false)} onRestored={refreshSaved} />
                 </>
             )}
 
             {mode === 'compare' && <CompareDeployments />}
 
-            {mode === 'research' && <ResearchTab />}
+            {mode === 'research' && (
+                <div className="space-y-3">
+                    <div>
+                        <Tabs size="sm" ariaLabel="Research views" value={researchView} onChange={setResearchView}
+                            tabs={RESEARCH_VIEWS.map((v) => ({ id: v.id, label: v.label, icon: v.icon, hint: v.hint }))} />
+                        <p className="text-2xs text-fg-5 mt-1.5" data-testid="research-view-hint">{RESEARCH_VIEWS.find((v) => v.id === researchView)?.hint}</p>
+                    </div>
+                    {researchView === 'experiments' && <ResearchTab />}
+                    {researchView === 'follow' && <LegStopFollowPanel />}
+                    {researchView === 'regime' && <RegimePanel />}
+                </div>
+            )}
 
             {mode === 'calendar' && <CalendarTab />}
 
             {mode === 'results' && (
                 <div className="space-y-4">
+                    {/* The Results tab's four views (user, 17-Dec-2026): the filters below scope every one */}
+                    <div>
+                        <Tabs size="sm" ariaLabel="Results views" value={resultsView} onChange={setResultsView}
+                            tabs={RESULTS_VIEWS.map((v) => ({ id: v.id, label: v.label, icon: v.icon, hint: v.hint,
+                                badge: v.id === 'trades' && resTotal ? <span className="ml-1 px-1 rounded bg-card-2 text-3xs text-fg-4">{resTotal}</span> : null }))} />
+                        <p className="text-2xs text-fg-5 mt-1.5" data-testid="results-view-hint">{RESULTS_VIEWS.find((v) => v.id === resultsView)?.hint}</p>
+                    </div>
                     {/* Filters */}
                     <div className="bg-surface rounded-xl border border-line p-4 flex flex-wrap items-end gap-3">
                         <div>
@@ -3712,7 +3854,8 @@ export default function MultiLeg() {
                                 and every breakdown. See ResultsAnalytics for why the
                                 arithmetic (quarantine exclusion, expectancy) lives on the
                                 server and not here. */}
-                            <ResultsAnalytics
+                            {(resultsView === 'overview' || resultsView === 'whatif') && <ResultsAnalytics
+                                part={resultsView}
                                 tradeMode={resFilter.mode}
                                 days={resWindow.days === 'range' ? 'all' : resWindow.days}
                                 since={resWindow.days === 'range' ? resWindow.since : null}
@@ -3723,200 +3866,203 @@ export default function MultiLeg() {
                                 symbol={resFilter.symbol}
                                 templateFilter={resFilter.template}
                                 dayParams={resDayParams}
-                                templates={templates} />
+                                templates={templates} />}
 
-                            {/* Trades table */}
-                            <Panel bodyClassName="overflow-x-auto" title={`Structure round-trips (${resTotal})${resWindow.days === 'all' ? '' : ` · ${windowLabel(resWindow)}`}`} docs="multi-leg#results-tab"
-                                right={(() => {
-                                        const allOpen = resPageRows.length > 0 && resPageRows.every(t => resTradeOpen.has(resTradeId(t)));
-                                        const anyOpen = resPageRows.some(t => resTradeOpen.has(resTradeId(t)));
-                                        const btn = 'px-2 py-0.5 rounded border border-line bg-slate-800 text-3xs text-fg-3 hover:text-fg disabled:opacity-40';
-                                        return (
-                                            <div className="flex items-center gap-1">
-                                                <button className={btn} disabled={allOpen} title="Open the legs, path chart and details of every round-trip on this page"
-                                                    onClick={() => setResTradeOpen(new Set(resPageRows.map(resTradeId)))}>Expand rows</button>
-                                                <button className={btn} disabled={!anyOpen} onClick={() => setResTradeOpen(new Set())} title="Close every opened round-trip">Collapse rows</button>
-                                            </div>
-                                        );
-                                    })()}>
-                                {/* find / filter / page — 350+ rows is not a list anyone reads top to bottom */}
-                                <div className="flex flex-wrap items-center gap-2 mb-2">
-                                    <input type="search" value={resTable.q} onChange={e => setResTable(t => ({ ...t, q: e.target.value, page: 0 }))}
-                                        placeholder="Search deployment, structure, symbol, reason…" aria-label="Search round-trips"
-                                        className="h-8 w-64 max-w-full bg-slate-800 border border-line rounded-md px-2 text-xs text-fg-2 placeholder:text-fg-5" />
-                                    <label className="flex items-center gap-1 text-2xs text-fg-4">Exit reason
-                                        <select value={resTable.reason} onChange={e => setResTable(t => ({ ...t, reason: e.target.value, page: 0 }))}
-                                            className="h-8 bg-slate-800 border border-line rounded-md px-1 text-xs text-fg-2">
-                                            <option value="all">All</option>
-                                            {resExitReasons.map(r => <option key={r} value={r}>{r}</option>)}
-                                        </select>
-                                    </label>
-                                    <span className="text-2xs text-fg-5">
-                                        {resMatched === resTotal ? `${resMatched} round-trips` : `${resMatched} of ${resTotal} match`} · click a column to sort
-                                    </span>
-                                </div>
-                                <table className="w-full text-2xs text-fg-3 [&_th]:px-1.5 [&_td]:px-1.5">
-                                    <thead><tr className="text-fg-5 text-left">
-                                        {/* Deployment is the SAME key the Deployment breakdown above
-                                            groups on — without it a row here could not be matched to
-                                            its line up there (Structure is only the template). */}
-                                        {(() => {
-                                            const th = (k, label, { right = false, title } = {}) => (
-                                                <th className={right ? 'text-right' : ''} title={title}
-                                                    aria-sort={resTable.sort === k ? (resTable.dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
-                                                    <button type="button" onClick={() => sortResBy(k)} className={`hover:text-fg-2 ${resTable.sort === k ? 'text-fg-2' : ''}`}>
-                                                        {label}{resTable.sort === k ? (resTable.dir === 'desc' ? ' ▾' : ' ▴') : ''}
-                                                    </button>
-                                                </th>
-                                            );
+                            {resultsView === 'trades' && (<>
+                                {/* Trades table */}
+                                <Panel bodyClassName="overflow-x-auto" title={`Structure round-trips (${resTotal})${resWindow.days === 'all' ? '' : ` · ${windowLabel(resWindow)}`}`} docs="multi-leg#results-tab"
+                                    right={(() => {
+                                            const allOpen = resPageRows.length > 0 && resPageRows.every(t => resTradeOpen.has(resTradeId(t)));
+                                            const anyOpen = resPageRows.some(t => resTradeOpen.has(resTradeId(t)));
+                                            const btn = 'px-2 py-0.5 rounded border border-line bg-slate-800 text-3xs text-fg-3 hover:text-fg disabled:opacity-40';
                                             return (
-                                                <>
-                                                    <th></th>{th('exit', 'Entry → Exit')}{th('name', 'Deployment')}<th>Structure</th><th>Sym</th><th>Mode</th>
-                                                    {th('lots', 'Lots', { right: true, title: 'Lots traded. "1 of 2" = the go-live canary held it below the lots set. Every ₹ column is for the whole structure at that size.' })}
-                                                    <th>Reason</th>
-                                                    {th('credit', 'Credit/u', { right: true })}<th className="text-right">IVP@in</th>
-                                                    {th('margin', 'Margin ₹', { right: true, title: "₹ blocked when the structure was opened. ~ = estimated (heuristic), no ~ = the broker's SPAN figure" })}
-                                                    {th('gross', 'Gross ₹', { right: true })}{th('chg', 'Chg', { right: true })}{th('net', 'Net ₹', { right: true })}
-                                                    {th('rom', 'Net ÷ margin', { right: true, title: 'Net P&L ÷ margin at entry — the return on the capital this structure tied up' })}
-                                                    {th('mae', 'Worst ₹', { right: true, title: 'MAE — the worst recorded mark while open (net of estimated costs)' })}
-                                                    {th('mfe', 'Best ₹', { right: true, title: 'MFE — the best recorded mark while open (net of estimated costs)' })}
-                                                </>
+                                                <div className="flex items-center gap-1">
+                                                    <button className={btn} disabled={allOpen} title="Open the legs, path chart and details of every round-trip on this page"
+                                                        onClick={() => setResTradeOpen(new Set(resPageRows.map(resTradeId)))}>Expand rows</button>
+                                                    <button className={btn} disabled={!anyOpen} onClick={() => setResTradeOpen(new Set())} title="Close every opened round-trip">Collapse rows</button>
+                                                </div>
                                             );
-                                        })()}
-                                    </tr></thead>
-                                    <tbody>
-                                        {resPageRows.map((t) => {
-                                            const tid = resTradeId(t);
-                                            const openT = resTradeOpen.has(tid);
-                                            // legs / path / spots arrive when the row is opened (resQuery.details)
-                                            const det = resQuery.details.get(String(t._id));
-                                            const full = det ? { ...t, ...det } : null;
-                                            const allLegs = full ? [...(full.legs || []), ...(full.closedLegs || [])] : [];
-                                            const hasMargin = t.marginEst != null && Number(t.marginEst) > 0;
-                                            const rom = tradeRom(t);
-                                            return (
-                                            <React.Fragment key={tid}>
-                                            {/* A quarantined round-trip is STRUCK THROUGH, not filtered
-                                                out: it was booked on a price that never existed, and hiding
-                                                the correction would make this history a lie by omission.
-                                                Every figure in the Analytics panel above already excludes it. */}
-                                            <tr className={`border-t border-line-0 hover:bg-slate-800/40 cursor-pointer ${t.quarantined ? 'opacity-45 line-through' : ''}`}
-                                                title={t.quarantined ? `EXCLUDED from all totals — ${t.quarantineReason || 'untrustworthy fill price'}` : undefined}
-                                                onClick={() => setResTradeOpen(s => { const n = new Set(s); if (n.has(tid)) n.delete(tid); else n.add(tid); return n; })}>
-                                                <td className="text-fg-5 w-4 no-underline">{openT ? '▲' : '▾'}</td>
-                                                <td className="whitespace-nowrap" title={`Entry ${istDateTimeSec(t.entryAt)} → Exit ${istDateTimeSec(t.exitAt)} IST`}>{istSpan(t.entryAt, t.exitAt)}<DayGap from={t.entryAt} to={t.exitAt} /></td>
-                                                <td className="truncate max-w-[12rem]" title={t.name || undefined}>{t.name || '—'}</td>
-                                                <td className="truncate max-w-[7.5rem]" title={t.template}>{templates.find(x => x.key === t.template)?.name || t.template}</td>
-                                                <td>{shortSym(t.symbol)}</td>
-                                                <td className={t.trade_mode === 'LIVE' ? 'text-danger' : 'text-sky-300'}>{t.trade_mode}</td>
-                                                {(() => { const L = tradeLots(t); return <td className={`text-right tabular-nums whitespace-nowrap ${t.canaryCapped || t.marginCapped ? 'text-warning' : ''}`} title={L.title}>{L.text}</td>; })()}
-                                                <td className="text-fg-4">{t.exitReason}</td>
-                                                <td className="text-right">{t.origCredit != null ? `₹${fmt(t.origCredit, 1)}` : '—'}</td>
-                                                <td className="text-right text-fg-5"
-                                                    title={t.ivpAtEntry != null ? 'IV percentile at entry (0-100) — the realized-vol rank the IV gate uses'
-                                                        : 'Not recorded. Until 28-Sep the engine computed IV percentile only for deployments with an IV gate (min_ivp / max_ivp); every trade records it from then on.'}>
-                                                    {t.ivpAtEntry != null ? fmt(t.ivpAtEntry, 0) : '—'}
-                                                </td>
-                                                <td className="text-right text-fg-4"
-                                                    title={!hasMargin ? 'No margin was recorded for this trade'
-                                                        : t.marginBasis === 'span' ? "The broker's SPAN margin when the structure was opened"
-                                                            : t.marginBasis === 'exchange-rule' ? "The exchange's margin rule (SPAN + exposure + bought premium): the broker's calculator did not answer at entry"
-                                                                : "Estimated (heuristic) — the broker's SPAN figure was not available at entry"}>
-                                                    {hasMargin ? `${t.marginBasis === 'span' ? '' : '~'}₹${fmt(t.marginEst)}` : '—'}
-                                                </td>
-                                                <td className="text-right">₹{fmt(t.grossPnl)}</td>
-                                                <td className="text-right text-fg-5">₹{fmt(t.charges)}</td>
-                                                <td className={`text-right font-semibold ${t.quarantined ? 'text-fg-5' : t.netPnl > 0 ? 'text-success' : 'text-danger'}`}>
-                                                    ₹{fmt(t.netPnl)}
-                                                    {t.quarantined && <span className="ml-1 text-4xs text-warning no-underline" title="fake fill — not counted">⚠ void</span>}
-                                                </td>
-                                                <td className={`text-right ${t.quarantined || rom == null ? 'text-fg-5' : rom > 0 ? 'text-success' : rom < 0 ? 'text-danger' : 'text-fg-4'}`}>
-                                                    {rom == null ? '—' : `${fmt(rom, 2)}%`}
-                                                </td>
-                                                <td className={`text-right ${numOrNull(t.maeRupees) < 0 ? 'text-danger' : 'text-fg-5'}`}>
-                                                    {numOrNull(t.maeRupees) == null ? '—' : `₹${fmt(t.maeRupees)}`}
-                                                </td>
-                                                <td className={`text-right ${numOrNull(t.mfeRupees) > 0 ? 'text-success' : 'text-fg-5'}`}>
-                                                    {numOrNull(t.mfeRupees) == null ? '—' : `₹${fmt(t.mfeRupees)}`}
-                                                </td>
-                                            </tr>
-                                            {openT && !full && (
-                                                <tr className="bg-slate-900/60"><td colSpan={17} className="p-2 text-3xs text-fg-5">Loading legs and path…</td></tr>
-                                            )}
-                                            {openT && full && (
-                                                <tr className="bg-slate-900/60"><td colSpan={17} className="p-2"><FitVisibleWidth>
-                                                    <div className="text-3xs text-fg-4 mb-1">Held {full.exitAt ? fmtSpan(full.entryAt, full.exitAt) : fmtDur(full.entryAt)} · spot {fmt(full.entrySpot)} → {fmt(full.exitSpot)} · net credit at entry ₹{fmt(full.origCredit, 1)}/u · {tradeLots(full).lots ? `${tradeLots(full).title}` : 'lots not recorded'}</div>
-                                                    {/* What it DID while open — MAE/MFE and the gave-back number.
-                                                        Renders its own explanation for pre-feature trades. */}
-                                                    <TradeStory trade={full} istTime={istTime} />
-                                                    <TradePnlExplain tradeId={full._id} />
-                                                    <div className="mb-2"><TradeStopReplay trade={full} istTime={istTime} istDateTime={istDateTime} istSpan={istSpan} /></div>
-                                                    {allLegs.length > 0 ? (
-                                                        <table className="w-full text-3xs font-mono text-fg-3 [&_th]:px-1.5 [&_td]:px-1.5">
-                                                            <thead><tr className="text-fg-5 text-left"><th>Leg</th><th>Strike</th><th className="text-right" title="Units in this leg's order: lots × lot size × the leg's ratio">Qty</th><th className="text-right">Entry ₹</th><th className="text-right" title="the leg stop: a short leg is bought back at leg_sl_x × its entry premium">Stop ₹</th><th className="text-right">Exit ₹</th><th>Close</th></tr></thead>
-                                                            <tbody>{allLegs.map((l, j) => {
-                                                                const legStop = full.stops?.legStops?.[l.symbol];
-                                                                const legStopHit = l.closeReason === 'LEG_SL';
-                                                                return (
-                                                                <tr key={j} className="border-t border-line-0/60">
-                                                                    <td className={l.action === 'BUY' ? 'text-success' : 'text-danger'}>{l.action} {l.type}</td>
-                                                                    <td>{l.strike}{l.ratio > 1 ? ` ×${l.ratio}` : ''}</td>
-                                                                    <td className="text-right">{Number(l.qty) > 0 ? fmt(l.qty) : '—'}</td>
-                                                                    <td className="text-right">{fmt(l.entryPrice, 2)}</td>
-                                                                    <td className={`text-right ${legStopHit ? 'text-danger font-semibold' : 'text-fg-5'}`}
-                                                                        title={legStopHit && l.triggerQuote != null ? `tripped by a quote of ${fmt(l.triggerQuote, 2)}` : undefined}>
-                                                                        {legStop != null ? fmt(legStop, 2) : '—'}
-                                                                    </td>
-                                                                    <td className="text-right">{l.exitPrice != null ? fmt(l.exitPrice, 2) : '—'}</td>
-                                                                    <td className="text-fg-5">{l.closeReason || l.reason || l.status || '—'}</td>
-                                                                </tr>
-                                                                );
-                                                            })}
-                                                            {/* an unwound entry: the leg that failed, and those never sent */}
-                                                            {failedLegRows(full).map((l, j) => (
-                                                                <tr key={`f${j}`} className="border-t border-line-0/60">
-                                                                    <td className={l.action === 'BUY' ? 'text-success' : 'text-danger'}>{l.action} {l.type}</td>
-                                                                    <td>{l.strike ?? String(l.symbol || '').replace(/^(NSE|BSE):/, '')}</td>
-                                                                    <td className="text-right text-fg-5">—</td><td className="text-right text-fg-5">—</td><td className="text-right text-fg-5">—</td><td className="text-right text-fg-5">—</td>
-                                                                    <td className="text-danger font-sans">{l.note}</td>
-                                                                </tr>
-                                                            ))}</tbody>
-                                                        </table>
-                                                    ) : <div className="text-3xs text-fg-5">No leg detail stored for this trade.</div>}
-                                                </FitVisibleWidth></td></tr>
-                                            )}
-                                            </React.Fragment>
-                                            );
-                                        })}
-                                    </tbody>
-                                </table>
-                                {resPages > 1 && (
-                                    <div className="flex flex-wrap items-center justify-between gap-2 mt-2 text-2xs text-fg-4">
-                                        <span>Showing {resPage * RES_PAGE + 1}–{Math.min((resPage + 1) * RES_PAGE, resMatched)} of {resMatched}</span>
-                                        <div className="flex items-center gap-1">
-                                            <button type="button" disabled={resPage === 0} onClick={() => setResTable(t => ({ ...t, page: Math.max(0, resPage - 1) }))}
-                                                className="px-2 py-0.5 rounded border border-line bg-slate-800 hover:text-fg disabled:opacity-40">‹ Prev</button>
-                                            <span className="px-1">Page {resPage + 1} of {resPages}</span>
-                                            <button type="button" disabled={resPage >= resPages - 1} onClick={() => setResTable(t => ({ ...t, page: Math.min(resPages - 1, resPage + 1) }))}
-                                                className="px-2 py-0.5 rounded border border-line bg-slate-800 hover:text-fg disabled:opacity-40">Next ›</button>
-                                        </div>
+                                        })()}>
+                                    {/* find / filter / page — 350+ rows is not a list anyone reads top to bottom */}
+                                    <div className="flex flex-wrap items-center gap-2 mb-2">
+                                        <input type="search" value={resTable.q} onChange={e => setResTable(t => ({ ...t, q: e.target.value, page: 0 }))}
+                                            placeholder="Search deployment, structure, symbol, reason…" aria-label="Search round-trips"
+                                            className="h-8 w-64 max-w-full bg-slate-800 border border-line rounded-md px-2 text-xs text-fg-2 placeholder:text-fg-5" />
+                                        <label className="flex items-center gap-1 text-2xs text-fg-4">Exit reason
+                                            <select value={resTable.reason} onChange={e => setResTable(t => ({ ...t, reason: e.target.value, page: 0 }))}
+                                                className="h-8 bg-slate-800 border border-line rounded-md px-1 text-xs text-fg-2">
+                                                <option value="all">All</option>
+                                                {resExitReasons.map(r => <option key={r} value={r}>{r}</option>)}
+                                            </select>
+                                        </label>
+                                        <span className="text-2xs text-fg-5">
+                                            {resMatched === resTotal ? `${resMatched} round-trips` : `${resMatched} of ${resTotal} match`} · click a column to sort
+                                        </span>
                                     </div>
-                                )}
-                                {resMatched === 0 && (
-                                    <div className="text-2xs text-fg-5 py-3 text-center">No round-trip matches the search / exit-reason filter.</div>
-                                )}
-                            </Panel>
+                                    <table className="w-full text-2xs text-fg-3 [&_th]:px-1.5 [&_td]:px-1.5">
+                                        <thead><tr className="text-fg-5 text-left">
+                                            {/* Deployment is the SAME key the Deployment breakdown above
+                                                groups on — without it a row here could not be matched to
+                                                its line up there (Structure is only the template). */}
+                                            {(() => {
+                                                const th = (k, label, { right = false, title } = {}) => (
+                                                    <th className={right ? 'text-right' : ''} title={title}
+                                                        aria-sort={resTable.sort === k ? (resTable.dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+                                                        <button type="button" onClick={() => sortResBy(k)} className={`hover:text-fg-2 ${resTable.sort === k ? 'text-fg-2' : ''}`}>
+                                                            {label}{resTable.sort === k ? (resTable.dir === 'desc' ? ' ▾' : ' ▴') : ''}
+                                                        </button>
+                                                    </th>
+                                                );
+                                                return (
+                                                    <>
+                                                        <th></th>{th('exit', 'Entry → Exit')}{th('name', 'Deployment')}<th>Structure</th><th>Sym</th><th>Mode</th>
+                                                        {th('lots', 'Lots', { right: true, title: 'Lots traded. "1 of 2" = the go-live canary held it below the lots set. Every ₹ column is for the whole structure at that size.' })}
+                                                        <th>Reason</th>
+                                                        {th('credit', 'Credit/u', { right: true })}<th className="text-right">IVP@in</th>
+                                                        {th('margin', 'Margin ₹', { right: true, title: "₹ blocked when the structure was opened. ~ = estimated (heuristic), no ~ = the broker's SPAN figure" })}
+                                                        {th('gross', 'Gross ₹', { right: true })}{th('chg', 'Chg', { right: true })}{th('net', 'Net ₹', { right: true })}
+                                                        {th('rom', 'Net ÷ margin', { right: true, title: 'Net P&L ÷ margin at entry — the return on the capital this structure tied up' })}
+                                                        {th('mae', 'Worst ₹', { right: true, title: 'MAE — the worst recorded mark while open (net of estimated costs)' })}
+                                                        {th('mfe', 'Best ₹', { right: true, title: 'MFE — the best recorded mark while open (net of estimated costs)' })}
+                                                    </>
+                                                );
+                                            })()}
+                                        </tr></thead>
+                                        <tbody>
+                                            {resPageRows.map((t) => {
+                                                const tid = resTradeId(t);
+                                                const openT = resTradeOpen.has(tid);
+                                                // legs / path / spots arrive when the row is opened (resQuery.details)
+                                                const det = resQuery.details.get(String(t._id));
+                                                const full = det ? { ...t, ...det } : null;
+                                                const allLegs = full ? [...(full.legs || []), ...(full.closedLegs || [])] : [];
+                                                const hasMargin = t.marginEst != null && Number(t.marginEst) > 0;
+                                                const rom = tradeRom(t);
+                                                return (
+                                                <React.Fragment key={tid}>
+                                                {/* A quarantined round-trip is STRUCK THROUGH, not filtered
+                                                    out: it was booked on a price that never existed, and hiding
+                                                    the correction would make this history a lie by omission.
+                                                    Every figure in the Analytics panel above already excludes it. */}
+                                                <tr className={`border-t border-line-0 hover:bg-slate-800/40 cursor-pointer ${t.quarantined ? 'opacity-45 line-through' : ''}`}
+                                                    title={t.quarantined ? `EXCLUDED from all totals — ${t.quarantineReason || 'untrustworthy fill price'}` : undefined}
+                                                    onClick={() => setResTradeOpen(s => { const n = new Set(s); if (n.has(tid)) n.delete(tid); else n.add(tid); return n; })}>
+                                                    <td className="text-fg-5 w-4 no-underline">{openT ? '▲' : '▾'}</td>
+                                                    <td className="whitespace-nowrap" title={`Entry ${istDateTimeSec(t.entryAt)} → Exit ${istDateTimeSec(t.exitAt)} IST`}>{istSpan(t.entryAt, t.exitAt)}<DayGap from={t.entryAt} to={t.exitAt} /></td>
+                                                    <td className="truncate max-w-[12rem]" title={t.name || undefined}>{t.name || '—'}</td>
+                                                    <td className="truncate max-w-[7.5rem]" title={t.template}>{templates.find(x => x.key === t.template)?.name || t.template}</td>
+                                                    <td>{shortSym(t.symbol)}</td>
+                                                    <td className={t.trade_mode === 'LIVE' ? 'text-danger' : 'text-sky-300'}>{t.trade_mode}</td>
+                                                    {(() => { const L = tradeLots(t); return <td className={`text-right tabular-nums whitespace-nowrap ${t.canaryCapped || t.marginCapped ? 'text-warning' : ''}`} title={L.title}>{L.text}</td>; })()}
+                                                    <td className="text-fg-4">{t.exitReason}</td>
+                                                    <td className="text-right">{t.origCredit != null ? `₹${fmt(t.origCredit, 1)}` : '—'}</td>
+                                                    <td className="text-right text-fg-5"
+                                                        title={t.ivpAtEntry != null ? 'IV percentile at entry (0-100) — the realized-vol rank the IV gate uses'
+                                                            : 'Not recorded. Until 28-Sep the engine computed IV percentile only for deployments with an IV gate (min_ivp / max_ivp); every trade records it from then on.'}>
+                                                        {t.ivpAtEntry != null ? fmt(t.ivpAtEntry, 0) : '—'}
+                                                    </td>
+                                                    <td className="text-right text-fg-4"
+                                                        title={!hasMargin ? 'No margin was recorded for this trade'
+                                                            : t.marginBasis === 'span' ? "The broker's SPAN margin when the structure was opened"
+                                                                : t.marginBasis === 'exchange-rule' ? "The exchange's margin rule (SPAN + exposure + bought premium): the broker's calculator did not answer at entry"
+                                                                    : "Estimated (heuristic) — the broker's SPAN figure was not available at entry"}>
+                                                        {hasMargin ? `${t.marginBasis === 'span' ? '' : '~'}₹${fmt(t.marginEst)}` : '—'}
+                                                    </td>
+                                                    <td className="text-right">₹{fmt(t.grossPnl)}</td>
+                                                    <td className="text-right text-fg-5">₹{fmt(t.charges)}</td>
+                                                    <td className={`text-right font-semibold ${t.quarantined ? 'text-fg-5' : t.netPnl > 0 ? 'text-success' : 'text-danger'}`}>
+                                                        ₹{fmt(t.netPnl)}
+                                                        {t.quarantined && <span className="ml-1 text-4xs text-warning no-underline" title="fake fill — not counted">⚠ void</span>}
+                                                    </td>
+                                                    <td className={`text-right ${t.quarantined || rom == null ? 'text-fg-5' : rom > 0 ? 'text-success' : rom < 0 ? 'text-danger' : 'text-fg-4'}`}>
+                                                        {rom == null ? '—' : `${fmt(rom, 2)}%`}
+                                                    </td>
+                                                    <td className={`text-right ${numOrNull(t.maeRupees) < 0 ? 'text-danger' : 'text-fg-5'}`}>
+                                                        {numOrNull(t.maeRupees) == null ? '—' : `₹${fmt(t.maeRupees)}`}
+                                                    </td>
+                                                    <td className={`text-right ${numOrNull(t.mfeRupees) > 0 ? 'text-success' : 'text-fg-5'}`}>
+                                                        {numOrNull(t.mfeRupees) == null ? '—' : `₹${fmt(t.mfeRupees)}`}
+                                                    </td>
+                                                </tr>
+                                                {openT && !full && (
+                                                    <tr className="bg-slate-900/60"><td colSpan={17} className="p-2 text-3xs text-fg-5">Loading legs and path…</td></tr>
+                                                )}
+                                                {openT && full && (
+                                                    <tr className="bg-slate-900/60"><td colSpan={17} className="p-2"><FitVisibleWidth>
+                                                        <div className="text-3xs text-fg-4 mb-1">Held {full.exitAt ? fmtSpan(full.entryAt, full.exitAt) : fmtDur(full.entryAt)} · spot {fmt(full.entrySpot)} → {fmt(full.exitSpot)} · net credit at entry ₹{fmt(full.origCredit, 1)}/u · {tradeLots(full).lots ? `${tradeLots(full).title}` : 'lots not recorded'}</div>
+                                                        {/* What it DID while open — MAE/MFE and the gave-back number.
+                                                            Renders its own explanation for pre-feature trades. */}
+                                                        <TradeStory trade={full} istTime={istTime} />
+                                                        <TradePnlExplain tradeId={full._id} />
+                                                        <div className="mb-2"><TradeStopReplay trade={full} istTime={istTime} istDateTime={istDateTime} istSpan={istSpan} /></div>
+                                                        {allLegs.length > 0 ? (
+                                                            <table className="w-full text-3xs font-mono text-fg-3 [&_th]:px-1.5 [&_td]:px-1.5">
+                                                                <thead><tr className="text-fg-5 text-left"><th>Leg</th><th>Strike</th><th className="text-right" title="Units in this leg's order: lots × lot size × the leg's ratio">Qty</th><th className="text-right">Entry ₹</th><th className="text-right" title="the leg stop: a short leg is bought back at leg_sl_x × its entry premium">Stop ₹</th><th className="text-right">Exit ₹</th><th>Close</th></tr></thead>
+                                                                <tbody>{allLegs.map((l, j) => {
+                                                                    const legStop = full.stops?.legStops?.[l.symbol];
+                                                                    const legStopHit = l.closeReason === 'LEG_SL';
+                                                                    return (
+                                                                    <tr key={j} className="border-t border-line-0/60">
+                                                                        <td className={l.action === 'BUY' ? 'text-success' : 'text-danger'}>{l.action} {l.type}</td>
+                                                                        <td>{l.strike}{l.ratio > 1 ? ` ×${l.ratio}` : ''}</td>
+                                                                        <td className="text-right">{Number(l.qty) > 0 ? fmt(l.qty) : '—'}</td>
+                                                                        <td className="text-right">{fmt(l.entryPrice, 2)}</td>
+                                                                        <td className={`text-right ${legStopHit ? 'text-danger font-semibold' : 'text-fg-5'}`}
+                                                                            title={legStopHit && l.triggerQuote != null ? `tripped by a quote of ${fmt(l.triggerQuote, 2)}` : undefined}>
+                                                                            {legStop != null ? fmt(legStop, 2) : '—'}
+                                                                        </td>
+                                                                        <td className="text-right">{l.exitPrice != null ? fmt(l.exitPrice, 2) : '—'}</td>
+                                                                        <td className="text-fg-5">{l.closeReason || l.reason || l.status || '—'}</td>
+                                                                    </tr>
+                                                                    );
+                                                                })}
+                                                                {/* an unwound entry: the leg that failed, and those never sent */}
+                                                                {failedLegRows(full).map((l, j) => (
+                                                                    <tr key={`f${j}`} className="border-t border-line-0/60">
+                                                                        <td className={l.action === 'BUY' ? 'text-success' : 'text-danger'}>{l.action} {l.type}</td>
+                                                                        <td>{l.strike ?? String(l.symbol || '').replace(/^(NSE|BSE):/, '')}</td>
+                                                                        <td className="text-right text-fg-5">—</td><td className="text-right text-fg-5">—</td><td className="text-right text-fg-5">—</td><td className="text-right text-fg-5">—</td>
+                                                                        <td className="text-danger font-sans">{l.note}</td>
+                                                                    </tr>
+                                                                ))}</tbody>
+                                                            </table>
+                                                        ) : <div className="text-3xs text-fg-5">No leg detail stored for this trade.</div>}
+                                                    </FitVisibleWidth></td></tr>
+                                                )}
+                                                </React.Fragment>
+                                                );
+                                            })}
+                                        </tbody>
+                                    </table>
+                                    {resPages > 1 && (
+                                        <div className="flex flex-wrap items-center justify-between gap-2 mt-2 text-2xs text-fg-4">
+                                            <span>Showing {resPage * RES_PAGE + 1}–{Math.min((resPage + 1) * RES_PAGE, resMatched)} of {resMatched}</span>
+                                            <div className="flex items-center gap-1">
+                                                <button type="button" disabled={resPage === 0} onClick={() => setResTable(t => ({ ...t, page: Math.max(0, resPage - 1) }))}
+                                                    className="px-2 py-0.5 rounded border border-line bg-slate-800 hover:text-fg disabled:opacity-40">‹ Prev</button>
+                                                <span className="px-1">Page {resPage + 1} of {resPages}</span>
+                                                <button type="button" disabled={resPage >= resPages - 1} onClick={() => setResTable(t => ({ ...t, page: Math.min(resPages - 1, resPage + 1) }))}
+                                                    className="px-2 py-0.5 rounded border border-line bg-slate-800 hover:text-fg disabled:opacity-40">Next ›</button>
+                                            </div>
+                                        </div>
+                                    )}
+                                    {resMatched === 0 && (
+                                        <div className="text-2xs text-fg-5 py-3 text-center">No round-trip matches the search / exit-reason filter.</div>
+                                    )}
+                                </Panel>
 
-                            {/* How each day went, minute by minute — LAST, after the round-trips (it is the
-                                longest section and split the breakdowns from the trades). Built from the
-                                round-trips' own recorded paths, same filter as the table. */}
-                            {/* the analyses of these round trips (user 5-Dec-2026) — each folded, asked only when opened */}
-                            <LossAnatomyPanel params={resInsightParams} />
-                            <PnlExplainPanel params={resInsightParams} />
-                            <FillQualityPanel params={resInsightParams} />
-                            <ReconcilePanel />
+                                {/* How each day went, minute by minute — after the round-trips. Built from the
+                                    round-trips' own recorded paths, same filter as the table. */}
+                                <ResultsDayCurves filter={resFilterQ} since={resWindow.since} until={resWindow.until} />
+                            </>)}
 
-                            <ResultsDayCurves filter={resFilterQ} since={resWindow.since} until={resWindow.until} />
+                            {/* Checks: the analyses of these round trips (user 5-Dec-2026) — each folded, asked only when opened */}
+                            {resultsView === 'checks' && (<>
+                                <LossAnatomyPanel params={resInsightParams} />
+                                <PnlExplainPanel params={resInsightParams} />
+                                <FillQualityPanel params={resInsightParams} />
+                                <ReconcilePanel />
+                            </>)}
                         </>
                     )}
                 </div>
