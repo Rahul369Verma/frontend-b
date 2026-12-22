@@ -24,7 +24,7 @@ export default {
 **Broker plan.** The table under the datasets shows Fyers' published limits on our plan (**Standard**) next to **Prime**: requests per second, minute and day, live-feed symbols, how far back candles go, expired-contract data, brokerage and price. Below it, **Limit replies from Fyers** counts the days production was refused because it sent more requests in a minute than the plan allows. A row shows **Could not measure** with the reason when a store cannot be reached (on dev, usually the database tunnel is not running).
 
 **Fyers accounts for downloads.** Research downloads (expired options, history) spread their requests over **every connected Fyers account**, each at its own limits, so each account you add makes them faster. The table lists each account:
-- **Token used:** this server's own, or **borrowed from production** (read-only; this server never logs in an app production uses).
+- **Token used:** this server's own, or **borrowed from production** (read-only). Fyers keeps one session per account per API app, so this server never logs in an app on which production holds a live session: production's active account, and the accounts its downloads log in each morning (e.g. mohit). It logs one in itself only after production's token has ended.
 - **Plan:** set **marked Prime** on an account with FYERS Prime. It is paced as Prime only once it has also proved it, by answering more than 10 expired-intraday requests in a day (the Standard cap).
 - **Now:** how fast downloads may use it right now, or why it may not. Downloads run **only after market hours** (weekdays 15:50–08:30 IST, from 5 minutes after the NSE/BSE close, and all weekend), only on production, and only while no LIVE position is open. Then each account runs at its share of its limit (see **Limit for downloads**). An account no server trades on uses its **whole daily cap** (Standard: 5,000 requests) unless you set a share.
 - **Trading account** (a server's active account, e.g. Main): its daily cap belongs to that day's trades. A request after midnight on a weekday comes off that day's cap, so it downloads on weekday nights only once the platform has **measured** that Fyers does not cap its day. The proof is its server sending more than the plan's daily cap on one of the last 3 days with no daily-cap refusal. Until then it downloads only on Saturday and Sunday. It also runs less what its own server is using, and steps aside while that server sends 10 or more requests a minute.
@@ -34,7 +34,21 @@ export default {
 - **Stopped for today:** the row says why and when it comes back (00:00 IST). **Use again now** lets it download until its next refusal, and then it stops again. It is offered only while that refusal stays within Fyers' 3; the dialog says how many it has had, and that refusals from someone else's app count too.
 - **Stop downloads / Use for downloads:** whether downloads use the account at all. Every account is used by default, so each night uses the limits of every connected account. **default** forgets your choice.
 
-What an account may download is learned from its answers. One that refuses data older than 2 years is not asked for it again that day. To add an account, use Settings → [Fyers broker accounts](settings#fyers).`,
+What an account may download is learned from its answers. One that refuses data older than 2 years is not asked for it again that day. To add an account, use Settings → [Fyers broker accounts](settings#fyers).
+
+**Research history (Auto, backtests).** The Auto optimizer, backtests, sweeps and the single-leg optimizer load years of candles. They go through the **Prime account first** (FYERS Prime: 500 requests a minute), so a three-year Auto loads in minutes instead of about 45 minutes on the trading account (Standard: 50 a minute, shared with production's live trading, and 15 a minute on dev while an exchange is open). A chunk the Prime account cannot serve comes through this server's trading account as before. **Live trading never uses it.** The panel shows:
+- **Now:** through which account, with whose token and at what pace, or why not. It falls back to the trading account in these cases:
+  - you switched it off;
+  - production stopped the account for today;
+  - production's refusals and this server's together reached the account's limit;
+  - production's own Prime downloads are running (research gives way within 15 seconds);
+  - no live token exists and the account is not saved here.
+- **Settings** (this server's own, default or yours, checked by the server):
+  - on/off;
+  - the **pace**, 10–450 a minute (default 200; at most 90% of Prime's minute, because the account's owner uses it too);
+  - **stop for the day after** 1–2 of this server's own per-minute refusals (default 1).
+- **Today:** requests, how many the Prime account served and how many fell back. Also each per-minute refusal, production's and this server's, against the account's limit (Fyers blocks the account for the day after more than 3). **Use again now** appears when research stopped because of its own refusal, and only while one more refusal stays within Fyers' 3.
+- **Its token:** production's while it is unexpired. When production's has ended, this server logs the account in itself, if the account is saved here in Settings → Broker accounts as **Downloads only**.`,
         },
         {
             id: 'market-data-home',

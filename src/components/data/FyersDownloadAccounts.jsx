@@ -57,7 +57,7 @@ function Notes({ r }) {
         <>
             {r.shared && <div className="text-2xs text-warning">trading account of {r.shared} — shares its budget</div>}
             {r.outsideUse && <div className="text-2xs text-warning">downloads only — someone else also uses it through their own app: their requests share this account's limits and are not visible here</div>}
-            {r.loginBlocked && <div className="text-2xs text-fg-5">not logged in here: production trades on that same app ({r.loginBlocked.join(', ')})</div>}
+            {r.loginBlocked && <div className="text-2xs text-fg-5">not logged in here: production holds a live session on that same app ({r.loginBlocked.join(', ')}) — its token is borrowed; a login here would end it</div>}
             {r.refusesOld && <div className="text-2xs text-fg-5">refused data older than 2 years today — not asked for it</div>}
             {r.refusesSeconds && <div className="text-2xs text-fg-5">refused 5-second bars today — its downloads use 1-minute bars</div>}
             {r.noDailyCapDay && r.plan !== 'prime' && <div className="text-2xs text-fg-5">no daily cap on expired intraday (served more than 10 on {r.noDailyCapDay})</div>}

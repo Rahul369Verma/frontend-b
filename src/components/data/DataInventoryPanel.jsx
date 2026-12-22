@@ -15,6 +15,7 @@ import { istDateTime, istDayLabel, num } from '../viz/tokens.js';
 import { bytes, when } from './inventoryFormat.js';
 import useRemWidth from '../../hooks/useRemWidth.js';
 import FyersDownloadAccounts from './FyersDownloadAccounts.jsx';
+import ResearchHistoryPanel from './ResearchHistoryPanel.jsx';
 
 const WIDE_REM = 64;
 const stored = (d) => (d.rows == null ? '—' : `${num(d.rows, 0)} ${d.unit || ''}`.trim());
@@ -224,6 +225,7 @@ export default function DataInventoryPanel() {
                         ))}
                         <FyersPlan fyers={d.fyers} wide={wide} />
                         <FyersDownloadAccounts wide={wide} />
+                        <ResearchHistoryPanel />
                     </>
                 )}
             </div>
