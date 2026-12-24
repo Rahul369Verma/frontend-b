@@ -156,6 +156,31 @@ describe('the bid-only stop wait and the margin spare (21-Dec-2026: "everything 
     });
 });
 
+describe('enter only near expiry (24-Dec-2026: "please make that setting")', () => {
+    beforeEach(() => { axios.patch.mockClear(); });
+    it('shows "every day" as the default, sends the trading days to the server, and empty clears it back', async () => {
+        render(<MemoryRouter initialEntries={['/multi-leg?tab=deploy']}><MultiLeg /></MemoryRouter>);
+        fireEvent.click(await screen.findByRole('button', { name: 'Edit nifty-atm-straddle' }, { timeout: 5000 }));
+        const banner = await screen.findByTestId('editing-deployment');
+        const box = screen.getByLabelText('Enter only within trading days of expiry');
+        // unset on the deployment: every day, said as the default; no raw max_dte_entry box beside it
+        expect(screen.getByTestId('near-expiry-now').textContent).toBe('every day (default)');
+        expect(box.value).toBe('');
+        fireEvent.change(box, { target: { value: '1' } });
+        expect(screen.getByTestId('near-expiry-now').textContent).toBe('expiry day + 1 trading day before (yours)');
+        expect(screen.queryAllByText('max_dte_entry')).toHaveLength(0);
+        fireEvent.click(within(banner).getByRole('button', { name: 'Save to deployment' }));
+        await waitFor(() => expect(axios.patch.mock.calls.some(([, b]) => b.dryRun && b.params.max_dte_entry === 1)).toBe(true));
+        const [url] = axios.patch.mock.calls.find(([, b]) => b.dryRun && b.params.max_dte_entry === 1);
+        expect(url).toMatch(/\/multileg\/deployments\/dep1$/);
+        fireEvent.change(box, { target: { value: '0' } });
+        expect(screen.getByTestId('near-expiry-now').textContent).toBe('expiry day only (yours)');
+        // emptied: the key goes, so it trades every day again
+        fireEvent.change(box, { target: { value: '' } });
+        expect(screen.getByTestId('near-expiry-now').textContent).toBe('every day (default)');
+    });
+});
+
 describe('Backtest & update… from Results (a stop and target combination)', () => {
     beforeEach(() => { axios.patch.mockClear(); axios.post.mockClear(); });
     const TRY = JSON.stringify({ key: 'tp_pct_credit', combo: { legSlX: 1.5, maxLoss: 0, tp: 20 }, label: '★ Best net', from: '2026-11-06', source: 'archive',

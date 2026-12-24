@@ -13,9 +13,13 @@
  * one question per view instead of four tables on one screen —
  *   Is it working?   one row per trigger: new paper buys, the study, both halves, the control
  *   Paper buys       one DAY at a time, filterable by trigger, in plain column names
- *   When to sell     every recorded exit on the new buys, and the best re-run ones
+ *   When to sell     each trigger's booked exit (a setting: FollowSettings, with the study's best and
+ *                    "Use this"), every recorded exit on the new buys, and the best re-run ones
+ *   Full results     every way of selling like a single-leg backtest (FollowResults): how much the paper
+ *                    buys made, where the money was steady, trades, win rate, profit factor, drawdown…
  *   Past-data study  the same rule on every recorded day, with its halves and control
  * and "What the words mean" for the vocabulary. It lives on Multi-Leg → Research.
+ * Each trigger's buys are booked at its own exit (23-Dec-2026): the labels come from rule.booked.
  */
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
@@ -30,11 +34,13 @@ import useRemWidth from '../../hooks/useRemWidth.js';
 import { toast } from '../toastStore.js';
 import {
     shortOption, gridLabel, statText, triggerLabel, triggerShort, followState, alsoText,
-    triggerPlain, exitHeader, halvesVerdict, followDays, triggerCounts,
+    triggerPlain, exitHeader, halvesVerdict, followDays, triggerCounts, bookedLabelOf, bookedSummaryLabel,
 } from './legStopFollowFormat.js';
+import FollowSettings from './FollowSettings.jsx';
+import FollowResults from './FollowResults.jsx';
 
 const EXIT_ORDER = ['tp15', 'm15', 'm30', 'm60', 'eod', 'tp30sl20', 'tp50sl25'];
-const VIEW_IDS = ['summary', 'buys', 'exits', 'study'];
+const VIEW_IDS = ['summary', 'buys', 'exits', 'results', 'study'];
 const num = (n) => (Number.isFinite(Number(n)) ? Number(n).toLocaleString('en-IN') : '—');
 const pct = (w) => `${Math.round((Number(w) || 0) * 100)}%`;
 
@@ -54,19 +60,20 @@ const Head = ({ children, title }) => <span title={title} className="inline-bloc
 // ── Is it working? ───────────────────────────────────────────────────────────────────────────────
 
 function SummaryView({ data, rule, narrow }) {
-    const booked = rule.bookedExit;
+    const old = rule.bookedExit;   // the exit every buy was booked at before the setting (23-Dec-2026)
     const rep = data.study?.report;
     const sum = data.summary || {};
     const closed = sum.closedDays || 0;
     const rows = (rule.triggers || []).map((t) => t.key).map((k) => {
-        const st = rep?.triggers?.[k]?.named?.[booked] || null;
-        return { _key: k, k, live: sum.byTrigger?.[k]?.[booked] || null, st, halves: halvesVerdict(st), best: rep?.triggers?.[k]?.best?.[0] || null };
+        // the study's buys at the exit it booked them at (a study from before the setting: the old exit)
+        const st = rep?.triggers?.[k]?.booked || rep?.triggers?.[k]?.named?.[old] || null;
+        return { _key: k, k, live: sum.byTrigger?.[k]?.booked || sum.byTrigger?.[k]?.[old] || null, st, halves: halvesVerdict(st), best: rep?.triggers?.[k]?.best?.[0] || null };
     });
     return (
         <div className="space-y-3" data-testid="follow-summary">
             <p className="text-2xs text-fg-4 max-w-3xl">
                 Each number is the average result of <b>one paper buy</b> (1 lot, after charges), sold the way the test counts it:
-                {' '}<b>{rule.exits?.[booked] || booked}</b>. <b>Win</b> is the share of buys that made money.
+                {' '}<b>{bookedSummaryLabel(rule)}</b> (each trigger&apos;s exit is a setting: When to sell). <b>Win</b> is the share of buys that made money.
             </p>
             {narrow ? (
                 <div className="space-y-2">
@@ -82,7 +89,7 @@ function SummaryView({ data, rule, narrow }) {
             ) : (
                 <DataTable dense rows={rows}
                     columns={[
-                        { key: 'k', header: 'When it buys', render: (r) => <span className="text-fg-2" title={triggerLabel(rule, r.k)}>{triggerPlain(r.k)}</span> },
+                        { key: 'k', header: 'When it buys', render: (r) => <span className="text-fg-2 whitespace-normal" title={triggerLabel(rule, r.k)}>{triggerPlain(r.k)}<span className="block text-3xs text-fg-5">booked at {bookedLabelOf(rule, r.k)}</span></span> },
                         { key: 'live', header: <Head title="The paper buys made by the engine, on days that are over">New paper buys ({closed} finished day{closed === 1 ? '' : 's'})</Head>, align: 'right', render: (r) => <StatCell s={r.live} /> },
                         { key: 'st', header: <Head title="The same rule run on every recorded day before (Past-data study)">Past data (study)</Head>, align: 'right', render: (r) => <StatCell s={r.st?.all} /> },
                         { key: 'halves', header: <Head title="The study's period cut in two. A result that works in only one half is probably luck.">Both halves of the study?</Head>, render: (r) => (r.halves ? <Chip tone={r.halves.tone}>{r.halves.text}</Chip> : <span className="text-fg-5">—</span>) },
@@ -172,7 +179,7 @@ function BuysView({ follows, rule, skipped, narrow }) {
                                 { key: 'symbol', header: 'Option bought', render: (f) => <span title={`${f.symbol} · expiry ${f.expiry || '—'}`}>{shortOption(f.symbol)}{f.tags?.expiryDay ? <Chip tone="warning" className="ml-1">expiry day</Chip> : null}{f.tags?.late ? <Chip tone="muted" className="ml-1">after 13:30</Chip> : null}</span> },
                                 { key: 'src', header: <Head title="The deployment whose sold option was losing. +N more: other deployments that reached the same option on the same trigger">Losing strategy</Head>, render: (f) => <span className="whitespace-normal" title={(f.alsoTriggeredBy || []).map((x) => x.name).join(', ')}>{f.source?.name || '—'} <span className="text-fg-5">{alsoText(f)}</span></span> },
                                 { key: 'entry', header: <Head title="The price paid: the ask when it bought">Paid</Head>, align: 'right', render: (f) => <span title={f.entrySource}>{premium(f.entryPx)}</span> },
-                                { key: 'booked', header: <Head title={`What the test counts: ${rule.exits?.[rule.bookedExit] || rule.bookedExit}, 1 lot, after charges`}>Result</Head>, align: 'right', render: (f) => <span title={f.exitWhy || ''}><Net v={f.netPnl} /></span> },
+                                { key: 'booked', header: <Head title="What the test counts: the buy sold at the exit set for its trigger when it was bought, 1 lot, after charges">Result</Head>, align: 'right', render: (f) => <span title={`booked at ${f.booked?.key ? gridLabel(f.booked.key) : rule.exits?.[rule.bookedExit] || ''}: ${f.exitWhy || ''}`}><Net v={f.netPnl} /></span> },
                                 { key: 'm60', header: <Head title="The same buy, had it been sold 60 minutes later">If sold after 60 min</Head>, align: 'right', render: (f) => <Net v={f.exits?.m60?.net} /> },
                                 { key: 'eod', header: <Head title="The same buy, had it been held to 15:10">If held to 15:10</Head>, align: 'right', render: (f) => <Net v={f.exits?.eod?.net} /> },
                                 { key: 'state', header: 'Status', render: (f) => <span className="text-fg-4 whitespace-nowrap">{followState(f)}</span> },
@@ -203,16 +210,20 @@ function ExitTable({ rule, rows, exits, cell, testid }) {
     );
 }
 
-function ExitsView({ data, rule, exits }) {
+function ExitsView({ data, rule, exits, onSaved }) {
     const sum = data.summary || {};
     const trig = (rule.triggers || []).map((t) => t.key);
     const best = trig.map((k) => ({ k, g: (data.grid?.[k] || [])[0] })).filter((x) => x.g && x.g.n);
     return (
-        <div className="space-y-2" data-testid="follow-results">
+        <div className="space-y-3" data-testid="follow-results">
+            <Card variant="inset" title="Your setting: the exit each trigger's buys are booked at" storageKey="fold:multi-leg|follow-settings"
+                summary={trig.map((k) => `${triggerShort(k)}: ${bookedLabelOf(rule, k)}`).join(' · ')}>
+                <FollowSettings onSaved={onSaved} />
+            </Card>
             <p className="text-2xs text-fg-4 max-w-3xl">
-                Every paper buy is sold at <b>{rule.exits?.[rule.bookedExit] || rule.bookedExit}</b>: that is the result the test counts.
+                Every paper buy is sold at the exit set for its trigger (now: {trig.map((k) => `${triggerShort(k)} ${bookedLabelOf(rule, k)}`).join('; ')}): that is the result the test counts.
                 The same buys are also priced at the other exits below, so you can see which way of selling would have done best.
-                Only days that are over count ({sum.closedDays ?? 0} so far).
+                Only days that are over count ({sum.closedDays ?? 0} so far). Every way of selling with all its numbers: <b>Full results</b>.
             </p>
             <ExitTable rule={rule} exits={exits}
                 rows={trig.map((k) => ({ _key: k, label: triggerPlain(k), k }))}
@@ -228,6 +239,12 @@ function ExitsView({ data, rule, exits }) {
                         {best.map(({ k, g }) => <li key={k}><span className="text-fg-2">{triggerPlain(k)}:</span> {gridLabel(g.key)} → {statText(g)}</li>)}
                     </ul>
                 </div>
+            )}
+            {data.gridExcluded?.total > 0 && (
+                <p className="text-3xs text-fg-5 max-w-3xl" data-testid="follow-grid-excluded">
+                    Left out of the re-run: {Object.entries(data.gridExcluded.reasons || {}).map(([why, n]) => `${n} buy${n === 1 ? '' : 's'} ${why}`).join(' · ')}.
+                    {' '}Their booked results in the table above still count.
+                </p>
             )}
         </div>
     );
@@ -314,7 +331,7 @@ function Words({ rule }) {
             <ul className="space-y-1 text-2xs text-fg-3 max-w-3xl" data-testid="follow-words">
                 <W t="1.2× / 1.3× / 1.4×">the option a strategy SOLD now costs 1.2 / 1.3 / 1.4 times what it was sold for (up 20 / 30 / 40%): that strategy is losing on it.</W>
                 <W t="Stop-loss fired">the strategy's own stop on that option closed it.</W>
-                <W t="Booked">how the test counts a buy: {rule.exits?.[rule.bookedExit] || rule.bookedExit}.</W>
+                <W t="Booked">how the test counts a buy: sold at the exit set for its trigger when it was bought (now: {bookedSummaryLabel(rule)}; a setting under When to sell).</W>
                 <W t="After 15 / 30 / 60 min, held to 15:10, target / stop">the same buy priced as if it had been sold that way instead.</W>
                 <W t="Win %">the share of buys that made money after charges.</W>
                 <W t="1st half / 2nd half">the study's period cut in two. A rule worth keeping makes money in both.</W>
@@ -325,7 +342,7 @@ function Words({ rule }) {
     );
 }
 
-export function LegStopFollowView({ data, onStudy, busy, narrow }) {
+export function LegStopFollowView({ data, onStudy, busy, narrow, onPerStrategy = null, onSettingsSaved = null }) {
     const [view, setView] = useLocalStorage('ml.follow.view', 'summary', { validate: (v) => VIEW_IDS.includes(v) });
     if (!data) return null;
     const rule = data.rule || {};
@@ -338,7 +355,8 @@ export function LegStopFollowView({ data, onStudy, busy, narrow }) {
     const tabs = [
         { id: 'summary', label: 'Is it working?', hint: 'One line per trigger: the new paper buys next to the past-data study' },
         { id: 'buys', label: `Paper buys (${follows.length})`, hint: 'Every paper buy, one day at a time' },
-        { id: 'exits', label: 'When to sell', hint: 'The same buys priced at every exit: which way of selling did best' },
+        { id: 'exits', label: 'When to sell', hint: 'Each trigger\'s booked exit (your setting), and the same buys priced at every exit' },
+        { id: 'results', label: 'Full results', hint: 'Every way of selling like a single-leg backtest: how much the paper buys made, where the money was steady, trades, win rate, profit factor, drawdown, consistency' },
         { id: 'study', label: 'Past-data study', hint: 'The same rule run on every recorded day before' },
     ];
     return (
@@ -357,18 +375,25 @@ export function LegStopFollowView({ data, onStudy, busy, narrow }) {
             </div>
             {!data.enabled && <StatusBadge level="warning">Off on this server (MULTILEG_LEG_STOP_FOLLOW=off): no new follows.</StatusBadge>}
             {data.enabled && !data.engineRunning && <StatusBadge level="info">The multileg engine does not run on this server: follows are opened where it runs (production).</StatusBadge>}
+            {onPerStrategy && (
+                <p className="text-2xs text-fg-4" data-testid="follow-per-strategy-link">
+                    This is the whole book. Each strategy's own paper buys, its best way to sell on past data, how long to hold and when:{' '}
+                    <button type="button" onClick={onPerStrategy} className="text-primary-ink hover:underline">Results → Leg-stop follow</button>.
+                </p>
+            )}
 
             <Tabs size="sm" ariaLabel="Leg-stop follow views" tabs={tabs} value={view} onChange={setView} />
             {view === 'summary' && <SummaryView data={data} rule={rule} narrow={narrow} />}
             {view === 'buys' && <BuysView follows={follows} rule={rule} skipped={data.skipped} narrow={narrow} />}
-            {view === 'exits' && <ExitsView data={data} rule={rule} exits={exits} />}
+            {view === 'exits' && <ExitsView data={data} rule={rule} exits={exits} onSaved={onSettingsSaved} />}
+            {view === 'results' && <FollowResults />}
             {view === 'study' && <StudyView study={data.study} rule={rule} exits={exits} job={job} busy={busy} onStudy={onStudy} />}
             <Words rule={rule} />
         </div>
     );
 }
 
-export default function LegStopFollowPanel() {
+export default function LegStopFollowPanel({ onPerStrategy = null }) {
     const [data, setData] = useState(null);
     const [err, setErr] = useState(null);
     const [busy, setBusy] = useState(false);
@@ -398,7 +423,7 @@ export default function LegStopFollowPanel() {
                 open={open} onOpenChange={setOpen} summary={summary}>
                 {err && <Placeholder>Could not load the follows: {err}</Placeholder>}
                 {!data && !err && <Spinner label="Loading follows…" />}
-                <LegStopFollowView data={data} onStudy={onStudy} busy={busy} narrow={rem != null && rem < 70} />
+                <LegStopFollowView data={data} onStudy={onStudy} busy={busy} narrow={rem != null && rem < 70} onPerStrategy={onPerStrategy} onSettingsSaved={load} />
             </Card>
         </div>
     );

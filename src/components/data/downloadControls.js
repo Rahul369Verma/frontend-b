@@ -89,3 +89,90 @@ export const SETTING_TEXT = Object.freeze({
         hint: 'Nothing starts, and a run stops, while a LIVE position is open. Off: downloads go on beside live trading.',
     },
 });
+
+/**
+ * The collector's settings that hold a number or a day (23-Dec-2026, backend marketDataHome SETTINGS_KIND; user: "None
+ * of these get fixed on their own … please fix this"): their words, the unit after the box, and what each does.
+ */
+export const VALUE_SETTING_TEXT = Object.freeze({
+    expiredGraceDays: {
+        label: 'Ask again about a just-expired contract for',
+        unit: 'days after its expiry',
+        hint: 'Fyers sometimes answers a contract that has just expired with no bars, or with bars that stop before its expiry day (all 66 NIFTY 15-Dec-2026 contracts came back empty 2½ days after it). Each night until this many days after its expiry such a contract is asked again, and only a fuller answer replaces the stored one; after that it is final, with its reason in the job\'s output. The 1-minute and the 5-second downloads both use it.',
+    },
+    emptyRecheckStrikes: {
+        label: 'Ask once more for an older empty contract within',
+        unit: 'strikes of the money (0 = never)',
+        hint: 'A contract this close to the money at some session of its life surely traded, so an empty answer is more likely Fyers\' gap than no trades: it is asked one more time, once. Farther ones stay final.',
+    },
+    spotHistoryFrom: {
+        label: 'Save the indexes\' own 1-minute prices from',
+        unit: '',
+        hint: 'Once, through the Prime account (about 300 requests of 90 days each, newest first): NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY, NIFTYNXT50, INDIA VIX, SENSEX and BANKEX, from this day up to their first 5-second day. Research reads them from the store instead of asking Fyers each time. An earlier day fetches only the days still missing; if Fyers refuses the oldest days, the job\'s output says which and asks again the next day, and a later day here stops asking.',
+    },
+});
+
+/**
+ * What the platform records and keeps (23-Dec-2026, backend marketDataHome SETTINGS_KIND; user: "we need to save
+ * everything index data OI volume bid ask and contaracts and commodities everything fyers have"). A number setting
+ * whose kind has a `word` may also hold it: `wordLabel` is the tick box for it.
+ */
+export const RECORDING_SETTING_TEXT = Object.freeze({
+    keepChainDays: {
+        label: 'Keep the recorded NSE/BSE option chains for',
+        unit: 'days',
+        wordLabel: 'forever',
+        hint: 'Every minute in market hours the server saves each index\'s option chain: bid, ask, last price, OI, volume and IV of every strike it asks for. Fyers keeps no history of bid/ask, so a deleted day can never be downloaded again. Forever is the default since 23-Dec-2026 (was 180 days): about 0.9 GB a year at 10 strikes a side, about 4.5 GB at 50. A shorter time is refused while older chains exist, and it says how many.',
+    },
+    keepMcxChainDays: {
+        label: 'Keep the recorded MCX option chains for',
+        unit: 'days',
+        wordLabel: 'forever',
+        hint: 'The same for MCX (every minute while MCX is open, and the next series every 5 minutes): about 4 GB a year at 10 strikes a side. Forever since 23-Dec-2026 (was 365 days).',
+    },
+    keepDeltaChainDays: {
+        label: 'Keep the recorded Delta Exchange option chains for',
+        unit: 'days',
+        wordLabel: 'forever',
+        hint: 'Crypto option chains recorded around the clock (not Fyers): about 12.5 GB a year, so they keep 365 days unless you choose more.',
+    },
+    chainStrikes: {
+        label: 'Strikes each side of the money in each recorded NSE/BSE chain',
+        unit: 'strikes (Fyers allows up to 50)',
+        hint: 'Any width is the same one request a minute per index on the trading account; only the disk grows (about 0.9 GB a year at 10, 4.5 GB at 50). 50 since 23-Dec-2026 (was 10, which missed the wings of the iron condors). PCR, max pain and the OI walls stay measured on the 10 nearest strikes, so they compare with every chain since Sep-2026.',
+    },
+    mcxChainStrikes: {
+        label: 'Strikes each side of the money in each recorded MCX chain',
+        unit: 'strikes (Fyers allows up to 50)',
+        hint: 'The same one request per commodity at any width. About 4 GB a year at 10; at 50 roughly three times that (most MCX chains list fewer than 100 strikes).',
+    },
+    marksWings: {
+        label: 'Save expired index options at 1-minute within',
+        unit: 'strikes of the money',
+        wordLabel: 'every strike',
+        hint: 'Prices, volume, OI and IV of expired NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY, SENSEX and BANKEX options through the Prime account at night. 12 saved 115,358 of the 442,151 listed contracts (26%, 23-Dec-2026). Every strike adds about 327,000 requests (about a week of nights at Mohit\'s share) and 5–10 GB; the other Prime downloads wait meanwhile.',
+    },
+    secondsWings: {
+        label: 'Of those, save 5-second bars within',
+        unit: 'strikes of the money',
+        hint: 'The 5-second backfill takes only expired index options this near the money; farther ones keep their 1-minute prices (the job\'s output counts them). 5-second bars of every strike would need about 100 GB, and the disk has about 107 GB free. MCX options are not affected.',
+    },
+});
+
+/** A setting's origin: "default", or "yours (default 7)". */
+export const settingOrigin = (isSet, dflt) => (isSet ? `yours (default ${dflt})` : 'default');
+
+/** A recording's retention in words: 'forever', '365 days', or '—' (no expiry index read). */
+export const keepText = (v) => (v === 'forever' ? 'forever' : Number.isFinite(Number(v)) && v != null ? `${v} days` : '—');
+
+/**
+ * An account's daily pause in words (23-Dec-2026, backend fyersPool describe() → quiet: {window, set, off,
+ * defaultWindow, now}).
+ */
+export function quietText(q) {
+    if (!q) return null;
+    if (q.off) return 'no daily pause (yours: switched off)';
+    if (!q.window) return 'no daily pause';
+    const w = `daily pause ${q.window.from}–${q.window.to} IST`;
+    return q.set ? `${w} (yours)` : `${w} (the default for a "Downloads only" account)`;
+}

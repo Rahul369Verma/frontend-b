@@ -10,6 +10,7 @@ import QuoteTapePanel from './QuoteTapePanel.jsx';
 import DataHealthPanel from './DataHealthPanel.jsx';
 import DataInventoryPanel from './data/DataInventoryPanel.jsx';
 import MarketDataHomePanel from './data/MarketDataHomePanel.jsx';
+import { keepText } from './data/downloadControls.js';
 
 /**
  * Archive repair: fill the recorder's missing minutes from the broker's 1-minute candles
@@ -512,8 +513,11 @@ const DataManager = () => {
                     </div>
                     <div className="bg-gray-900/70 border border-line rounded p-3">
                         <div className="text-3xs text-fg-5 uppercase">Retention</div>
-                        <div className="text-lg font-bold text-fg-2">{oa.config?.retentionDays}d</div>
-                        <div className="text-3xs text-fg-5">auto-expires · cap ≈ {oa.growth ? fmtBytes(oa.growth.atRetentionBytes) : '—'}</div>
+                        {/* the Data page's keepChainDays as applied to the collection (23-Dec-2026: forever by default) */}
+                        <div className="text-lg font-bold text-fg-2">{keepText(oa.config?.retentionDays)}</div>
+                        <div className="text-3xs text-fg-5">{oa.config?.retentionDays === 'forever'
+                            ? 'never deleted · change it under "What is recorded and kept"'
+                            : `auto-expires · cap ≈ ${oa.growth && oa.growth.atRetentionBytes ? fmtBytes(oa.growth.atRetentionBytes) : '—'}`}</div>
                     </div>
                 </div>
 

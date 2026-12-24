@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import axios from 'axios';
 import ResultsAnalytics from './ResultsAnalytics.jsx';
@@ -95,6 +95,22 @@ describe('ResultsAnalytics drill-down', () => {
     it('without a page window the panel keeps its own 30d/90d/All toggle', async () => {
         renderIt();
         expect(await screen.findByRole('button', { name: '30d' })).toBeInTheDocument();
+    });
+
+    it('Compare under Strategies asks under this page\'s own filters, and again when they change (24-Dec-2026)', async () => {
+        const strategy = (id, name) => ({ deploymentId: id, name, template: 'iron_condor', symbol: 'NSE:NIFTY50-INDEX', tradeMode: 'PAPER', status: 'ACTIVE', lots: 1, trades: 2, net: 600, perTrade: 300, curve: [], flags: [], verdict: 'too-few', open: null });
+        axios.get.mockImplementation((url, cfg) => Promise.resolve({ data:
+            /\/multileg\/scorecard$/.test(url) ? { minTrades: 20, rows: [strategy('a1', 'alpha (PAPER)'), strategy('b2', 'beta (PAPER)')], verdictCounts: { 'too-few': 2 }, open: { n: 0 } }
+                : /\/multileg\/compare$/.test(url) ? { basis: cfg.params.basis, sharedOnly: false, deployments: [] }
+                    : ANALYTICS }));
+        const asked = () => axios.get.mock.calls.filter(([u]) => /\/multileg\/compare$/.test(u)).map(([, cfg]) => cfg.params);
+        const page = (props) => <MemoryRouter><ResultsAnalytics templates={TEMPLATES} tradeMode="PAPER" {...props} /></MemoryRouter>;
+        const view = render(page({ days: 30, dayParams: { day_type: 'expiry' } }));
+        fireEvent.click(await screen.findByRole('checkbox', { name: /alpha/ }));
+        fireEvent.click(screen.getByRole('checkbox', { name: /beta/ }));
+        await waitFor(() => expect(asked()).toEqual([{ ids: 'a1,b2', basis: 'lot', trade_mode: 'PAPER', days: 30, day_type: 'expiry' }]));
+        view.rerender(page({ days: 7 }));
+        await waitFor(() => expect(asked().at(-1)).toEqual({ ids: 'a1,b2', basis: 'lot', trade_mode: 'PAPER', days: 7 }));
     });
 
     it('inside one deployment there is nothing to split — no expander', async () => {

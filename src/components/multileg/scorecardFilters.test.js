@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { DEFAULT_FILTERS, LIVE_CANDIDATES, passes, activeFilterCount, normaliseFilters, sortRows } from './scorecardFilters.js';
+import { DEFAULT_FILTERS, LIVE_CANDIDATES, passes, activeFilterCount, normaliseFilters, sortRows, marginNow, offerNewColumns } from './scorecardFilters.js';
 
 const r = (over = {}) => ({
     name: 'x', verdict: 'on-track', status: 'ACTIVE', trades: 20, net: 9000, perTrade: 450, winRate: 70, profitFactor: 2.1,
@@ -49,5 +49,23 @@ describe('scorecard filters', () => {
         expect(sortRows(rows, { k: 'consistency', dir: 'asc' }).map(x => x.name)).toEqual(['a', 'c', 'b']);
         const ready = [r({ name: 'n', readiness: { status: 'not-ready', passed: 7, total: 8 } }), r({ name: 'y', readiness: { status: 'ready', passed: 6, total: 8 } })];
         expect(sortRows(ready, { k: 'ready', dir: 'desc' }).map(x => x.name)).toEqual(['y', 'n'], 'ready outranks any count of passed checks');
+    });
+    it('margin (23-Dec-2026): a trade at its size now; a maximum finds strategies a smaller account can run', () => {
+        const gold = r({ name: 'gold', margin: { perLot: 2709850, basis: 'span', n: 6, perTrade: 2709850, atSize: { lots: 1, rupees: 2709850 } } });
+        const goldm = r({ name: 'goldm', margin: { perLot: 277798, basis: 'span', n: 12, perTrade: 277798, atSize: { lots: 2, rupees: 555596 } } });
+        const gone = r({ name: 'gone', margin: { perLot: 100000, basis: 'span', n: 3 } });
+        expect([marginNow(gold), marginNow(goldm), marginNow(gone), marginNow(r({ margin: null }))]).toEqual([2709850, 555596, 100000, null]);
+        expect(passes(goldm, { ...DEFAULT_FILTERS, maxMargin: '600000' })).toBe(true);
+        expect(passes(gold, { ...DEFAULT_FILTERS, maxMargin: '600000' })).toBe(false);
+        expect(passes(r({ margin: null }), { ...DEFAULT_FILTERS, maxMargin: '600000' })).toBe(false, 'no margin recorded: cannot be shown to fit');
+        expect(sortRows([goldm, gone, gold], { k: 'margin', dir: 'desc' }).map((x) => x.name)).toEqual(['gold', 'goldm', 'gone']);
+    });
+    it('a column added after the list was saved shows once; hidden again, it stays hidden', () => {
+        const COLS = [{ k: 'net', on: true }, { k: 'margin', on: true, since: '2026-12-23' }, { k: 'tStat', on: false }];
+        expect(offerNewColumns(['net'], null, COLS)).toEqual({ cols: ['net', 'margin'], seen: ['net', 'margin', 'tStat'] });
+        const saved = ['net'];
+        expect(offerNewColumns(saved, ['net', 'margin', 'tStat'], COLS).cols).toBe(saved, 'already offered: left as the user set it');
+        const fresh = ['net', 'margin'];
+        expect(offerNewColumns(fresh, null, COLS).cols).toBe(fresh, 'a new user has it already');
     });
 });

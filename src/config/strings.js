@@ -101,10 +101,25 @@ export const STRINGS = {
         logout: 'Log out',
         logoutTitle: 'Log out — clears session cookie',
         logoutConfirm: 'Log out of the dashboard?',
+        // multi-user (23-Dec-2026): who is signed in, and an admin's Mine/Everyone
+        signedInAs: 'Signed in as {name}',
+        owner: 'owner',
+        signInOff: 'sign-in off',
+        scopeTitle: 'Whose records the pages show',
+        mine: 'Mine',
+        everyone: 'Everyone',
+        scopeMineHelp: 'Your own deployments, trades and results',
+        scopeEveryoneHelp: 'Every user\'s deployments, trades and results (admins only)',
+        scopeEveryoneOn: 'Showing every user\'s records.',
     },
 
     auth: {
         checking: 'Checking session…',
+        notForYou: 'This page is not open to your account',
+        notForYouHelp: 'It is for admins. An admin can change your role on Settings → Users.',
+        firstPasswordTitle: 'Choose your password',
+        firstPasswordBody: 'Welcome, {name}. Your account has a password an admin set: choose your own to continue. The current password is the one you just signed in with.',
+        firstPasswordSave: 'Save and continue',
     },
 
     settings: {

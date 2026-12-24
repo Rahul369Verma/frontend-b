@@ -145,3 +145,145 @@ describe('Where market data lives', () => {
         expect(screen.getByTestId('market-data-job').textContent).toMatch(/schedule: again after 6 h/);
     });
 });
+
+// 23-Dec-2026, user: "None of these get fixed on their own … please fix this": how long a just-expired contract is
+// asked again, which older empty contracts are asked once more, from which day the indexes' 1-minute prices are saved
+describe('Where market data lives: the download settings that hold a number or a day', () => {
+    beforeEach(() => { vi.clearAllMocks(); });
+    const defaults = { autoNight: true, manualAnyHours: true, waitForLive: true, expiredGraceDays: 7, emptyRecheckStrikes: 2, spotHistoryFrom: '2018-01-01' };
+    const kinds = { autoNight: { type: 'bool' }, manualAnyHours: { type: 'bool' }, waitForLive: { type: 'bool' }, expiredGraceDays: { type: 'int', min: 1, max: 30 }, emptyRecheckStrikes: { type: 'int', min: 0, max: 10 }, spotHistoryFrom: { type: 'day', min: '2010-01-01' } };
+    const page = (o = {}) => ({ data: {
+        role: 'home', source: 'default connection', jobsFrom: 'this server', collector: { on: true, why: 'the home (production)', liveOpen: 0, night: true },
+        settings: { ...defaults, waitForLive: false, emptyRecheckStrikes: 3 }, settingsSet: ['waitForLive', 'emptyRecheckStrikes'],
+        settingsRange: { defaults, kinds }, jobs: [job()], rows: [coll()], ...o,
+    } });
+
+    it('shows each value with default or yours, and saves a change through the server', async () => {
+        axios.get.mockResolvedValue(page());
+        axios.put.mockResolvedValue({ data: { ok: true } });
+        render(<MarketDataHomePanel />);
+        const grace = await screen.findByTestId('setting-expiredGraceDays');
+        expect(grace.textContent).toMatch(/^Ask again about a just-expired contract fordays after its expirydefault/);
+        const box = screen.getByLabelText('Ask again about a just-expired contract for');
+        expect(box.value).toBe('7');
+        expect([box.min, box.max]).toEqual(['1', '30']);
+        expect(screen.getByTestId('setting-emptyRecheckStrikes').textContent).toMatch(/yours \(default 2\)/);
+        expect(screen.getByLabelText('Ask once more for an older empty contract within').value).toBe('3');
+        expect(screen.getByLabelText('Save the indexes\' own 1-minute prices from').value).toBe('2018-01-01');
+        // the switches say it too (the switch's own name stays its label)
+        const settings = screen.getByTestId('collector-settings').textContent;
+        expect(settings).toMatch(/Wait while a LIVE position is openyours \(default on\)/);
+        expect(settings).toMatch(/Run now works at any hourdefault/);
+        expect(screen.getByRole('switch', { name: 'Wait while a LIVE position is open' }).getAttribute('aria-checked')).toBe('false');
+        fireEvent.change(box, { target: { value: '3' } });
+        // the server keeps it: the page reads it back as yours
+        axios.get.mockResolvedValue(page({ settings: { ...defaults, waitForLive: false, emptyRecheckStrikes: 3, expiredGraceDays: 3 }, settingsSet: ['waitForLive', 'emptyRecheckStrikes', 'expiredGraceDays'] }));
+        fireEvent.click(screen.getByText('Save'));
+        await waitFor(() => expect(axios.put).toHaveBeenCalledWith(expect.stringMatching(/\/data\/home\/settings$/), { expiredGraceDays: 3 }));
+        await waitFor(() => expect(screen.getByTestId('setting-expiredGraceDays').textContent).toMatch(/yours \(default 7\)/));
+        expect(screen.queryByText('Save')).toBeNull();
+        await waitFor(() => expect(screen.getByLabelText('Save the indexes\' own 1-minute prices from').disabled).toBe(false));
+        fireEvent.change(screen.getByLabelText('Save the indexes\' own 1-minute prices from'), { target: { value: '2017-07-03' } });
+        fireEvent.click(screen.getByText('Save'));
+        await waitFor(() => expect(axios.put).toHaveBeenLastCalledWith(expect.stringMatching(/\/data\/home\/settings$/), { spotHistoryFrom: '2017-07-03' }));
+    });
+
+    it('"Use default" forgets yours; a refusal shows the server\'s words', async () => {
+        axios.get.mockResolvedValue(page());
+        axios.put.mockRejectedValueOnce({ response: { data: { error: 'emptyRecheckStrikes must be a whole number 0–10 (or null for the default, 2)' } } });
+        render(<MarketDataHomePanel />);
+        await screen.findByTestId('setting-emptyRecheckStrikes');
+        expect(screen.getAllByText('Use default')).toHaveLength(1);   // only the one that is yours
+        fireEvent.click(screen.getByText('Use default'));
+        await waitFor(() => expect(axios.put).toHaveBeenCalledWith(expect.stringMatching(/\/data\/home\/settings$/), { emptyRecheckStrikes: null }));
+        expect(await screen.findByRole('status')).toHaveTextContent('emptyRecheckStrikes must be a whole number 0–10');
+    });
+
+    it('on a mirror they are shown read-only; a server from before them shows only the switches', async () => {
+        axios.get.mockResolvedValue(page({ role: 'mirror', collector: null, mirror: { on: true }, jobsFrom: 'production (read-only)' }));
+        const { unmount } = render(<MarketDataHomePanel />);
+        await screen.findByTestId('setting-expiredGraceDays');
+        expect(screen.getByLabelText('Ask again about a just-expired contract for').disabled).toBe(true);
+        expect(screen.queryByText('Save')).toBeNull();
+        expect(screen.queryByText('Use default')).toBeNull();
+        unmount();
+        axios.get.mockResolvedValue(page({ settings: { autoNight: true, manualAnyHours: true, waitForLive: true }, settingsSet: undefined, settingsRange: undefined }));
+        render(<MarketDataHomePanel />);
+        await screen.findByTestId('collector-settings');
+        expect(screen.queryByTestId('setting-expiredGraceDays')).toBeNull();
+        expect(screen.getAllByRole('switch')).toHaveLength(3);
+    });
+});
+
+describe('Where market data lives: what is recorded and kept (23-Dec-2026, "we need to save everything")', () => {
+    beforeEach(() => { vi.clearAllMocks(); });
+    const defaults = { autoNight: true, manualAnyHours: true, waitForLive: true, expiredGraceDays: 7, emptyRecheckStrikes: 2, spotHistoryFrom: '2018-01-01',
+        keepChainDays: 'forever', keepMcxChainDays: 'forever', keepDeltaChainDays: 365, chainStrikes: 50, mcxChainStrikes: 10, marksWings: 12, secondsWings: 12 };
+    const kinds = { autoNight: { type: 'bool' }, manualAnyHours: { type: 'bool' }, waitForLive: { type: 'bool' }, expiredGraceDays: { type: 'int', min: 1, max: 30 }, emptyRecheckStrikes: { type: 'int', min: 0, max: 10 }, spotHistoryFrom: { type: 'day', min: '2010-01-01' },
+        keepChainDays: { type: 'int', min: 30, max: 3650, word: 'forever' }, keepMcxChainDays: { type: 'int', min: 30, max: 3650, word: 'forever' }, keepDeltaChainDays: { type: 'int', min: 30, max: 3650, word: 'forever' },
+        chainStrikes: { type: 'int', min: 3, max: 50 }, mcxChainStrikes: { type: 'int', min: 3, max: 50 }, marksWings: { type: 'int', min: 1, max: 200, word: 'all' }, secondsWings: { type: 'int', min: 0, max: 50 } };
+    const page = (o = {}) => ({ data: {
+        role: 'home', source: 'default connection', jobsFrom: 'this server', collector: { on: true, why: 'the home (production)', liveOpen: 0, night: true },
+        settings: { ...defaults }, settingsSet: [], settingsRange: { defaults, kinds }, jobs: [job()], rows: [coll()], ...o,
+    } });
+
+    it('shows how long each recording is kept — forever ticked — and how wide each chain is, with its cost', async () => {
+        axios.get.mockResolvedValue(page());
+        render(<MarketDataHomePanel />);
+        const box = await screen.findByTestId('recording-settings');
+        expect(box.textContent).toMatch(/What is recorded and kept/);
+        const forever = screen.getByLabelText('Keep the recorded NSE/BSE option chains for forever');
+        expect(forever.checked).toBe(true);
+        expect(screen.getByLabelText('Keep the recorded NSE/BSE option chains for').disabled).toBe(true);
+        expect(screen.getByTestId('setting-keepChainDays').textContent).toMatch(/Fyers keeps no history of bid\/ask/);
+        expect(screen.getByLabelText('Keep the recorded Delta Exchange option chains for').value).toBe('365');
+        expect(screen.getByLabelText('Keep the recorded Delta Exchange option chains for forever').checked).toBe(false);
+        expect(screen.getByLabelText('Strikes each side of the money in each recorded NSE/BSE chain').value).toBe('50');
+        expect(screen.getByTestId('setting-chainStrikes').textContent).toMatch(/Fyers allows up to 50.*same one request a minute per index/);
+        expect(screen.getByLabelText('Save expired index options at 1-minute within').value).toBe('12');
+        expect(screen.getByTestId('setting-marksWings').textContent).toMatch(/about 327,000 requests/);
+        expect(screen.getByTestId('setting-secondsWings').textContent).toMatch(/about 100 GB/);
+    });
+
+    it('saves a number of days, or the word: "every strike" sends \'all\'; a refusal shows the server\'s words', async () => {
+        axios.get.mockResolvedValue(page());
+        axios.put.mockResolvedValue({ data: { ok: true, notes: ['recorded Delta option chains: kept forever (was 365d)'] } });
+        render(<MarketDataHomePanel />);
+        await screen.findByTestId('recording-settings');
+        // Delta: tick forever → Save sends the word; the server's note is shown (the reload reads back what it saved)
+        fireEvent.click(screen.getByLabelText('Keep the recorded Delta Exchange option chains for forever'));
+        axios.get.mockResolvedValue(page({ settings: { ...defaults, keepDeltaChainDays: 'forever' }, settingsSet: ['keepDeltaChainDays'] }));
+        fireEvent.click(screen.getByText('Save'));
+        await waitFor(() => expect(axios.put).toHaveBeenCalledWith(expect.stringMatching(/\/data\/home\/settings$/), { keepDeltaChainDays: 'forever' }));
+        expect(await screen.findByRole('status')).toHaveTextContent('setting saved — recorded Delta option chains: kept forever (was 365d)');
+        await waitFor(() => expect(screen.getByTestId('setting-keepDeltaChainDays').textContent).toMatch(/yours \(default 365\)/));
+        // every strike for the expired 1-minute download
+        await waitFor(() => expect(screen.getByLabelText('Save expired index options at 1-minute within every strike').disabled).toBe(false));
+        fireEvent.click(screen.getByLabelText('Save expired index options at 1-minute within every strike'));
+        axios.get.mockResolvedValue(page({ settings: { ...defaults, keepDeltaChainDays: 'forever', marksWings: 'all' }, settingsSet: ['keepDeltaChainDays', 'marksWings'] }));
+        fireEvent.click(screen.getByText('Save'));
+        await waitFor(() => expect(axios.put).toHaveBeenLastCalledWith(expect.stringMatching(/\/data\/home\/settings$/), { marksWings: 'all' }));
+        // NSE chains: untick forever, type days → a number; the server refuses (older chains exist) in its own words
+        axios.put.mockRejectedValueOnce({ response: { data: { error: 'keeping 60d would delete 39,744 recorded NSE/BSE option chains from 2026-09-15 to 2026-10-24 at once. Fyers keeps no history of bid/ask, so they could never be downloaded again — nothing changed. Choose at least 101 days, or forever.' } } });
+        await waitFor(() => expect(screen.getByLabelText('Keep the recorded NSE/BSE option chains for forever').disabled).toBe(false));
+        fireEvent.click(screen.getByLabelText('Keep the recorded NSE/BSE option chains for forever'));
+        fireEvent.change(screen.getByLabelText('Keep the recorded NSE/BSE option chains for'), { target: { value: '60' } });
+        fireEvent.click(screen.getByText('Save'));
+        await waitFor(() => expect(axios.put).toHaveBeenLastCalledWith(expect.stringMatching(/\/data\/home\/settings$/), { keepChainDays: 60 }));
+        expect(await screen.findByRole('status')).toHaveTextContent('Choose at least 101 days, or forever.');
+    });
+
+    it('a yours that is a word says its default in words; a server from before these shows none of them', async () => {
+        axios.get.mockResolvedValue(page({ settings: { ...defaults, keepChainDays: 400, marksWings: 'all' }, settingsSet: ['keepChainDays', 'marksWings'] }));
+        const { unmount } = render(<MarketDataHomePanel />);
+        await screen.findByTestId('recording-settings');
+        expect(screen.getByTestId('setting-keepChainDays').textContent).toMatch(/yours \(default forever\)/);
+        expect(screen.getByTestId('setting-marksWings').textContent).toMatch(/every strikeyours \(default 12\)/);
+        expect(screen.getByLabelText('Save expired index options at 1-minute within every strike').checked).toBe(true);
+        unmount();
+        axios.get.mockResolvedValue(page({ settings: { autoNight: true, manualAnyHours: true, waitForLive: true, expiredGraceDays: 7, emptyRecheckStrikes: 2, spotHistoryFrom: '2018-01-01' } }));
+        render(<MarketDataHomePanel />);
+        await screen.findByTestId('setting-expiredGraceDays');
+        expect(screen.queryByTestId('recording-settings')).toBeNull();
+    });
+});

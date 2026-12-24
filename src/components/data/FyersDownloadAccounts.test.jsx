@@ -92,3 +92,68 @@ describe('Fyers accounts for downloads: limits, refusals, Use again now', () => 
         expect(screen.getByTestId('accounts-stopped').textContent).toMatch(/Stopped for today: mohit/);
     });
 });
+
+// 23-Dec-2026, user: "fix this also" — mohit was refused twice just after its 06:00 IST token change and stopped for the
+// day; each account has a daily pause (default 05:45–06:45 IST for a "Downloads only" account), shown and editable
+const quiet = (o) => ({ window: { from: '05:45', to: '06:45' }, set: false, off: false, defaultWindow: { from: '05:45', to: '06:45' }, now: null, maxHours: 12, ...o });
+
+describe('Fyers accounts for downloads: the daily pause', () => {
+    beforeEach(() => { vi.clearAllMocks(); });
+
+    it('shows the pause that applies (the default here) and that it is on now, with when it ends', async () => {
+        axios.get.mockResolvedValue({ data: { rows: [row({ pacePerMin: 0, paceWhy: 'mohit pauses 05:45–06:45 IST every day', quiet: quiet({ now: { until: '2099-01-01T01:15:00Z', why: 'pauses' } }) })], rules: [] } });
+        render(<FyersDownloadAccounts />);
+        const q = await screen.findByTestId('quiet-control');
+        expect(q.textContent).toMatch(/^daily pause 05:45–06:45 IST \(the default for a "Downloads only" account\) — paused now, back at 06:45 IST/);
+        expect(screen.getByTestId('fyers-account-row').textContent).toMatch(/mohit pauses 05:45–06:45 IST every day/);
+    });
+
+    it('saves new times, switches the pause off, and goes back to the default — each one PUT with the server\'s check', async () => {
+        axios.get.mockResolvedValue({ data: { rows: [row({ quiet: quiet() })], rules: [] } });
+        axios.put.mockResolvedValue({ data: {} });
+        render(<FyersDownloadAccounts />);
+        await screen.findByTestId('quiet-control');
+        expect(screen.getByText('Save pause').disabled).toBe(true);   // nothing changed yet
+        fireEvent.change(screen.getByLabelText('mohit daily pause from'), { target: { value: '05:30' } });
+        fireEvent.change(screen.getByLabelText('mohit daily pause to'), { target: { value: '07:00' } });
+        fireEvent.click(screen.getByText('Save pause'));
+        await waitFor(() => expect(axios.put).toHaveBeenCalledWith(expect.stringMatching(/\/data\/fyers-accounts\/moh1\/quiet$/), { window: { from: '05:30', to: '07:00' } }));
+        expect(await screen.findByRole('status')).toHaveTextContent('mohit: pauses 05:30–07:00 IST every day — used from its next run');
+        await waitFor(() => expect(screen.getByText('No pause').disabled).toBe(false));
+        fireEvent.click(screen.getByText('No pause'));
+        await waitFor(() => expect(axios.put).toHaveBeenLastCalledWith(expect.stringMatching(/\/quiet$/), { window: 'off' }));
+    });
+
+    it('yours is marked, and "default" forgets it; switched off says so', async () => {
+        axios.get.mockResolvedValue({ data: { rows: [row({ quiet: quiet({ window: null, set: true, off: true }) })], rules: [] } });
+        axios.put.mockResolvedValue({ data: {} });
+        render(<FyersDownloadAccounts />);
+        expect((await screen.findByTestId('quiet-control')).textContent).toMatch(/^no daily pause \(yours: switched off\)/);
+        expect(screen.queryByText('No pause')).toBeNull();
+        fireEvent.click(screen.getByText('default'));
+        await waitFor(() => expect(axios.put).toHaveBeenCalledWith(expect.stringMatching(/\/data\/fyers-accounts\/moh1\/quiet$/), { window: null }));
+    });
+
+    it('a refused pause shows the server\'s words', async () => {
+        axios.get.mockResolvedValue({ data: { rows: [row({ quiet: quiet() })], rules: [] } });
+        axios.put.mockRejectedValue({ response: { data: { error: 'a daily pause is at most 12 hours — switch the account\'s downloads off instead' } } });
+        render(<FyersDownloadAccounts />);
+        await screen.findByTestId('quiet-control');
+        fireEvent.change(screen.getByLabelText('mohit daily pause to'), { target: { value: '20:00' } });
+        fireEvent.click(screen.getByText('Save pause'));
+        expect(await screen.findByText(/Could not do it: a daily pause is at most 12 hours/)).toBeTruthy();
+    });
+
+    it('on a mirror the pause is shown, not editable; a server from before the pause shows nothing', async () => {
+        axios.get.mockResolvedValue({ data: { role: 'mirror', settingsEditable: false, rows: [row({ quiet: quiet({ set: true, window: { from: '05:30', to: '06:30' } }) })], rules: [] } });
+        const { unmount } = render(<FyersDownloadAccounts />);
+        expect((await screen.findByTestId('quiet-control')).textContent).toBe('daily pause 05:30–06:30 IST (yours)');
+        expect(screen.queryByLabelText('mohit daily pause from')).toBeNull();
+        expect(screen.getByTestId('accounts-read-only').textContent).toMatch(/daily pause/);
+        unmount();
+        axios.get.mockResolvedValue({ data: { rows: [row()], rules: [] } });
+        render(<FyersDownloadAccounts />);
+        await screen.findByTestId('fyers-account-row');
+        expect(screen.queryByTestId('quiet-control')).toBeNull();
+    });
+});

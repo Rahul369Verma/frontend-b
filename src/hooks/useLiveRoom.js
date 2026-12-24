@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
+import { socketOptions } from '../utils/scope.js';
 import { API_ORIGIN } from '../config/api.js';
 
 /**
@@ -21,7 +22,8 @@ import { API_ORIGIN } from '../config/api.js';
  */
 let shared = null;
 let users = 0;
-const acquire = () => { if (!shared) shared = io(API_ORIGIN, { withCredentials: true }); users++; return shared; };
+// socketOptions: the cookie, and an admin's Mine/Everyone with every (re)connection (utils/scope.js)
+const acquire = () => { if (!shared) shared = io(API_ORIGIN, socketOptions()); users++; return shared; };
 const release = () => { users = Math.max(0, users - 1); if (!users && shared) { shared.disconnect(); shared = null; } };
 
 export function useLiveRoom(room, handlers, { enabled = true } = {}) {

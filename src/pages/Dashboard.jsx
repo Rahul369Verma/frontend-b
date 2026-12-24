@@ -15,6 +15,7 @@ import { Play, Square, Activity, DollarSign, TrendingUp, AlertTriangle, Shield, 
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { io } from 'socket.io-client';
+import { socketOptions } from '../utils/scope.js';
 import { pollInterval } from '../hooks/usePolling.js';
 import { API_ORIGIN, API_URL } from '../config/api.js';
 import { useEscapeKey } from '../hooks/useEscapeKey.js';
@@ -341,9 +342,7 @@ export default function Dashboard() {
     // dash_session cookie on the handshake so the server's io.use() auth
     // middleware can verify it. Without this, the connection is rejected with
     // "Unauthorized" the moment auth is enabled.
-    const socket = io(API_ORIGIN, {
-        withCredentials: true,
-    });
+    const socket = io(API_ORIGIN, socketOptions());   // the cookie + an admin's Mine/Everyone (utils/scope.js)
     socketRef.current = socket;
 
     socket.on('connect', () => {

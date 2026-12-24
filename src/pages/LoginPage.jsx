@@ -1,27 +1,34 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Lock, Shield, Eye, EyeOff, AlertTriangle, Loader2 } from 'lucide-react';
+import { Lock, Shield, Eye, EyeOff, AlertTriangle, Loader2, User } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
+const NAME_KEY = 'login:username';
+
 /**
- * LoginPage — single-password gate. No "forgot password" / "signup" since
- * this is a single-operator dashboard. Backend has the shared LOGIN_PASSWORD;
- * we just submit it and let it set the HttpOnly cookie.
+ * LoginPage — username + password (multi-user, 23-Dec-2026). No sign-up: an admin makes accounts on
+ * Settings → Users. The username is remembered in this browser. Left empty, the password is checked
+ * as the platform owner's (the server's own password, while the setting "server password signs in as
+ * the owner" is on): the one-field sign-in everyone used before users existed keeps working.
  */
 export default function LoginPage() {
-    const { login, error } = useAuth();
+    const { login, error, sessionDays } = useAuth();
+    const [username, setUsername] = useState(() => { try { return localStorage.getItem(NAME_KEY) || ''; } catch { return ''; } });
     const [password, setPassword] = useState('');
     const [show, setShow] = useState(false);
     const [busy, setBusy] = useState(false);
     const inputRef = useRef(null);
 
-    useEffect(() => { inputRef.current?.focus(); }, []);
+    const nameRef = useRef(null);
+    // focus the first empty field: the name on a new browser, the password where the name is remembered
+    useEffect(() => { (username ? inputRef : nameRef).current?.focus(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
     const onSubmit = async (e) => {
         e.preventDefault();
         if (!password || busy) return;
         setBusy(true);
         try {
-            await login(password);
+            const r = await login(password, username);
+            if (r && r.ok) { try { if (username.trim()) localStorage.setItem(NAME_KEY, username.trim().toLowerCase()); else localStorage.removeItem(NAME_KEY); } catch { /* private mode */ } }
             // On success, AuthGate will swap to the app automatically.
         } finally {
             setBusy(false);
@@ -47,7 +54,7 @@ export default function LoginPage() {
                             </div>
                             <div>
                                 <h1 className="text-xl font-bold text-fg">AlgoBot Dashboard</h1>
-                                <p className="text-xs text-fg-5">Authentication required</p>
+                                <p className="text-xs text-fg-5">Sign in to your account</p>
                             </div>
                         </div>
                     </div>
@@ -55,17 +62,40 @@ export default function LoginPage() {
                     {/* Form */}
                     <form onSubmit={onSubmit} className="p-8 space-y-5">
                         <div>
-                            <label className="block text-xs font-semibold uppercase tracking-wider text-fg-4 mb-2">
+                            <label htmlFor="login-username" className="block text-xs font-semibold uppercase tracking-wider text-fg-4 mb-2">
+                                Username
+                            </label>
+                            <div className="relative">
+                                <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-fg-5" />
+                                <input
+                                    id="login-username"
+                                    ref={nameRef}
+                                    type="text"
+                                    value={username}
+                                    onChange={e => setUsername(e.target.value)}
+                                    placeholder="Your username"
+                                    autoComplete="username"
+                                    autoCapitalize="none"
+                                    spellCheck={false}
+                                    disabled={busy}
+                                    className="w-full bg-slate-900 border border-line rounded-lg pl-10 pr-3 py-3 text-fg placeholder:text-fg-6 focus:outline-none focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20 transition"
+                                />
+                            </div>
+                            <p className="text-2xs text-fg-5 mt-1">Empty = the owner, with the server's password (the old one-field sign-in).</p>
+                        </div>
+                        <div>
+                            <label htmlFor="login-password" className="block text-xs font-semibold uppercase tracking-wider text-fg-4 mb-2">
                                 Password
                             </label>
                             <div className="relative">
                                 <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-fg-5" />
                                 <input
+                                    id="login-password"
                                     ref={inputRef}
                                     type={show ? 'text' : 'password'}
                                     value={password}
                                     onChange={e => setPassword(e.target.value)}
-                                    placeholder="Enter dashboard password"
+                                    placeholder="Your password"
                                     autoComplete="current-password"
                                     disabled={busy}
                                     className="w-full bg-slate-900 border border-line rounded-lg pl-10 pr-12 py-3 text-fg placeholder:text-fg-6 focus:outline-none focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20 transition"
@@ -109,15 +139,17 @@ export default function LoginPage() {
                             {busy ? (
                                 <><Loader2 className="w-4 h-4 animate-spin" /> Verifying…</>
                             ) : (
-                                <>🔓 Unlock Dashboard</>
+                                <>🔓 Sign in</>
                             )}
                         </button>
 
                         {/* Info */}
                         <p className="text-2xs text-fg-5 text-center leading-relaxed">
-                            Session is valid for <span className="text-fg-4 font-mono">4 days</span>.
-                            Your password is verified server-side; a signed HttpOnly cookie
-                            keeps you logged in.
+                            {sessionDays
+                                ? <>A session lasts <span className="text-fg-4 font-mono">{sessionDays} {sessionDays === 1 ? 'day' : 'days'}</span> (an admin sets this on Settings → Users). </>
+                                : null}
+                            Your password is checked on the server; a signed HttpOnly cookie
+                            keeps you signed in. No account? Ask an admin to make one.
                         </p>
                     </form>
                 </div>

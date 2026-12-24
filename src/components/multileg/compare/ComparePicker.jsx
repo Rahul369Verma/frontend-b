@@ -2,34 +2,40 @@
  * ComparePicker — choose the deployments to compare: search every deployment (stopped and
  * deleted ones that traded included), quick picks, and the chosen ones as colour-coded chips
  * (the colour each one keeps in every table and chart of the tab).
- * Options: GET /api/multileg/compare/options (database, so it works with the engines off).
+ * Options: GET /api/multileg/compare/options (database, so it works with the engines off). Each net
+ * is per lot when the tab compares per lot, so the list and "top 4" rank by what the tab will show.
  */
 import React, { useMemo, useState } from 'react';
 import { Search, X, Plus, Trophy } from 'lucide-react';
 import { ModeChip, Chip } from '../../viz/primitives';
 import { inr, istDateTime } from '../../viz/tokens.js';
+import { sizeText } from './compareFormat.js';
 
 export const MAX_COMPARE = 6;
 const BTN = 'inline-flex items-center gap-1 px-2 py-1 rounded border border-line-2 bg-card-2 text-2xs text-fg-3 hover:text-fg disabled:opacity-40';
 const shortSym = (s) => String(s || '—').replace(/^(NSE|BSE):/, '').replace(/-INDEX$/, '');
+const netOf = (o, oneLot) => (oneLot ? o.netPerLot : o.net) ?? 0;
 
-export default function ComparePicker({ options = [], selected = [], colors = [], onChange }) {
+export default function ComparePicker({ options = [], selected = [], colors = [], onChange, basis = 'traded' }) {
     const [q, setQ] = useState('');
     const [open, setOpen] = useState(selected.length === 0);
     const byId = useMemo(() => new Map(options.map((o) => [o.id, o])), [options]);
     const full = selected.length >= MAX_COMPARE;
+    // a backend that does not send the per-lot net yet: the booked one, and no "per lot" beside it
+    const oneLot = basis === 'lot' && options.some((o) => o.netPerLot != null);
+    const ranked = useMemo(() => [...options].sort((a, b) => netOf(b, oneLot) - netOf(a, oneLot) || a.name.localeCompare(b.name)), [options, oneLot]);
     const shown = useMemo(() => {
         const t = q.trim().toLowerCase();
         const list = t
-            ? options.filter((o) => [o.name, o.templateName, o.template, o.symbol, o.tradeMode, o.status].some((x) => String(x || '').toLowerCase().includes(t)))
-            : options;
+            ? ranked.filter((o) => [o.name, o.templateName, o.template, o.symbol, o.tradeMode, o.status].some((x) => String(x || '').toLowerCase().includes(t)))
+            : ranked;
         return list.slice(0, 80);
-    }, [options, q]);
+    }, [ranked, q]);
     const toggle = (id) => onChange(selected.includes(id) ? selected.filter((x) => x !== id) : full ? selected : [...selected, id]);
     const first = byId.get(selected[0]);
     const pick = (list) => onChange(list.slice(0, MAX_COMPARE).map((o) => o.id));
     const quick = [
-        { label: 'Top 4 by net', run: () => pick(options.filter((o) => o.trades > 0).sort((a, b) => b.net - a.net).slice(0, 4)) },
+        { label: `Top 4 by net${oneLot ? ' per lot' : ''}`, run: () => pick(ranked.filter((o) => o.trades > 0).slice(0, 4)) },
         { label: 'All LIVE', run: () => pick(options.filter((o) => o.tradeMode === 'LIVE' && o.status !== 'DELETED')), disabled: !options.some((o) => o.tradeMode === 'LIVE') },
         { label: 'Same structure as the first', run: () => pick([first, ...options.filter((o) => o.id !== first.id && o.template === first.template)]), disabled: !first },
         { label: 'Same index as the first', run: () => pick([first, ...options.filter((o) => o.id !== first.id && o.symbol === first.symbol)]), disabled: !first },
@@ -70,6 +76,7 @@ export default function ComparePicker({ options = [], selected = [], colors = []
                     <ul className="max-h-[18rem] overflow-y-auto divide-y divide-line-0" role="listbox" aria-multiselectable="true" aria-label="Deployments">
                         {shown.map((o) => {
                             const on = selected.includes(o.id);
+                            const net = netOf(o, oneLot);
                             const idx = selected.indexOf(o.id);
                             return (
                                 <li key={o.id} role="option" aria-selected={on}>
@@ -88,8 +95,8 @@ export default function ComparePicker({ options = [], selected = [], colors = []
                                             </span>
                                         </span>
                                         <span className="text-right flex-shrink-0 tabular-nums">
-                                            <span className={`block font-semibold ${o.net > 0 ? 'text-success' : o.net < 0 ? 'text-danger' : 'text-fg-4'}`}>{o.trades ? inr(o.net, { dp: 0, sign: true }) : '—'}</span>
-                                            <span className="block text-3xs text-fg-5">{o.trades} trade{o.trades === 1 ? '' : 's'}{o.winRate != null ? ` · ${o.winRate}% win` : ''}</span>
+                                            <span className={`block font-semibold ${net > 0 ? 'text-success' : net < 0 ? 'text-danger' : 'text-fg-4'}`}>{o.trades ? inr(net, { dp: 0, sign: true }) : '—'}{o.trades > 0 && oneLot && <span className="font-normal text-3xs text-fg-5"> per lot</span>}</span>
+                                            <span className="block text-3xs text-fg-5">{o.trades} trade{o.trades === 1 ? '' : 's'}{sizeText(o.lots) ? ` of ${sizeText(o.lots)}` : ''}{o.winRate != null ? ` · ${o.winRate}% win` : ''}</span>
                                         </span>
                                     </button>
                                 </li>

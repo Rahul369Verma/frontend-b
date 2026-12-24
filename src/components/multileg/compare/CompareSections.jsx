@@ -1,6 +1,7 @@
 /**
  * The Compare tab's sections, each fed by GET /api/multileg/compare and the helpers in
- * compareFormat.js. Every deployment keeps ONE colour (its slot) in every table and chart.
+ * compareFormat.js. Every deployment keeps ONE colour (its slot) in every table and chart, and
+ * every ₹ says "per lot" when the answer is on that basis (`basis`, from the answer itself).
  *
  *   IdentityCards   who they are: structure, legs, index, mode, status, net and the curve
  *   MetricsTable    results row by row; the best and worst of each ranked row marked
@@ -17,11 +18,13 @@ import { inr, rupeeTick, istDateTime } from '../../viz/tokens.js';
 import { useChartTheme } from '../../../theme/chartTheme.js';
 import ZoomableChart from '../../charts/ZoomableChart';
 import useRemWidth from '../../../hooks/useRemWidth.js';
-import { METRICS, rankRow, configRows, curveRows, histogramRows, diversificationLine, compactRup } from './compareFormat.js';
+import { METRICS, isPerLot, lotSuffix, sizeText, rankRow, configRows, curveRows, histogramRows, diversificationLine, compactRup } from './compareFormat.js';
 
 const fin = (v) => (v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
 const shortSym = (s) => String(s || '—').replace(/^(NSE|BSE):/, '').replace(/-INDEX$/, '');
 const tone = (v) => (v > 0 ? 'text-success' : v < 0 ? 'text-danger' : 'text-fg-4');
+/** " per lot" after a label when its ₹ are for one lot. */
+const PerLot = ({ on, after }) => (on ? <span className="text-fg-5">{lotSuffix(after)}</span> : null);
 // computeScorecard's verdicts (backend logic/analytics/multilegScorecard.js)
 const VERDICT = {
     'on-track': ['good', 'on track with its backtest'], ahead: ['good', 'ahead of its backtest'], 'below-backtest': ['warning', 'below its backtest'],
@@ -34,8 +37,9 @@ const ageText = (ms) => (ms < 3600e3 ? `${Math.round(ms / 60e3)}m` : ms < 86400e
  * An open structure and its last mark. A mark older than 30 minutes says how old it is: with the
  * engines off (or a stopped deployment) the stored mark can be days old, and must not read as now.
  * `now` is when the comparison was fetched (render stays pure; the age is as of that answer).
+ * `perLot`: the mark is for one of the lots it holds.
  */
-export function OpenChip({ pos, now }) {
+export function OpenChip({ pos, now, perLot = false }) {
     const at = pos.markedAt ? new Date(pos.markedAt).getTime() : null;
     const age = at != null && Number.isFinite(at) && Number.isFinite(now) ? Math.max(0, now - at) : null;
     const stale = age == null || age > 30 * 60e3;
@@ -43,7 +47,7 @@ export function OpenChip({ pos, now }) {
     const title = `${String(pos.state || 'OPEN').toLowerCase()} since ${pos.since ? istDateTime(pos.since) : '—'} · ${at != null ? `last marked ${istDateTime(pos.markedAt)}` : 'never marked'}${stale ? ' — not a current price' : ''}`;
     return (
         <Chip tone={stale ? 'warning' : 'live'} title={title}>
-            open{mark ? ` ${mark}` : ''}{stale ? (age == null ? ' · unmarked' : ` · mark ${ageText(age)} old`) : ''}
+            open{mark ? ` ${mark}${perLot ? ' per lot' : ''}` : ''}{stale ? (age == null ? ' · unmarked' : ` · mark ${ageText(age)} old`) : ''}
         </Chip>
     );
 }
@@ -93,8 +97,9 @@ function DepHead({ d, color }) {
 }
 
 // ── identity cards ───────────────────────────────────────────────────────────
-export function IdentityCards({ deps, colors, wins, ranked, onRemove, asOf }) {
+export function IdentityCards({ deps, colors, wins, ranked, onRemove, asOf, basis }) {
     const ct = useChartTheme();
+    const oneLot = basis === 'lot';
     const top = Math.max(0, ...wins);
     return (
         <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(15rem, 100%), 1fr))' }} data-testid="compare-cards">
@@ -102,6 +107,7 @@ export function IdentityCards({ deps, colors, wins, ranked, onRemove, asOf }) {
                 const r = d.results || {};
                 const v = VERDICT[r.verdict] || null;
                 const curve = (d.daily || []).map((x) => ({ day: x.day, y: x.equity }));
+                const size = sizeText(r.lotsTraded);
                 return (
                     <article key={d.id} className="relative rounded-lg border border-line/60 bg-surface p-3 flex flex-col gap-2 min-w-0" style={{ borderLeft: `4px solid ${colors[i]}` }}>
                         <header className="flex items-start justify-between gap-2 min-w-0">
@@ -111,9 +117,10 @@ export function IdentityCards({ deps, colors, wins, ranked, onRemove, asOf }) {
                                     {/* the structure's name can be long ("Zone Strangle (market-implied strikes)"): a chip that wraps */}
                                     <span title="Structure" className="inline-flex px-1.5 py-px rounded border text-3xs font-medium bg-card-2 text-fg-4 border-line-0 break-words min-w-0">{d.templateName || d.template || '—'}</span>
                                     <Chip title="Index">{shortSym(d.symbol)}</Chip>
+                                    {(size || d.lots) && <Chip title={size ? `The size of its trades here${d.lots ? `; it is set to ${sizeText({ min: d.lots, max: d.lots })} now` : ''}` : 'The size it is set to'}>{size || sizeText({ min: d.lots, max: d.lots })}</Chip>}
                                     {d.tradeMode && <ModeChip mode={d.tradeMode} />}
                                     {d.status !== 'ACTIVE' && <Chip tone={d.status === 'DELETED' ? 'warning' : 'muted'}>{String(d.status).toLowerCase()}</Chip>}
-                                    {d.position && <OpenChip pos={d.position} now={asOf} />}
+                                    {d.position && <OpenChip pos={d.position} now={asOf} perLot={oneLot && (d.position.lots || d.lots) > 1} />}
                                 </div>
                             </div>
                             {onRemove && (
@@ -132,10 +139,13 @@ export function IdentityCards({ deps, colors, wins, ranked, onRemove, asOf }) {
                             ) : <span className="text-3xs text-fg-5">Fewer than two trading days — no curve yet.</span>}
                         </div>
                         <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-2xs">
-                            <div><div className="text-4xs uppercase tracking-wide text-fg-5">Net</div><div className={`text-sm font-semibold tabular-nums ${tone(r.net)}`}>{r.trades ? inr(r.net, { dp: 0, sign: true }) : '—'}</div></div>
-                            <div><div className="text-4xs uppercase tracking-wide text-fg-5">Per trade</div><div className={`tabular-nums ${tone(r.perTrade)}`}>{r.perTrade != null ? inr(r.perTrade, { dp: 0, sign: true }) : '—'}</div></div>
+                            <div><div className="text-4xs uppercase tracking-wide text-fg-5">Net<PerLot on={oneLot} after="Net" /></div><div className={`text-sm font-semibold tabular-nums ${tone(r.net)}`}>{r.trades ? inr(r.net, { dp: 0, sign: true }) : '—'}</div></div>
+                            <div><div className="text-4xs uppercase tracking-wide text-fg-5">Per trade<PerLot on={oneLot} after="Per trade" /></div><div className={`tabular-nums ${tone(r.perTrade)}`}>{r.perTrade != null ? inr(r.perTrade, { dp: 0, sign: true }) : '—'}</div></div>
                             <div><div className="text-4xs uppercase tracking-wide text-fg-5">Trades · win</div><div className="tabular-nums text-fg-3">{r.trades ?? 0}{r.winRate != null ? ` · ${r.winRate}%` : ''}</div></div>
                         </div>
+                        {oneLot && r.lotsTraded?.max > 1 && r.asTraded && (
+                            <div className="text-3xs text-fg-5">As traded: <span className={`tabular-nums ${tone(r.asTraded.net)}`}>{inr(r.asTraded.net, { dp: 0, sign: true })}</span> at {size}</div>
+                        )}
                         <div className="flex flex-wrap items-center gap-1.5 border-t border-line-0 pt-2">
                             {v && <StatusBadge level={v[0]}>{v[1]}</StatusBadge>}
                             {ranked > 0 && wins[i] === top && top > 0 && deps.length > 1 && (
@@ -151,10 +161,13 @@ export function IdentityCards({ deps, colors, wins, ranked, onRemove, asOf }) {
 }
 
 // ── results table ────────────────────────────────────────────────────────────
-export function MetricsTable({ deps, colors }) {
+export function MetricsTable({ deps, colors, basis }) {
     const [bars, setBars] = useState(true);
     const [ref, fits] = useFits(deps.length);
     const groups = [...new Set(METRICS.map((m) => m.group))];
+    // a money row on the per-lot basis says so in its label, and how in its hover text
+    const label = (m) => <>{m.label}<PerLot on={isPerLot(m, basis)} after={m.label} /></>;
+    const help = (m) => [m.help, isPerLot(m, basis) ? 'For 1 lot: each trade\'s amount ÷ the lots it traded' : null].filter(Boolean).join('. ') || undefined;
     const valueTone = (m, v) => (m.key === 'net' || m.key === 'perTrade' || m.key === 'gap' ? tone(v) : 'text-fg-2');
     const marks = (isBest, isWorst) => (
         <>
@@ -177,7 +190,7 @@ export function MetricsTable({ deps, colors }) {
                                 const vals = deps.map(m.get);
                                 const { best, worst } = rankRow(vals, m.better);
                                 return (
-                                    <StackedRow key={m.key} label={m.label} title={m.help || undefined} deps={deps} colors={colors}
+                                    <StackedRow key={m.key} label={label(m)} title={help(m)} deps={deps} colors={colors}
                                         lineClass={(i) => (best.has(i) ? 'bg-success/10 font-semibold' : worst.has(i) ? 'bg-danger/10' : '')}
                                         cell={(d, i) => <>{marks(best.has(i), worst.has(i))}<span className={valueTone(m, vals[i])}>{m.fmt(vals[i])}</span></>} />
                                 );
@@ -204,8 +217,8 @@ export function MetricsTable({ deps, colors }) {
                                     const maxAbs = Math.max(0, ...vals.filter((v) => v != null).map(Math.abs));
                                     return (
                                         <tr key={m.key} className="border-t border-line-0 hover:bg-slate-800/30">
-                                            <th scope="row" className="sticky left-0 z-10 bg-surface px-2 py-1 text-left font-normal text-fg-4" title={m.help || undefined}>
-                                                {m.label}{m.help && <span className="text-fg-5"> ⓘ</span>}
+                                            <th scope="row" className="sticky left-0 z-10 bg-surface px-2 py-1 text-left font-normal text-fg-4" title={help(m)}>
+                                                {label(m)}{help(m) && <span className="text-fg-5"> ⓘ</span>}
                                             </th>
                                             {vals.map((v, i) => {
                                                 const isBest = best.has(i), isWorst = worst.has(i);
@@ -253,11 +266,10 @@ export function ConfigTable({ deps, colors, groups }) {
         { label: 'Index', cell: (d) => shortSym(d.symbol) },
         { label: 'Lots', cell: (d) => {
             if (d.lots == null) return '—';
-            const w = (n) => `${n} lot${n === 1 ? '' : 's'}`;
-            const bits = [w(d.lots)];
+            const bits = [sizeText({ min: d.lots, max: d.lots })];
             if (d.lotsTrading != null && d.lotsTrading < d.lots) bits.push(`trading ${d.lotsTrading} (go-live canary)`);
-            const t = d.results && d.results.lotsTraded;
-            if (t) bits.push(`its trades: ${t.min === t.max ? w(t.min) : `${t.min}–${t.max} lots`}`);
+            const traded = sizeText(d.results?.lotsTraded);
+            if (traded) bits.push(`its trades: ${traded}`);
             return bits.join(' · ');
         } },
         { label: 'Entry trigger', cell: (d) => (d.entryMode === 'signal' ? `signal: ${d.signalStrategy || '—'}` : d.entryMode === 'time' ? 'time' : '—') },
@@ -269,6 +281,7 @@ export function ConfigTable({ deps, colors, groups }) {
     const cellBody = (c) => (
         <>
             {c && c.display != null ? c.display : <span className="text-fg-5">—</span>}
+            {c && c.perLot != null && <span className="text-fg-5"> ({inr(c.perLot, { dp: 0 })} per lot)</span>}
             {c && c.overridden && <span className="text-warning ml-1" aria-label={`differs from the default ${c.defaultDisplay}`}>●</span>}
         </>
     );
@@ -351,6 +364,8 @@ export function ChartsPanel({ data, deps, colors }) {
     const ct = useChartTheme();
     const [view, setView] = useState('equity');
     const [combined, setCombined] = useState(deps.length > 1);
+    const oneLot = data.basis === 'lot';
+    const titled = (what) => `Compare — ${what}${oneLot ? ' per lot' : ''}`;   // the name an exported PNG or CSV carries
     const rows = useMemo(() => curveRows(deps, data.combined), [deps, data.combined]);
     const hist = useMemo(() => histogramRows(data.distribution, deps), [data.distribution, deps]);
     const tick = { fontSize: ct.type['5xs'], fill: ct.text.secondary };
@@ -363,11 +378,12 @@ export function ChartsPanel({ data, deps, colors }) {
             <div className="flex flex-wrap items-center gap-2">
                 <Segmented options={CHARTS} value={view} onChange={setView} />
                 {(view === 'equity' || view === 'drawdown') && deps.length > 1 && (
-                    <label className="inline-flex items-center gap-1 text-3xs text-fg-4 cursor-pointer"><input type="checkbox" checked={combined} onChange={(e) => setCombined(e.target.checked)} className="accent-sky-500" />all of them as one book</label>
+                    <label className="inline-flex items-center gap-1 text-3xs text-fg-4 cursor-pointer"><input type="checkbox" checked={combined} onChange={(e) => setCombined(e.target.checked)} className="accent-sky-500" />{oneLot ? 'one lot of each, as one book' : 'all of them as one book'}</label>
                 )}
+                {oneLot && <span className="text-3xs text-fg-5">₹ per lot</span>}
             </div>
             {(view === 'equity' || view === 'drawdown') && (
-                <ZoomableChart data={rows} height="18rem" title={view === 'equity' ? 'Compare — equity' : 'Compare — drawdown'}>
+                <ZoomableChart data={rows} height="18rem" title={titled(view)}>
                     <LineChart margin={{ top: 8, right: 12, bottom: 2, left: 4 }}>
                         <CartesianGrid strokeDasharray="3 3" stroke={ct.gridSoft} />
                         <XAxis dataKey="label" tick={tick} minTickGap={24} />
@@ -385,7 +401,7 @@ export function ChartsPanel({ data, deps, colors }) {
                 </ZoomableChart>
             )}
             {view === 'daily' && (
-                <ZoomableChart data={rows} height="18rem" title="Compare — daily P&L">
+                <ZoomableChart data={rows} height="18rem" title={titled('daily P&L')}>
                     <BarChart margin={{ top: 8, right: 12, bottom: 2, left: 4 }}>
                         <CartesianGrid strokeDasharray="3 3" stroke={ct.gridSoft} />
                         <XAxis dataKey="label" tick={tick} minTickGap={24} />
@@ -399,7 +415,7 @@ export function ChartsPanel({ data, deps, colors }) {
             )}
             {view === 'dist' && (
                 <>
-                    <ZoomableChart data={hist} height="18rem" title="Compare — P&L distribution">
+                    <ZoomableChart data={hist} height="18rem" title={titled('P&L distribution')}>
                         <BarChart margin={{ top: 8, right: 12, bottom: 2, left: 4 }}>
                             <CartesianGrid strokeDasharray="3 3" stroke={ct.gridSoft} />
                             <XAxis dataKey="label" tick={tick} interval={0} angle={-25} textAnchor="end" height={46} />
@@ -435,7 +451,7 @@ export function ChartsPanel({ data, deps, colors }) {
 // ── breakdowns ───────────────────────────────────────────────────────────────
 const BREAKDOWNS = [{ v: 'exitReasons', label: 'Exit reasons' }, { v: 'entryHour', label: 'Entry hour (IST)' }, { v: 'weekday', label: 'Weekday' }];
 const WEEK = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-export function BreakdownGrid({ deps, colors }) {
+export function BreakdownGrid({ deps, colors, basis }) {
     const ct = useChartTheme();
     const [view, setView] = useState('exitReasons');
     const [ref, fits] = useFits(deps.length);
@@ -504,7 +520,7 @@ export function BreakdownGrid({ deps, colors }) {
                     </table>
                 </div>
             )}
-            <p className="text-3xs text-fg-5">Each cell: net, then trades and win rate. Shaded in the theme&apos;s gain or loss colour; the stronger the shade, the larger the amount. Hover a cell for per trade.</p>
+            <p className="text-3xs text-fg-5">Each cell: net{basis === 'lot' ? ' per lot' : ''}, then trades and win rate. Shaded in the theme&apos;s gain or loss colour; the stronger the shade, the larger the amount. Hover a cell for per trade.</p>
         </div>
     );
 }
@@ -515,6 +531,7 @@ export function TogetherPanel({ data, deps, colors }) {
     const idx = new Map(deps.map((d, i) => [d.id, i]));
     const pair = (a, b) => data.pairs.find((p) => (p.a === a && p.b === b) || (p.a === b && p.b === a));
     const c = data.combined;
+    const oneLot = data.basis === 'lot';
     // moving together is the risk, so a high correlation takes the LOSS pole and an offsetting pair the gain pole
     const corrPaint = (r) => {
         if (r == null || r === 0) return {};
@@ -525,7 +542,7 @@ export function TogetherPanel({ data, deps, colors }) {
     return (
         <div className="space-y-4">
             <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(10rem, 100%), 1fr))' }}>
-                <div className="rounded border border-line-0 p-2"><div className="text-4xs uppercase tracking-wide text-fg-5">All of them as one book</div><div className={`text-base font-semibold tabular-nums ${tone(c.net)}`}>{inr(c.net, { dp: 0, sign: true })}</div></div>
+                <div className="rounded border border-line-0 p-2"><div className="text-4xs uppercase tracking-wide text-fg-5">{oneLot ? 'One lot of each, as one book' : 'All of them as one book'}</div><div className={`text-base font-semibold tabular-nums ${tone(c.net)}`}>{inr(c.net, { dp: 0, sign: true })}</div></div>
                 <div className="rounded border border-line-0 p-2"><div className="text-4xs uppercase tracking-wide text-fg-5">Its worst drawdown</div><div className="text-base font-semibold tabular-nums text-danger">{inr(c.maxDrawdown, { dp: 0 })}</div></div>
                 <div className="rounded border border-line-0 p-2"><div className="text-4xs uppercase tracking-wide text-fg-5">Their drawdowns added up</div><div className="text-base tabular-nums text-fg-3">{inr(c.sumOfMemberDrawdowns, { dp: 0 })}</div></div>
                 <div className="rounded border border-line-0 p-2"><div className="text-4xs uppercase tracking-wide text-fg-5">Up days · down days</div><div className="text-base tabular-nums text-fg-3">{c.upDays} · {c.downDays}</div></div>
@@ -580,7 +597,7 @@ export function TogetherPanel({ data, deps, colors }) {
                                 <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full" style={{ background: colors[idx.get(p.b)] }} aria-hidden="true" />{B.name}</span>
                                 <span className="text-fg-5">—</span>
                                 {p.overlapDays
-                                    ? <span>{p.overlapDays} shared day{p.overlapDays === 1 ? '' : 's'}: <b className="tabular-nums">{p.aWins}</b>–<b className="tabular-nums">{p.bWins}</b>{p.ties ? ` (${p.ties} tied)` : ''}{lead ? `, ${lead.name} ahead more often` : ', level'} · on those days {inr(p.aNet, { dp: 0, sign: true })} vs {inr(p.bNet, { dp: 0, sign: true })}{p.correlation != null ? ` · correlation ${Number(p.correlation).toFixed(2)}` : ''}</span>
+                                    ? <span>{p.overlapDays} shared day{p.overlapDays === 1 ? '' : 's'}: <b className="tabular-nums">{p.aWins}</b>–<b className="tabular-nums">{p.bWins}</b>{p.ties ? ` (${p.ties} tied)` : ''}{lead ? `, ${lead.name} ahead more often` : ', level'} · on those days {inr(p.aNet, { dp: 0, sign: true })} vs {inr(p.bNet, { dp: 0, sign: true })}{oneLot ? ' per lot' : ''}{p.correlation != null ? ` · correlation ${Number(p.correlation).toFixed(2)}` : ''}</span>
                                     : <span className="text-fg-5">never traded on the same day</span>}
                             </li>
                         );

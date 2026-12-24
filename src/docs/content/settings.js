@@ -3,7 +3,7 @@ export default {
     id: 'settings',
     title: 'Settings',
     route: '/settings',
-    summary: 'App-wide configuration: where live prices come from, the daily loss limit that protects the account, the broker connections (Fyers, Angel One), MCX trading, the AI login cookies and Telegram notifications. Three tabs: API Configuration, AI Web Cookies and Notifications.',
+    summary: 'App-wide configuration: where live prices come from, the daily loss limit that protects the account, the broker connections (Fyers, Angel One), MCX trading, the AI login cookies and Telegram notifications; your own account; and (admins) who can sign in. Five tabs for an admin: API Configuration, AI Web Cookies, Notifications, My account and Users. Everyone else sees My account only.',
     sections: [
         {
             id: 'data-source',
@@ -89,6 +89,52 @@ The secret key, PIN and TOTP key are **encrypted on the server** and are never s
             id: 'notifications',
             title: 'Notifications',
             md: `The app sends Telegram messages for entries, exits, halts, errors and alerts. **Send Test Notification** sends a test message so you can check the Telegram bot is connected.`,
+        },
+        {
+            id: 'account',
+            title: 'My account',
+            where: 'My account tab (every user has it)',
+            md: `Your own account, whatever your role:
+
+- **You**: your name, username and role, and when you last signed in.
+- **Password**: type your current password and the new one twice. The shortest password allowed is an admin's setting (**Shortest password**, default 10 characters), and it may not contain your username. Changing it ends your other sessions; this one stays signed in.
+- **Telegram**: your own chat id, and **Send a test** to check it arrives. Until per-user messages are switched on, the platform's messages still go to the platform's chat.
+- **Sessions**: **End my other sessions** signs you out everywhere else (a computer you no longer use, or a password someone may know).
+
+A new account, or one an admin gave a new password, must choose its own password at the first sign-in before anything else opens.`,
+        },
+        {
+            id: 'users',
+            title: 'Users and access',
+            where: 'Users tab (admins)',
+            md: `Several people can use the platform, each with their own sign-in. **Each user sees and runs only their own** multi-leg strategies, deployments, trades and results.
+
+**Roles**
+- **Admin**: everything, including other users, broker accounts, settings, research runs and LIVE trading.
+- **Trader**: their own multi-leg strategies and deployments on **PAPER**, Results and Compare for their own, the Builder and Backtest, and the market pages (Charts, Market rules, Docs). Research runs (Optimizer, Scan, Auto, Research), single-option deployments, the Dashboard and the LIVE broker side are admins' for now.
+- **Viewer**: reads only: their own records, or the user an admin sets them to view.
+
+**Whose records the pages show.** An admin has a **Mine / Everyone** switch under their name in the sidebar. Mine shows their own records (and everything saved before users existed, which is the owner's). Everyone shows every user's. The choice is remembered in the browser; switching reloads the page so every panel shows the same choice.
+
+**LIVE money.** Orders go through the platform's broker account, which is the **owner's**. So only the owner's deployments can be made LIVE: Go-Live refuses another user's deployment with the reason, and both engines refuse a LIVE entry for it again. Exits are never refused. Each user trading LIVE through their own broker account is a later step.
+
+**Books.** One user's PAPER structures never take another's slots or loss room: each user's deployments of one mode (PAPER or LIVE) are one book.
+
+**What an admin can do here**
+- **New user**: username (cannot change later), name, role and a first password. They choose their own at the first sign-in.
+- **Edit**: name, role, the user a viewer views, Telegram chat. The owner's role cannot change, and you cannot change your own.
+- **Password**: a new password for them; their sessions end and they choose their own at the next sign-in.
+- **Sign out everywhere**, **What they changed** (every change they made in the last 180 days).
+- **Disable** (with a reason they and other admins see): they are signed out at once and cannot sign in. Their deployments are **not** stopped: nothing is stopped automatically. Stop them on Multi-Leg if they should not run. **Enable** lets them in again.
+- **Delete**: only a user who owns nothing. Anyone else is refused; disable them instead, so their records keep an owner.
+
+**Sign-in settings.** Each shows its value, whether it is the default or yours, and its limits; the server refuses a value outside them. **Use default** removes your value.
+- **Session length** (default 4 days, 1–30).
+- **Failed sign-ins allowed a minute** (default 5, 3–20), per address and per username, then a **lock** (default 5 minutes, 1–60).
+- **Shortest password** (default 10, 8–64). Existing passwords keep working.
+- **Server password signs in as the owner** (default on): signing in with no username and the server's LOGIN_PASSWORD is the owner, the way everyone signed in before users existed. Turned off, only the owner's own password works; the server refuses to turn it off while the owner has no password of their own.
+
+> **Note:** On a server with sign-in off (no LOGIN_PASSWORD, as on a developer's computer), everyone who opens it is the owner.`,
         },
     ],
 };

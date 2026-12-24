@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { useAuthMaybe } from '../context/authState.js';
 import { Link, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import {
@@ -13,6 +14,7 @@ import EquityChart from '../components/viz/EquityChart.jsx';
 import { TradeStopReplay } from '../components/multileg/StopReplay.jsx';
 import { deploymentEditBody, editBlocker, changeLine, stableJson, runKeyOf, entryParamsOf, compareLine } from '../components/multileg/deploymentEditFormat.js';
 import { stopWait, stopWaitText, marginSpare, fundsCheckText, BOOK_STOP_HOLD_DEFAULT_S, BOOK_STOP_HOLD_MAX_S, MARGIN_BUFFER_DEFAULT_PCT, MARGIN_BUFFER_MAX_PCT } from '../components/multileg/stopWaitFormat.js';
+import { nearExpiryNow, nearExpiryText, MAX_DTE_ENTRY_MAX } from '../components/multileg/nearExpiryFormat.js';
 import { isRealPriceSource, realPriceHeading, pricingText, priceSourceName, PRICE_SOURCE_DEFAULT, PRICE_SOURCE_OPTIONS, PRICE_SOURCE_HELP } from '../components/multileg/priceSource.js';
 import { EditSource, EditChanges, BacktestCompare } from '../components/multileg/DeploymentEditPanel.jsx';
 import { tryParams, parseTry } from '../components/multileg/comboReplayFormat.js';
@@ -63,6 +65,8 @@ import { failedLegRows } from '../components/multileg/tradeStoryFormat.js';
 import EngineJournal from '../components/multileg/EngineJournal';
 import RegimePanel from '../components/multileg/RegimePanel';
 import LegStopFollowPanel from '../components/multileg/LegStopFollowPanel.jsx';
+import FollowByStrategy, { FOLLOW_BY_DEP_PATH } from '../components/multileg/FollowByStrategy.jsx';
+import { followChip, bookedSummaryLabel } from '../components/multileg/legStopFollowFormat.js';
 import { PromoteDialog } from '../components/golive/goLiveShared.jsx';
 import LotsDialog from '../components/multileg/LotsDialog.jsx';
 import SafetyStopDialog from '../components/multileg/SafetyStopDialog.jsx';
@@ -130,8 +134,21 @@ const RESULTS_VIEWS = [
     { id: 'trades', label: 'Trades', icon: ListOrdered, hint: 'Every round trip with its legs and its story, and how each day went minute by minute.' },
     { id: 'whatif', label: 'What-if replays', icon: FlaskConical, hint: 'The same trades replayed: how far each moved while open, and what other stops, targets and entry / exit times would have made.' },
     { id: 'checks', label: 'Checks', icon: ShieldCheck, hint: 'Why money was lost, where the P&L came from, fills against the quotes, and the broker reconciliation.' },
+    // 23-Dec-2026: the leg-stop follow PAPER test per strategy (the whole book stays on Research → Leg-stop follow)
+    { id: 'follow', label: 'Leg-stop follow', icon: Footprints, hint: 'The paper test of buying an option a strategy sold once it is losing: each strategy\'s own paper buys, the best way to sell them on past data, how long to hold and when. It follows the Deployment filter only, with its own 7 / 30 / 90-day window.' },
 ];
 const RESULTS_VIEW_IDS = RESULTS_VIEWS.map((v) => v.id);
+// MULTI-USER (23-Dec-2026): what a tab needs from the server. Research compute (sweeps, scans, Auto
+// runs, experiments) and the LIVE broker side are admins' for now; a user who may not call it does
+// not see the tab (the server refuses it anyway). Tabs not named here are everyone's.
+const TAB_NEEDS = {
+    sweep: ['POST', '/api/multileg/sweep'],
+    scan: ['POST', '/api/multileg/scan'],
+    auto: ['POST', '/api/multileg/optimize'],
+    research: ['GET', '/api/research/experiments'],
+};
+const LIVE_VIEW_NEEDS = ['GET', '/api/multileg/live-capital'];
+const ALLOW_ALL = () => true;
 
 const FALLBACK_SYMBOLS = [
     { v: 'NSE:NIFTY50-INDEX', label: 'NIFTY', spot: 24000 },
@@ -281,7 +298,12 @@ export default function MultiLeg() {
     // real tab list on read, so a renamed or removed tab can never leave the
     // page blank with nothing rendered.
     const [storedTab, setStoredTab] = useLocalStorage('ml.activeTab', 'builder');
-    const TAB_IDS = ['builder', 'backtest', 'sweep', 'scan', 'auto', 'deploy', 'results', 'compare', 'research', 'calendar'];
+    const auth = useAuthMaybe();
+    const can = auth ? auth.can : ALLOW_ALL;
+    const tabAllowed = (id) => (TAB_NEEDS[id] ? can(...TAB_NEEDS[id]) : true);
+    const TAB_IDS = ['builder', 'backtest', 'sweep', 'scan', 'auto', 'deploy', 'results', 'compare', 'research', 'calendar'].filter(tabAllowed);
+    const liveViewAllowed = can(...LIVE_VIEW_NEEDS);
+    const deployViews = liveViewAllowed ? DEPLOY_VIEWS : DEPLOY_VIEWS.filter((v) => v.id !== 'live');
     // A link may name the tab — the results hub sends `/multi-leg?tab=results`.
     // The URL wins on arrival, memory wins otherwise; picking another tab
     // clears the URL's say so the new choice sticks across a refresh.
@@ -304,9 +326,14 @@ export default function MultiLeg() {
     const [storedResearchView, setStoredResearchView] = useLocalStorage('ml.researchView', 'experiments', { validate: (v) => RESEARCH_VIEW_IDS.includes(v) });
     const [storedResultsView, setStoredResultsView] = useLocalStorage('ml.resultsView', 'overview', { validate: (v) => RESULTS_VIEW_IDS.includes(v) });
     const urlView = searchParams.get('view');
-    const deployView = mode === 'deploy' && DEPLOY_VIEW_IDS.includes(urlView) ? urlView : storedDeployView;
+    const deployViewAsked = mode === 'deploy' && DEPLOY_VIEW_IDS.includes(urlView) ? urlView : storedDeployView;
+    const deployView = deployViewAsked === 'live' && !liveViewAllowed ? 'today' : deployViewAsked;
     const researchView = mode === 'research' && RESEARCH_VIEW_IDS.includes(urlView) ? urlView : storedResearchView;
-    const resultsView = mode === 'results' && RESULTS_VIEW_IDS.includes(urlView) ? urlView : storedResultsView;
+    const resultsViewAsked = mode === 'results' && RESULTS_VIEW_IDS.includes(urlView) ? urlView : storedResultsView;
+    // the leg-stop follow is an admin's (its route is): another user does not see the view or the card chip
+    const followByDepAllowed = can('GET', FOLLOW_BY_DEP_PATH);
+    const resultsViews = followByDepAllowed ? RESULTS_VIEWS : RESULTS_VIEWS.filter((v) => v.id !== 'follow');
+    const resultsView = resultsViewAsked === 'follow' && !followByDepAllowed ? 'overview' : resultsViewAsked;
     const dropUrlView = useCallback(() => {
         if (searchParams.has('view')) setSearchParams((p) => { const q = new URLSearchParams(p); q.delete('view'); return q; }, { replace: true });
     }, [searchParams, setSearchParams]);
@@ -895,6 +922,19 @@ export default function MultiLeg() {
         const stop = pollInterval(refreshDepScores, 120000, { immediate: true });
         return () => { stop?.(); };
     }, [mode, refreshDepScores]);
+    // each card's leg-stop follow (PAPER test) results of the last 30 days: follows close at 15:10, so a slow poll
+    const [depFollows, setDepFollows] = useState({ byId: null, bookedLabel: null, error: null });
+    const refreshDepFollows = useCallback(() => axios.get(`${API_URL}/multileg/follows/by-deployment`, { params: { days: 30 }, timeout: 30000 })
+        .then(r => setDepFollows({
+            byId: new Map((r.data?.rows || []).map(x => [String(x.deploymentId), x])),
+            bookedLabel: r.data?.rule ? bookedSummaryLabel(r.data.rule) : null, error: null,
+        }))
+        .catch(e => setDepFollows(s => ({ ...s, error: e.response?.data?.error || e.message }))), []);
+    useEffect(() => {
+        if (mode !== 'deploy' || !followByDepAllowed) return undefined;
+        const stop = pollInterval(refreshDepFollows, 300000, { immediate: true });
+        return () => { stop?.(); };
+    }, [mode, followByDepAllowed, refreshDepFollows]);
     useEffect(() => {
         if (mode !== 'deploy') return;
         refreshSaved(); refreshDeployments(); refreshTwins(); refreshToday();
@@ -1794,7 +1834,7 @@ export default function MultiLeg() {
 
             <div className="text-xs text-fg-4 mt-4 mb-1 font-semibold">Parameters (every one editable + sweepable)</div>
             <div className="grid grid-cols-2 gap-2 text-xs">
-                {Object.entries(params).filter(([k]) => !['lots', 'size_mode', 'risk_per_trade', 'max_lots', 'max_loss_per_day', 'entry_slippage_cap_pct', 'min_ivp', 'max_ivp', 'ivp_lookback', 'delta_alert', 'spread_floor', 'spread_step_pct', 'iv_mult', 'disaster_stop', 'disaster_leg_mult', 'expiry_entry_time', 'expiry_square_off', 'book_stop_hold_s', 'margin_buffer_pct'].includes(k)).map(([k, v]) => (
+                {Object.entries(params).filter(([k]) => !['lots', 'size_mode', 'risk_per_trade', 'max_lots', 'max_loss_per_day', 'entry_slippage_cap_pct', 'min_ivp', 'max_ivp', 'ivp_lookback', 'delta_alert', 'spread_floor', 'spread_step_pct', 'iv_mult', 'disaster_stop', 'disaster_leg_mult', 'max_dte_entry', 'expiry_entry_time', 'expiry_square_off', 'book_stop_hold_s', 'margin_buffer_pct'].includes(k)).map(([k, v]) => (
                     <label key={k} className="text-fg-5">{k}
                         <input value={v ?? ''} onChange={e => {
                             const raw = e.target.value;
@@ -1858,6 +1898,25 @@ export default function MultiLeg() {
                                 {on
                                     ? <>On the day its contract expires: entry {params.expiry_entry_time || `${params.entry_time || '09:20'} (its every-day time)`}, square-off {params.expiry_square_off || `${params.square_off || '15:10'} (its every-day time)`}. Other days keep {params.entry_time || '09:20'} → {params.square_off || '15:10'}.</>
                                     : 'Off: expiry days use the every-day entry_time and square_off. Leave empty to keep it off.'}
+                            </div>
+                        </>
+                    );
+                })()}
+                {(() => {
+                    // enter only near expiry (user, 24-Dec-2026): empty = every day — the key is removed, so a deployment
+                    // without it runs exactly as before. One rule for live, backtests, the replays and the Calendar tab
+                    // (backend logic/multileg/entryRules.js maxDteRefusal); the server refuses a value outside 0–30.
+                    return (
+                        <>
+                            <label className="text-fg-5" title="Enters only when the contract it trades expires within this many TRADING days: 0 = only on the expiry day, 1 = the expiry day and the day before. Weekends and exchange holidays do not count. Empty = every day (the default). Live, backtests, the replays and the Calendar tab ask one rule; on the other days the card and the Calendar say why it stands down.">Enter only near expiry (trading days)<Help k="near-expiry-entry" />
+                                <input type="number" min="0" max={MAX_DTE_ENTRY_MAX} step="1" value={params.max_dte_entry ?? ''} placeholder="every day"
+                                    aria-label="Enter only within trading days of expiry"
+                                    onChange={(e) => { const raw = e.target.value; setParams((p) => { const n = { ...p }; if (raw === '') delete n.max_dte_entry; else n.max_dte_entry = Number(raw); return n; }); }}
+                                    className="w-full mt-0.5 bg-slate-800 border border-line rounded p-1 text-fg-2" />
+                                <span className="text-3xs text-fg-5" data-testid="near-expiry-now">{nearExpiryNow(params)}</span>
+                            </label>
+                            <div className="text-3xs text-fg-5 self-end pb-1">
+                                0 = expiry day only · 1 = the expiry day and the day before · empty = every day. With the expiry-day entry above, the day before uses {params.entry_time || '09:20'} and the expiry day {params.expiry_entry_time || params.entry_time || '09:20'}.
                             </div>
                         </>
                     );
@@ -2046,7 +2105,7 @@ export default function MultiLeg() {
 
             {/* ── Tabs — one tablist for the whole app (keyboard-navigable) ── */}
             <Tabs className="mb-1" ariaLabel="Multi-leg sections"
-                tabs={TABS.map((t) => ({ id: t.id, label: t.label, icon: t.icon, hint: t.desc }))}
+                tabs={TABS.filter((t) => tabAllowed(t.id)).map((t) => ({ id: t.id, label: t.label, icon: t.icon, hint: t.desc }))}
                 value={mode} onChange={setMode} />
             <div className="text-2xs text-fg-5 mb-4 pl-1 flex flex-wrap items-center gap-2">
                 <span>{TABS.find(t => t.id === mode)?.desc}</span>
@@ -2775,7 +2834,10 @@ export default function MultiLeg() {
                                     </span>
                                 )}
                             </span>
-                            {engineHealth.canResume && (
+                            {engineHealth.canResume && !can('POST', '/api/engine/resume') && (
+                                <span className="shrink-0 text-2xs text-fg-4">An admin can resume it.</span>
+                            )}
+                            {engineHealth.canResume && can('POST', '/api/engine/resume') && (
                                 <button onClick={resumeEngine} disabled={resuming}
                                     title="Lift the halt now. Until this existed the only way to clear a halt was restarting the container."
                                     className="shrink-0 px-2.5 py-1 rounded border border-red-500 bg-red-900/50 hover:bg-red-800 text-danger text-xs font-semibold disabled:opacity-50">
@@ -2796,7 +2858,7 @@ export default function MultiLeg() {
                         return (
                             <div className="mb-4">
                                 <Tabs size="sm" ariaLabel="Deploy views" value={deployView} onChange={setDeployView}
-                                    tabs={DEPLOY_VIEWS.map((v) => ({ id: v.id, label: v.label, icon: v.icon, hint: v.hint,
+                                    tabs={deployViews.map((v) => ({ id: v.id, label: v.label, icon: v.icon, hint: v.hint,
                                         badge: badge[v.id] ? <span className="ml-1 px-1 rounded bg-card-2 text-3xs text-fg-4" data-testid={`deploy-view-badge-${v.id}`}>{badge[v.id]}</span> : null }))} />
                                 <p className="text-2xs text-fg-5 mt-1.5" data-testid="deploy-view-hint">{DEPLOY_VIEWS.find((v) => v.id === deployView)?.hint}</p>
                             </div>
@@ -3164,6 +3226,19 @@ export default function MultiLeg() {
                                                             Auto tier {depCtx.tierById.get(String(d._id))}
                                                         </span>
                                                     )}
+                                                    {depFollows.byId && (() => {
+                                                        // its leg-stop follow (PAPER test): the buys of options it sold that were losing
+                                                        const chip = followChip(depFollows.byId.get(String(d._id)), { days: 30, bookedLabel: depFollows.bookedLabel || undefined });
+                                                        if (!chip) return null;
+                                                        const tone = chip.tone === 'good' ? 'border-emerald-700 text-success' : chip.tone === 'critical' ? 'border-red-700/50 text-danger' : 'border-line text-fg-5';
+                                                        return (
+                                                            <Link data-testid="card-follow" to={{ search: `?tab=results&view=follow&deployment=${encodeURIComponent(String(d._id))}` }} onClick={scrollPageToTop}
+                                                                className={`ml-1 text-3xs px-1.5 py-0.5 rounded border hover:text-fg ${tone}`} title={chip.title}
+                                                                aria-label={`Leg-stop follow results of ${d.name}: ${chip.text.replace('👣 ', '')}`}>
+                                                                {chip.text}
+                                                            </Link>
+                                                        );
+                                                    })()}
                                                     {feed && d.entry_mode === 'signal' && !open && (
                                                         <span className={`ml-1 ${feed.ok ? 'text-success' : 'text-warning'}`} title={`Feed: ${feed.note}${feed.bars != null ? ` · ${feed.bars} bars` : ''} · last check ${istTimeSec(feed.at)} IST`}>
                                                             ● {feed.ok ? 'feed ok' : feed.note}
@@ -3389,7 +3464,7 @@ export default function MultiLeg() {
                                                 {/* IDLE deployments: show what it's waiting for + config summary */}
                                                 {!open && d.status === 'ACTIVE' && (
                                                     <div className="text-3xs font-mono text-fg-5 mb-2 border-t border-line-0 pt-1.5">
-                                                        flat — waiting for {d.entry_mode === 'signal' ? `a ${d.signal_strategy} signal` : `the ${P.entry_time || '09:20'} entry`}
+                                                        flat — waiting for {d.entry_mode === 'signal' ? `a ${d.signal_strategy} signal` : `the ${P.entry_time || '09:20'} entry`}{nearExpiryText(P) ? <span data-testid="card-near-expiry"> ({nearExpiryText(P)})</span> : null}
                                                         {/* `entered` is the one-per-day SLOT; a stand-down (DTE guard, uncapped
                                                             tail, funds) uses it WITHOUT a trade — say which */}
                                                         {/* `entered` is the one-per-day SLOT: say what used it — a failed entry
@@ -3409,7 +3484,7 @@ export default function MultiLeg() {
                                                             <div>Deployment <span className="text-fg-3">{d.name}</span></div>
                                                             <div>Created <span className="text-fg-3">{istDateTime(d.createdAt)}</span></div>
                                                             <div>Mode <span className={d.trade_mode === 'LIVE' ? 'text-danger' : 'text-sky-300'}>{d.trade_mode}</span> · {d.status}</div>
-                                                            <div>Entry <span className="text-fg-3">{d.entry_mode === 'signal' ? `${d.signal_strategy}${P.use_signal_exit ? ' +exit' : ''}` : `time ${P.entry_time || '09:20'}`}</span></div>
+                                                            <div>Entry <span className="text-fg-3">{d.entry_mode === 'signal' ? `${d.signal_strategy}${P.use_signal_exit ? ' +exit' : ''}` : `time ${P.entry_time || '09:20'}`}{nearExpiryText(P) ? ` · ${nearExpiryText(P)}` : ''}</span></div>
                                                             {open && <><div>Entered <span className="text-fg-3">{istDateTime(pos.entryAt)}</span> · held {fmtDur(pos.entryAt)}{heldSessions != null ? ` (${heldSessions} sess)` : ''}</div>
                                                             <div>Entry spot <span className="text-fg-3">{fmt(pos.entrySpot)}</span>{pos.entryDir ? ` · dir ${pos.entryDir}` : ''}</div></>}
                                                         </div>
@@ -3727,7 +3802,7 @@ export default function MultiLeg() {
                         <p className="text-2xs text-fg-5 mt-1.5" data-testid="research-view-hint">{RESEARCH_VIEWS.find((v) => v.id === researchView)?.hint}</p>
                     </div>
                     {researchView === 'experiments' && <ResearchTab />}
-                    {researchView === 'follow' && <LegStopFollowPanel />}
+                    {researchView === 'follow' && <LegStopFollowPanel onPerStrategy={followByDepAllowed ? () => { setMode('results'); setResultsView('follow'); scrollPageToTop(); } : null} />}
                     {researchView === 'regime' && <RegimePanel />}
                 </div>
             )}
@@ -3736,12 +3811,12 @@ export default function MultiLeg() {
 
             {mode === 'results' && (
                 <div className="space-y-4">
-                    {/* The Results tab's four views (user, 17-Dec-2026): the filters below scope every one */}
+                    {/* The Results tab's views (user, 17-Dec-2026; Leg-stop follow 23-Dec): the filters below scope them (the follow: Deployment only) */}
                     <div>
                         <Tabs size="sm" ariaLabel="Results views" value={resultsView} onChange={setResultsView}
-                            tabs={RESULTS_VIEWS.map((v) => ({ id: v.id, label: v.label, icon: v.icon, hint: v.hint,
+                            tabs={resultsViews.map((v) => ({ id: v.id, label: v.label, icon: v.icon, hint: v.hint,
                                 badge: v.id === 'trades' && resTotal ? <span className="ml-1 px-1 rounded bg-card-2 text-3xs text-fg-4">{resTotal}</span> : null }))} />
-                        <p className="text-2xs text-fg-5 mt-1.5" data-testid="results-view-hint">{RESULTS_VIEWS.find((v) => v.id === resultsView)?.hint}</p>
+                        <p className="text-2xs text-fg-5 mt-1.5" data-testid="results-view-hint">{resultsViews.find((v) => v.id === resultsView)?.hint}</p>
                     </div>
                     {/* Filters */}
                     <div className="bg-surface rounded-xl border border-line p-4 flex flex-wrap items-end gap-3">
@@ -3830,7 +3905,10 @@ export default function MultiLeg() {
                     {/* one deployment picked: its structure and stops, open now or as it would enter now */}
                     {resFilter.deploymentId !== 'all' && <DeploymentStructurePanel deploymentId={resFilter.deploymentId} />}
 
-                    {resTotal === 0 ? (
+                    {/* the leg-stop follow is not booked trades: a strategy can have follows and no round trip yet */}
+                    {resultsView === 'follow' ? (
+                        <FollowByStrategy deploymentId={resFilter.deploymentId} onPickDeployment={selectResDeployment} />
+                    ) : resTotal === 0 ? (
                         <div className="bg-surface rounded-xl border border-line p-8 text-center text-sm text-fg-5">
                             {resLoading ? 'Loading…' : resDeploymentName ? (
                                 <>
@@ -4061,7 +4139,7 @@ export default function MultiLeg() {
                                 <LossAnatomyPanel params={resInsightParams} />
                                 <PnlExplainPanel params={resInsightParams} />
                                 <FillQualityPanel params={resInsightParams} />
-                                <ReconcilePanel />
+                                {can('POST', '/api/broker/snapshot') && <ReconcilePanel />}
                             </>)}
                         </>
                     )}

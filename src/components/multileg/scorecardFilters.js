@@ -7,12 +7,19 @@
  * asks for is hidden (it cannot be shown to meet it) — and every hidden row is counted on the card.
  */
 
+/**
+ * The margin one trade of this deployment blocks at the size it trades now (per lot × lots); the per-lot
+ * figure when the deployment is gone. 23-Dec-2026, user: "do we need that much margin … like 28 lakh?"
+ */
+export const marginNow = (r) => r?.margin?.atSize?.rupees ?? r?.margin?.perLot ?? null;
+
 export const DEFAULT_FILTERS = Object.freeze({
     verdicts: [],          // empty = every verdict
     readiness: 'all',      // 'all' | 'ready' | 'not-ready' | 'live'
     minTrades: '', minConsistency: '', minWinRate: '', minPf: '', minPerTrade: '', minRom: '', minT: '',
     maxDrawdown: '',       // ₹, as a positive number: the worst drawdown may be at most this deep
     maxCostPct: '',
+    maxMargin: '',         // ₹: what one trade may block at its current size (find strategies a smaller account can run)
     profitable: false, hideFading: false, activeOnly: false,
 });
 
@@ -32,6 +39,7 @@ export const NUMBER_FILTERS = [
     { k: 'minT', label: 'Min t (edge ÷ noise)', get: (r) => r.tStat, min: true, step: 0.5 },
     { k: 'maxDrawdown', label: 'Max drawdown ₹', get: (r) => (r.trades ? Math.abs(r.maxDrawdown || 0) : null), min: false, step: 500 },
     { k: 'maxCostPct', label: 'Max charges ÷ gross %', get: (r) => r.costPct, min: false, step: 5 },
+    { k: 'maxMargin', label: 'Max margin ₹ a trade', get: marginNow, min: false, step: 50000 },
 ];
 
 const bound = (v) => (v === '' || v == null || !Number.isFinite(Number(v)) ? null : Number(v));
@@ -70,6 +78,17 @@ export function normaliseFilters(v) {
     return out;
 }
 
+/**
+ * A column added after the user saved their own column list appears ONCE, then stays as they leave it.
+ * `seen` = the column keys already offered (null before 23-Dec-2026: then every column without a `since`).
+ * Returns the columns to show and the keys now offered.
+ */
+export function offerNewColumns(cols, seen, columns) {
+    const offered = Array.isArray(seen) ? seen : columns.filter((c) => !c.since).map((c) => c.k);
+    const fresh = columns.filter((c) => c.on && !offered.includes(c.k) && !cols.includes(c.k)).map((c) => c.k);
+    return { cols: fresh.length ? [...cols, ...fresh] : cols, seen: columns.map((c) => c.k) };
+}
+
 const READY_RANK = { live: 3, ready: 2, 'not-ready': 1 };
 /** Sort keys. Missing values always sink, whichever way the sort runs. */
 export const SORTS = [
@@ -77,6 +96,7 @@ export const SORTS = [
     { k: 'ready', label: 'Live check', get: (r) => (r.readiness ? READY_RANK[r.readiness.status] * 100 + r.readiness.passed : null) },
     { k: 'consistency', label: 'Consistency', get: (r) => r.consistency?.score ?? null },
     { k: 'perTrade', label: 'Per trade', get: (r) => r.perTrade },
+    { k: 'margin', label: 'Margin', get: marginNow },
     { k: 'romPct', label: 'Return ÷ margin', get: (r) => r.romPct ?? null },
     { k: 'profitFactor', label: 'Profit factor', get: (r) => r.profitFactor ?? null },
     { k: 'tStat', label: 't (edge ÷ noise)', get: (r) => r.tStat ?? null },

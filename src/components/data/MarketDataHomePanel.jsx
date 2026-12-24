@@ -7,8 +7,12 @@
  *   • the collector's jobs — on production its own (Run now / Stop / Pause / Resume, each job's schedule), on dev
  *     production's, read-only;
  *   • the collector's settings (20-Dec-2026, user: "frontend should give all the access to start pause …"): start by
- *     themselves after market hours, Run now at any hour, wait while a LIVE position is open — editable on
- *     production, shown read-only on a mirror;
+ *     themselves after market hours, Run now at any hour, wait while a LIVE position is open; and (23-Dec-2026) how
+ *     long a just-expired contract is asked again, which older empty contracts are asked once more, and from which
+ *     day the indexes' own 1-minute prices are saved — each with its default or yours; editable on production,
+ *     shown read-only on a mirror; and (23-Dec-2026, user: "we need to save everything … everything fyers have")
+ *     what is recorded and kept: how long the recorded option chains are kept (forever by default), how many strikes
+ *     each recorded chain holds, and which expired index options are saved at 1-minute and at 5 seconds;
  *   • each downloaded collection here against production (count, newest), the mirror's last copy, "Sync now".
  */
 import React, { useCallback, useEffect, useId, useState } from 'react';
@@ -17,7 +21,7 @@ import { HardDrive } from 'lucide-react';
 import { API_URL } from '../../config/api.js';
 import { Card, Chip } from '../viz/primitives.jsx';
 import { istDateTime, num } from '../viz/tokens.js';
-import { SETTING_TEXT, minutesText } from './downloadControls.js';
+import { RECORDING_SETTING_TEXT, SETTING_TEXT, VALUE_SETTING_TEXT, minutesText, settingOrigin } from './downloadControls.js';
 
 const OUTCOME = {
     complete: { tone: 'text-success', text: 'complete — nothing left' },
@@ -34,7 +38,7 @@ function roleLine(d) {
 const BTN = 'text-2xs border border-line rounded px-1.5 py-0.5 text-fg-3 hover:text-fg-1 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary';
 
 /** An on/off setting: a real switch (keyboard, announced state), named by its visible label. */
-function Switch({ on, disabled, onChange, label, hint }) {
+function Switch({ on, disabled, onChange, label, hint, origin }) {
     const id = useId();
     return (
         <div className="flex items-start gap-2 py-1">
@@ -44,21 +48,81 @@ function Switch({ on, disabled, onChange, label, hint }) {
             </button>
             <div>
                 <span id={id} className="text-xs text-fg-2">{label}</span>
+                {origin && <span className="text-2xs text-fg-5 ml-2">{origin}</span>}
                 {hint && <p className="text-2xs text-fg-5">{hint}</p>}
             </div>
         </div>
     );
 }
 
+const istToday = () => new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
+
+/**
+ * A setting that holds a number or a day (23-Dec-2026): its value, yours or the default, saved through the server
+ * (which checks it and says why when it refuses); "Use default" forgets yours. A number whose kind has a `word`
+ * ('forever', 'all') shows a tick box for it (t.wordLabel).
+ */
+function ValueSetting({ k, t, value, kind, dflt, isSet, editable, busy, onSet }) {
+    const shown = value == null ? '' : String(value);
+    // the value being edited; a new value from the server remounts this (its key) and starts from it
+    const [v, setV] = useState(shown);
+    const day = !!kind && kind.type === 'day';
+    const word = kind && kind.word ? kind.word : null;
+    const isWord = !!word && v === word;
+    const wordText = (x) => (word && x === word ? (t.wordLabel || word) : x);
+    return (
+        <div className="py-1" data-testid={`setting-${k}`}>
+            <div className="flex items-center gap-2 flex-wrap text-xs text-fg-2">
+                <span>{t.label}</span>
+                <input type={day ? 'date' : 'number'} value={isWord ? '' : v} disabled={!editable || busy || isWord} onChange={(e) => setV(e.target.value)} aria-label={t.label}
+                    min={kind ? kind.min : undefined} max={day ? istToday() : kind ? kind.max : undefined} step={day ? undefined : 1}
+                    className={`${day ? 'w-36' : 'w-16'} bg-transparent border border-line rounded px-1 py-0.5 text-fg-2 disabled:opacity-60`} />
+                {t.unit && !isWord && <span className="text-2xs text-fg-5">{t.unit}</span>}
+                {word && (
+                    <label className="inline-flex items-center gap-1 text-2xs text-fg-3">
+                        <input type="checkbox" checked={isWord} disabled={!editable || busy} aria-label={`${t.label} ${t.wordLabel || word}`}
+                            onChange={(e) => setV(e.target.checked ? word : '')} />
+                        {t.wordLabel || word}
+                    </label>
+                )}
+                <span className="text-2xs text-fg-5">{settingOrigin(isSet, wordText(dflt))}</span>
+                {editable && v !== shown && v !== '' && (
+                    <button type="button" className={BTN} disabled={busy} onClick={() => onSet({ [k]: day || v === word ? v : Number(v) })}>Save</button>
+                )}
+                {editable && isSet && <button type="button" className={BTN} disabled={busy} onClick={() => onSet({ [k]: null })}>Use default</button>}
+            </div>
+            {t.hint && <p className="text-2xs text-fg-5">{t.hint}</p>}
+        </div>
+    );
+}
+
 /** The collector's settings: editable on the home (production), read-only on a mirror. */
-function CollectorSettings({ settings, editable, busy, onSet }) {
+function CollectorSettings({ settings, settingsSet, range, editable, busy, onSet }) {
     if (!settings) return null;
+    const set = new Set(settingsSet || []);
+    const kinds = (range && range.kinds) || {};
+    const defaults = (range && range.defaults) || {};
     return (
         <div className="rounded border border-line px-3 py-2 mb-3" data-testid="collector-settings">
             {Object.entries(SETTING_TEXT).map(([k, t]) => (
                 <Switch key={k} on={settings[k]} disabled={!editable || busy} label={t.label} hint={t.hint}
+                    origin={k in defaults ? settingOrigin(set.has(k), defaults[k] ? 'on' : 'off') : null}
                     onChange={(v) => onSet({ [k]: v })} />
             ))}
+            {/* a server from before 23-Dec-2026 sends none of these */}
+            {Object.entries(VALUE_SETTING_TEXT).filter(([k]) => settings[k] !== undefined).map(([k, t]) => (
+                <ValueSetting key={`${k}:${String(settings[k])}`} k={k} t={t} value={settings[k]} kind={kinds[k]} dflt={defaults[k]} isSet={set.has(k)}
+                    editable={editable} busy={busy} onSet={onSet} />
+            ))}
+            {Object.keys(RECORDING_SETTING_TEXT).some((k) => settings[k] !== undefined) && (
+                <div className="mt-2 pt-2 border-t border-line-0" data-testid="recording-settings">
+                    <p className="text-2xs font-semibold text-fg-3">What is recorded and kept</p>
+                    {Object.entries(RECORDING_SETTING_TEXT).filter(([k]) => settings[k] !== undefined).map(([k, t]) => (
+                        <ValueSetting key={`${k}:${String(settings[k])}`} k={k} t={t} value={settings[k]} kind={kinds[k]} dflt={defaults[k]} isSet={set.has(k)}
+                            editable={editable} busy={busy} onSet={onSet} />
+                    ))}
+                </div>
+            )}
             {!editable && <p className="text-2xs text-fg-5 mt-1">Production's settings, read-only here: change them on production's Data Manager.</p>}
         </div>
     );
@@ -160,7 +224,8 @@ export default function MarketDataHomePanel() {
     const act = (url, okText, { method = 'post', body } = {}) => {
         setBusy(true); setMsg(null);
         const req = method === 'put' ? axios.put(`${API_URL}${url}`, body) : body === undefined ? axios.post(`${API_URL}${url}`) : axios.post(`${API_URL}${url}`, body);
-        req.then(() => { setMsg(okText); return load(); })
+        // the server's notes ride along (a retention change: "kept forever (was 365d)", when deleting would start)
+        req.then((r) => { setMsg([okText, ...((r && r.data && r.data.notes) || [])].join(' — ')); return load(); })
             .catch((e) => setMsg(e.response?.data?.error || e.message)).finally(() => setBusy(false));
     };
     const d = st.data;
@@ -188,7 +253,7 @@ export default function MarketDataHomePanel() {
                             {d.collector && d.collector.on && d.collector.liveOpen > 0 && ` ${d.collector.liveOpen} LIVE position${d.collector.liveOpen === 1 ? '' : 's'} open now: downloads wait.`}
                         </p>
                         {d.jobsError && <p className="text-2xs text-warning">Production's collector could not be read: {d.jobsError}</p>}
-                        <CollectorSettings settings={d.settings} editable={!!(d.collector && d.collector.on)} busy={busy}
+                        <CollectorSettings settings={d.settings} settingsSet={d.settingsSet} range={d.settingsRange} editable={!!(d.collector && d.collector.on)} busy={busy}
                             onSet={(patch) => act('/data/home/settings', 'setting saved', { method: 'put', body: patch })} />
                         {msg && !mirror && <p className="text-2xs text-fg-3 mb-1" role="status">{msg}</p>}
                         {d.jobs && d.jobs.length > 0 && (

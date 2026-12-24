@@ -7,6 +7,10 @@
  * engines off) and GET /api/multileg/compare?ids=…&days=… (the Results tab's own scorecard rows
  * plus the shapes below; backend logic/analytics/multilegCompare.js).
  *
+ * Every ₹ is for one lot of each trade by default (24-Dec-2026: a 2-lot straddle beside a 1-lot one
+ * showed twice the average loss), with a switch back to the rupees as traded, and an option to count
+ * only the days all of them traded. Under the header, sentences say what the figures stand on.
+ *
  * The selection lives in the URL (?cmp=id,id) so a comparison can be shared or bookmarked, and
  * in this browser so it survives a refresh. Each deployment keeps one colour everywhere.
  */
@@ -18,6 +22,9 @@ import { API_URL } from '../../../config/api.js';
 import { Card, Panel, Segmented, Spinner, EmptyState, SkeletonTiles } from '../../viz/primitives';
 import { useChartTheme } from '../../../theme/chartTheme.js';
 import useLocalStorage from '../../../hooks/useLocalStorage.js';
+import useCompareBasis from './useCompareBasis.js';
+import useComparison from './useComparison.js';
+import { BasisControls, BasisNotes } from './CompareBasis.jsx';
 import { rowsToCsv, saveBlob } from '../../charts/chartFrameMath.js';
 import ComparePicker, { MAX_COMPARE } from './ComparePicker.jsx';
 import { IdentityCards, MetricsTable, ConfigTable, ChartsPanel, BreakdownGrid, TogetherPanel } from './CompareSections.jsx';
@@ -40,7 +47,6 @@ export default function CompareDeployments() {
     const [win, setWin] = useLocalStorage('ml.compare.window', 'all', { validate: (v) => WINDOWS.some((w) => w.v === v) });
     const urlIds = parseIds(sp.get('cmp'));
     const ids = urlIds.length ? urlIds : parseIds((storedIds || []).join(','));
-    const idsKey = ids.join(',');
 
     const setIds = useCallback((next) => {
         const clean = parseIds(next.join(','));
@@ -49,11 +55,9 @@ export default function CompareDeployments() {
     }, [setSp, setStoredIds]);
 
     const params = useMemo(() => (win === 'all' ? {} : { days: Number(win) }), [win]);
+    const { basis, sharedOnly, change: changeBasis } = useCompareBasis();
 
-    // Each fetch stamps its answer with the request key it answered; "loading" is simply "the last
-    // answer is for another key". A superseded request is dropped by the effect's cleanup, so a
-    // slow answer never paints over a newer pick.
-    // ── the picker's list ──
+    // ── the picker's list ── (each answer is stamped with the request it answered, as in useComparison)
     const [optNonce, setOptNonce] = useState(0);
     const optKey = `${win}|${optNonce}`;
     const [options, setOptions] = useState({ key: null, list: [], error: null });
@@ -67,28 +71,12 @@ export default function CompareDeployments() {
     const optionsLoading = options.key !== optKey;
     const loadOptions = () => setOptNonce((n) => n + 1);
 
-    // ── the comparison ──
-    const [nonce, setNonce] = useState(0);
-    const reqKey = `${idsKey}|${win}|${nonce}`;
-    const [cmp, setCmp] = useState({ key: null, data: null, error: null, at: null });
-    useEffect(() => {
-        if (!idsKey) return undefined;
-        let alive = true;
-        axios.get(`${API_URL}/multileg/compare`, { params: { ...params, ids: idsKey } })
-            .then((r) => { if (alive) setCmp({ key: reqKey, data: r.data, error: null, at: new Date() }); })
-            .catch((e) => { if (alive) setCmp((c) => ({ ...c, key: reqKey, error: errText(e) })); });
-        return () => { alive = false; };
-    }, [idsKey, params, reqKey]);
-    const cmpLoading = !!idsKey && cmp.key !== reqKey;
-    const cmpError = cmpLoading ? null : cmp.error;
-    const loadCompare = () => setNonce((n) => n + 1);
+    // ── the comparison ── (a chosen one with no deployment and no trades is listed in the notice instead)
+    const { data, deps, notes, at: fetchedAt, loading: cmpLoading, error: cmpError, reload: loadCompare } = useComparison({ ids, params, basis, sharedOnly });
 
     // ── one colour per chosen slot, kept by every section ──
     const slotColors = useMemo(() => seriesColors(ct, Math.max(ids.length, 1)), [ct, ids.length]);
     const colorOf = useMemo(() => new Map(ids.map((id, i) => [id, slotColors[i]])), [ids, slotColors]);
-    const data = idsKey && cmp.data && cmp.data.deployments ? cmp.data : null;
-    // in the order chosen; a row with no deployment and no trades is listed in the notice instead
-    const deps = useMemo(() => (data ? data.deployments.filter((d) => idsKey.split(',').includes(d.id) && (d.found || (d.results?.trades ?? 0) > 0 || (d.daily || []).length > 0)) : []), [data, idsKey]);
     const colors = deps.map((d) => colorOf.get(d.id) || ct.categorical[0]);
     const missing = useMemo(() => {
         if (!data) return [];
@@ -99,11 +87,11 @@ export default function CompareDeployments() {
     const { wins, ranked } = useMemo(() => scoreboard(deps), [deps]);
 
     const downloadCsv = () => {
-        const rows = csvRowsOf(deps, data?.groups || []);
-        saveBlob(new Blob([rowsToCsv(rows)], { type: 'text/csv;charset=utf-8' }), `multileg-compare-${new Date().toISOString().slice(0, 10)}.csv`);
+        const rows = csvRowsOf(deps, data?.groups || [], data || {});
+        saveBlob(new Blob([rowsToCsv(rows)], { type: 'text/csv;charset=utf-8' }), `multileg-compare-${data?.basis === 'lot' ? 'per-lot-' : ''}${new Date().toISOString().slice(0, 10)}.csv`);
     };
     const remove = (id) => setIds(ids.filter((x) => x !== id));
-    const summary = deps.length ? `${deps.length} deployment${deps.length === 1 ? '' : 's'} · ${WINDOWS.find((w) => w.v === win)?.label.toLowerCase()}` : null;
+    const summary = deps.length ? [`${deps.length} deployment${deps.length === 1 ? '' : 's'}`, WINDOWS.find((w) => w.v === win)?.label.toLowerCase(), data.basis === 'lot' ? '₹ per lot' : '₹ as traded', data.sharedOnly ? 'shared days only' : null].filter(Boolean).join(' · ') : null;
 
     return (
         <div className="space-y-4" data-testid="compare-tab">
@@ -112,6 +100,7 @@ export default function CompareDeployments() {
                 right={(
                     <div className="flex flex-wrap items-center gap-2">
                         <Segmented options={WINDOWS} value={win} onChange={setWin} />
+                        <BasisControls basis={basis} sharedOnly={sharedOnly} onChange={changeBasis} />
                         <button type="button" onClick={() => { loadOptions(); loadCompare(); }} disabled={cmpLoading || optionsLoading}
                             className="inline-flex items-center gap-1 px-2 py-1 rounded border border-line-2 bg-card-2 text-2xs text-fg-3 hover:text-fg disabled:opacity-50" title="Fetch again">
                             <RefreshCw className={`w-3 h-3 ${cmpLoading ? 'animate-spin' : ''}`} aria-hidden="true" />Refresh
@@ -125,12 +114,12 @@ export default function CompareDeployments() {
                 {options.error ? (
                     <p className="text-xs text-danger" role="alert">Could not load the deployments to choose from: {options.error}. <button type="button" className="underline" onClick={loadOptions}>Try again</button></p>
                 ) : optionsLoading && !options.list.length ? <Spinner label="Loading deployments…" /> : (
-                    <ComparePicker options={options.list} selected={ids} colors={slotColors} onChange={setIds} />
+                    <ComparePicker options={options.list} selected={ids} colors={slotColors} onChange={setIds} basis={basis} />
                 )}
                 {!optionsLoading && !options.error && options.list.length === 0 && (
                     <p className="text-xs text-fg-5 mt-2">No multileg deployment exists yet, and none was deleted with trades. Deploy one from the Deploy tab first.</p>
                 )}
-                {cmp.at && <p className="text-4xs text-fg-5 mt-2">Fetched {istDateTime(cmp.at, { seconds: true })} IST. Numbers are after charges; quarantined trades are left out, as on the Results tab.</p>}
+                {fetchedAt && <p className="text-4xs text-fg-5 mt-2">Fetched {istDateTime(fetchedAt, { seconds: true })} IST. Numbers are after charges; quarantined trades are left out, as on the Results tab.</p>}
             </Panel>
 
             {!ids.length && (
@@ -166,10 +155,11 @@ export default function CompareDeployments() {
                     {deps.length > 0 && (
                         <div className={cmpLoading ? 'opacity-60 transition-opacity' : ''} aria-busy={cmpLoading}>
                             <div className="space-y-4">
-                                <IdentityCards deps={deps} colors={colors} wins={wins} ranked={ranked} onRemove={remove} asOf={cmp.at ? cmp.at.getTime() : null} />
+                                <BasisNotes notes={notes} onChange={changeBasis} />
+                                <IdentityCards deps={deps} colors={colors} wins={wins} ranked={ranked} onRemove={remove} asOf={fetchedAt ? fetchedAt.getTime() : null} basis={data.basis} />
 
                                 <Card title="Results side by side" icon={BarChart3} docs="multi-leg#compare-tab" storageKey="fold:ml-compare|results" summary={summary}>
-                                    <MetricsTable deps={deps} colors={colors} />
+                                    <MetricsTable deps={deps} colors={colors} basis={data.basis} />
                                 </Card>
 
                                 <Card title="Equity, drawdown and daily P&L" icon={LineIcon} docs="multi-leg#compare-tab" storageKey="fold:ml-compare|charts" summary="Overlaid curves, one colour per deployment">
@@ -181,7 +171,7 @@ export default function CompareDeployments() {
                                 </Card>
 
                                 <Card title="Where the money came from" icon={Grid3x3} docs="multi-leg#compare-tab" storageKey="fold:ml-compare|breakdowns" summary="By exit reason, entry hour and weekday">
-                                    <BreakdownGrid deps={deps} colors={colors} />
+                                    <BreakdownGrid deps={deps} colors={colors} basis={data.basis} />
                                 </Card>
 
                                 {deps.length > 1 && (

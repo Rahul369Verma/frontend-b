@@ -66,10 +66,46 @@ export function experimentDraftErrors(d = {}) {
     } else if (d.kind === 'stop-anatomy') {
         if (!d.symbol) e.push('an index');
         if (d.legSlX !== '' && d.legSlX != null && !(Number(d.legSlX) > 1)) e.push('a leg stop above 1×');
+    } else if (d.kind === 'reversal-patterns') {
+        if (!Array.isArray(d.revIndices) || !d.revIndices.length) e.push('at least one index');
+        if (!ISO_DAY.test(String(d.revFrom || ''))) e.push('the first day to study, as a date');
+        if (!HHMM.test(String(d.revEntry || '')) || !HHMM.test(String(d.revEnd || '')) || d.revEntry >= d.revEnd) e.push('an entry before the end');
+        if (!(Number.isInteger(Number(d.revLots)) && Number(d.revLots) >= 2 && Number(d.revLots) <= 50)) e.push('2–50 lots ("book half" books half of them)');
+        for (const [k, w] of [['revGood', 'a good-morning profit'], ['revGive', 'a give-back share']]) if (!(Number(d[k]) > 0 && Number(d[k]) < 100)) e.push(`${w} between 0 and 100%`);
+        if (ISO_DAY.test(String(d.revFrom || '')) && ISO_DAY.test(String(d.chosenTo || '')) && d.chosenTo < d.revFrom) e.push('a "chosen on" end after the first day studied');
     } else {
         e.push('a kind');
     }
     return e;
+}
+
+/** The indices whose options the server stores (backend src/domain/data/indexOptionMarks.js). */
+export const REVERSAL_INDICES = Object.freeze(['NIFTY', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', 'SENSEX', 'BANKEX']);
+
+/**
+ * A reversal study's settings as the server ran them (result.settings), each marked "yours" or "default". The server
+ * owns the defaults (backend logic/multileg/reversalStudy.js) and saves them with the result (result.defaults): a
+ * setting is yours when it differs from them, so a value the experiment only wrote down unchanged (the seeded one
+ * lists the defaults) reads "default". A result saved before the defaults went with it falls back to the params.
+ */
+export function reversalSettingsRows(settings, params = {}, defaults = null) {
+    if (!settings) return [];
+    const norm = (k, v) => JSON.stringify(k === 'indices' && Array.isArray(v) ? [...v].sort() : (v ?? null));
+    const isYours = (k) => (defaults ? norm(k, settings[k]) !== norm(k, defaults[k]) : Object.prototype.hasOwnProperty.call(params || {}, k));
+    const text = (k, v) => {
+        if (Array.isArray(v)) return v.map((x) => (Array.isArray(x) ? `${x[0]}%→${x[1]}%` : x)).join(', ');
+        if (['goodPct', 'givePct', 'featurePct'].includes(k)) return `${v}%`;
+        if (k === 'to') return v || 'yesterday';
+        return String(v);
+    };
+    const LABEL = {
+        indices: 'Indices', from: 'From', to: 'To', entry: 'Entry', end: 'End', lots: 'Lots', checks: 'Checks', goodPct: 'Good morning ≥', givePct: 'Gave back ≥',
+        bookAt: 'Book half at', trail: 'Trailing locks (arm → keep)', closeAt: 'Close at', entries: 'Other entries', featureFrom: 'Features from', featureTo: 'Features to',
+        featurePct: 'Features when profit ≥', shuffles: 'Shuffles for p',
+    };
+    return Object.keys(LABEL).filter((k) => k in settings || k === 'to').map((k) => ({
+        key: k, label: LABEL[k], value: text(k, settings[k]), yours: isYours(k),
+    }));
 }
 
 /** The POST body for the form (the rule's words written for it when left empty). */
@@ -87,6 +123,13 @@ export function draftToBody(d, dep = null) {
         };
         body.rule = String(d.rule || '').trim()
             || `Enter at ${d.ruleEntry} and exit at ${d.ruleExit} on ${VIEW_WORDS[d.view || 'all']}, against ${d.baseEntry} → ${d.baseExit}.`;
+    } else if (d.kind === 'reversal-patterns') {
+        body.params = {
+            indices: [...d.revIndices], from: d.revFrom, entry: d.revEntry, end: d.revEnd, lots: Number(d.revLots),
+            goodPct: Number(d.revGood), givePct: Number(d.revGive),
+        };
+        body.rule = String(d.rule || '').trim()
+            || `The booking, trailing or early-close rule that did best on the chosen days, against holding the ${d.revEntry} straddle to ${d.revEnd} (${d.revIndices.join(', ')}; ${d.revLots} lots, after charges).`;
     } else {
         const x = d.legSlX === '' || d.legSlX == null ? null : Number(d.legSlX);
         body.params = { symbol: d.symbol, leg_sl_x: x, mode: d.mode || null };

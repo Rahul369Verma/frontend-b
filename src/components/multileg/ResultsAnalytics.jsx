@@ -423,7 +423,7 @@ export default function ResultsAnalytics({
             </Panel>)}
 
             {/* 2 ── which strategies are working (and Compare) */}
-            {showOverview && <StrategyScorecard sc={sc} templates={templates} single={!canDrill} />}
+            {showOverview && <StrategyScorecard sc={sc} params={params} nonce={nonce} templates={templates} single={!canDrill} />}
 
             {hasTrades && showOverview && (
                 <>

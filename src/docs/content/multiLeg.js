@@ -388,7 +388,7 @@ When it acts: from the **next entry**. An open structure keeps the size it enter
 
 **₹ limits follow the size actually held.** The ₹ limits are written for the lots set here. A structure that holds fewer lots gets them in proportion, so each lot keeps the same stop: a ₹20,000 rupee stop set for 2 lots acts at ₹10,000 on the 1 lot the canary allows. This covers the rupee stop, the daily loss cap and max vega at entry. The same applies to a structure that was open when you resized with the ₹ box ticked: it keeps its size and the stop it had. The stop and target replays in Results use the same rule for each past trade's own size.
 
-**Where the size shows.** The **Lots** column of Structure round-trips (*1 of 2* = the canary, or the account's margin, held it below the size set; sortable), each leg's **Qty** when a row is opened, the lots per day in Day by day, **Lots traded** and **Net per lot** under More figures, a **Size (lots)** breakdown with Lots and Per lot ₹ columns in every breakdown, the size on each Strategies row and in Open now, and a **Lots** row in Compare. Every ₹ figure is for the whole structure, so a 2-lot trade earns or loses twice a 1-lot one. **Per lot ₹** puts trades of different sizes side by side.`,
+**Where the size shows.** The **Lots** column of Structure round-trips (*1 of 2* = the canary, or the account's margin, held it below the size set; sortable), each leg's **Qty** when a row is opened, the lots per day in Day by day, **Lots traded** and **Net per lot** under More figures, a **Size (lots)** breakdown with Lots and Per lot ₹ columns in every breakdown, the size on each Strategies row and in Open now, and a **Lots** row in Compare. Every ₹ figure is for the whole structure, so a 2-lot trade earns or loses twice a 1-lot one. **Per lot ₹** puts trades of different sizes side by side, and [Compare](multi-leg#compare-tab) does it for every figure: it shows ₹ per lot unless you ask for them as traded.`,
         },
         {
             id: 'deploy-broker-orders',
@@ -447,7 +447,7 @@ The LIVE events that explain a day's difference are listed on that day, and so a
         {
             id: 'deploy-leg-stop-follow',
             title: 'Research · Leg-stop follow (PAPER test)',
-            where: 'Research tab → Leg-stop follow',
+            where: 'Research tab → Leg-stop follow (the whole book) · Results tab → Leg-stop follow (each strategy) · the 👣 chip on a Deploy card',
             md: `When a short leg is losing, the sellers on that side are losing. This card tests whether **buying that same option** then makes money. It runs on **PAPER only: no order is ever placed**, and it does not count toward any cap, margin, daily loss or halt.
 
 **When a follow opens.** On any deployment, PAPER or LIVE, a short leg that:
@@ -456,21 +456,35 @@ The LIVE events that explain a day's difference are listed on that day, and so a
 
 Each one opens a 1-lot paper **buy** of that option at the ask. There is one follow per option, per trigger, per day. Other deployments reaching the same option are listed on it as **+N more**.
 
-**What it records.** Each follow is **booked at a +15% target**; if that is never reached, it is sold at 15:10. On the recorded leg stops, this quick target won 69% of the time at +₹232 a lot. The 60-minute exit made more per trade (+₹404), but won only 48%.
+**What it records.** Each follow is **booked** at the exit set for its trigger: **your setting**, one per trigger (1.2×, 1.3×, 1.4× and the leg stop). The default is a **+15% target**, sold at 15:10 if that is never reached. On the recorded leg stops, this quick target won 69% of the time at +₹232 a lot. The 60-minute exit made more per trade (+₹404), but won only 48%.
+
+**Your setting: the booked exit per trigger** (When to sell → *Your setting*). For each trigger, pick a **target** (+5 to +50% or none), a **stop** (−10 to −25% or none) and a **time limit** (5 to 60 min, or to 15:10). The card shows whether each trigger is at the default or yours. Before you save, it shows what the choice made on past data (with both halves) and on the new paper buys. The study's **best ways to sell** (ranked by the weaker half) each have **Use this**, which fills in the choice; **Save** applies it. Nothing changes by itself. The **honesty check** under them names the exit the study would have picked from the 1st half of its period alone, and what that exit then made on the 2nd half, which it never saw. A save applies to **new** buys at once; a buy already open keeps the exit it was bought with. **Back to default** returns a trigger to +15%. A choice outside the grid is refused in the rule's own words. The last changes are listed with their times. The setting belongs to the server that runs the engine (production): on a server without the engine, a change sets only that server's study and tables, and the card says so. **Capital** (default ₹1,00,000, the single-leg backtester's) is a setting too: drawdown % and Sharpe are measured on it, and it changes no rupee result.
 
 Every other exit is recorded on the same trade: 15, 30 and 60 minutes, held to 15:10, +30% target / −20% stop, and +50% / −25%. The option's price is saved every 15 s up to 15:10. **Any target, stop or time limit can be re-run** on those saved prices, and the card shows the best ones so far.
+
+Follows saved before 23-Dec-2026 kept too few prices to re-run (about 8 a day instead of one every 15 s). Their booked exits stand, but the re-run leaves them out, and **When to sell** says how many.
 
 **Tags, not filters.** A follow on an **expiry day**, or one **after 13:30**, is marked. Both were weak in the study, so they are measured rather than skipped. A trigger the rule does not take is counted under **Not followed**, with its reason.
 
 **The study** runs the same rule over every short leg of every recorded multileg trade, priced on the option-chain archive. It only uses a leg's price while the leg was still held, so nothing from later in the day leaks in. It compares each trigger with a **control**: the at-the-money option of the same side, bought at the same time of day on every day with no trigger. Exits are ranked by the **worse half** of the period, so an exit must hold up in both halves.
 
-**Reading the card.** It has four views, one question each:
+**Reading the card.** It has five views, one question each:
 - **Is it working?** One row per trigger, in plain words (*Sold option up 20% (1.2×)* … *Its stop-loss fired*): the new paper buys next to the past-data study, both at the booked exit; whether the study made money in **both halves**; and what **buying with no trigger** made. Below it, the best way to sell each one on past data. With fewer than 10 finished days it says the new buys are too few to judge alone.
 - **Paper buys.** One day at a time (newest first), filterable by trigger, with that day's count and booked result. Columns: *Why it bought*, *Option bought*, *Losing strategy*, *Paid*, *Result*, *If sold after 60 min*, *If held to 15:10*.
-- **When to sell.** Every recorded exit on the new buys, per trigger, and the best re-run so far.
+- **When to sell.** Your setting (above), then every recorded exit on the new buys, per trigger, and the best re-run so far.
+- **Full results.** The test reported like a single-leg backtest. **How much the paper buys made**: per trigger at the exit each buy was booked at, and every buy together. **Where the money was steady**: the ways of selling with at least 10 buys that made money overall **and** in both halves, the most consistent first, on past data and on the new buys. Below, per trigger, **every way of selling over the same buys**: *as booked* (what the test made, new buys only), *your setting*, the best ways, and every recorded exit. Each row has trades, win rate, total P&L, average a trade, average win and loss, profit factor, max drawdown (₹ and %), Sharpe, consistency, best and worst trade and day, charges, both halves, the no-trigger buy (past data) and the verdict. Hover a row for all its numbers. A buy an exit cannot price (an older follow's prices) is counted as *not priced*, never left out silently. A re-priced exit keeps only its net, so its charges show as *in the net*. A way of selling that lost more than the capital shows its Sharpe as *n/a* (hover it for the lowest balance): a Sharpe on that line means nothing until Capital is raised. On a narrow screen the rows become cards.
 - **Past-data study.** The study grid with each cell's 1st half, 2nd half and no-trigger buy, the best exits per trigger, time of day, expiry days and after 13:30, and **Run study**.
 
 **What the words mean** (folded at the bottom of the card) explains 1.2×, stop-loss, booked, win %, halves and the no-trigger buy.
+
+**Each strategy's own results** (Results tab → **Leg-stop follow**; the Deployment filter picks one). A strategy gets **its own buys**. When it reached the same option within 15 s of the strategy that opened the follow, it shares that buy. When it reached it later (a PAPER twin can be hours behind), its buy is priced at its own moment, from the first saved price after it. A later strategy is never credited with an earlier buy.
+- **Every strategy**: one row each. It shows the new paper buys of the last 7, 30 or 90 days (how many joined another strategy's buy, are still open, or were not followed), the booked result (hover it for trades, win rate, profit factor, drawdown and consistency), the best way to sell so far, the best trigger and way to sell on past data, the verdict, and **Steady on past data**: where its money was steady (enough buys, money in both halves, the most consistent). **Sort by** puts the best first: *Booked result* (the new buys' booked money), *Past data* (as the study ranks: strategies with at least 10 buys first, then the weaker half of their best way to sell) or *Steadiest*. A strategy with nothing to rank goes last. **Open ›** narrows Results to that strategy.
+- **One strategy**: *How this strategy's losing legs could make money*. For each trigger, it gives the best way to sell on past data in one sentence, with both halves and the no-trigger buy. It also says **how long that holds the option** (up to 15 / 30 / 60 min, or to 15:10) and the **best time of day to buy** (the 75-minute bucket that did best, with at least 3 buys). Below that: **Full results, like a single-leg backtest** for this strategy's own buys (the same tables as the card's Full results), every way of selling on its new buys and on past data, then its buys one by one, each saying **whose buy** it is.
+- **Verdict**: *Worth testing more* means at least 10 buys on past data, a profit in both halves of the period, and more than buying with no trigger. *Mixed* means it made money but missed one of those. *Loses* means it lost money. *Too few to judge* means under 10 buys. The verdict never trades and never changes a strategy.
+- The past data per strategy comes from the study. A study run before 23-Dec-2026 has none: the view says so, and **Run study** fills it in.
+- **On the Deploy card**: the 👣 chip shows the card's paper buys and booked money for the last 30 days. Hover it for the profit factor, drawdown and consistency, the best way to sell, where its past-data money was steady and the verdict; click it to open that strategy's results. A strategy with no follow shows no chip.
+
+The leg-stop follow views are for admins only, like the rest of the test.
 
 > **Note:** fewer than half of the trades win at the time exits. The money comes from trend days. Judge it on the new trades as they collect, and go LIVE only by your own decision.`,
         },
@@ -616,8 +630,8 @@ Below it, **Structure trades** lists every completed round-trip of the deploymen
             title: 'Results tab',
             md: `What the deployments have booked. Everything here counts **closed** round-trips; open structures appear separately under *Open now*.
 
-### Four views
-The filters below scope every view. The bar remembers the last one, and a link can name one (\`?tab=results&view=trades\`).
+### Five views
+The filters below scope every view (**Leg-stop follow** uses only the Deployment filter, with its own window). The bar remembers the last one, and a link can name one (\`?tab=results&view=trades\`).
 
 | View | What is in it |
 |---|---|
@@ -625,6 +639,7 @@ The filters below scope every view. The bar remembers the last one, and a link c
 | **Trades** | Every round trip (with its legs, story and stop replay when opened), and **How each day went**, minute by minute. The tab shows how many round trips the filter holds. |
 | **What-if replays** | **How trades travelled** (worst and best point while open), then, with ONE deployment picked: [which stops](#results-stop-grid), [which target](#results-target-grid), [both together](#results-combo-grid) and [entry and exit times](#results-timing-grid). |
 | **Checks** | [Loss anatomy](#results-loss-anatomy), [P&L explained](#results-pnl-explain), [exit fill quality](#results-fill-quality) and the [broker reconciliation](#results-reconcile). |
+| **Leg-stop follow** | The [paper test](#deploy-leg-stop-follow) of buying an option a strategy sold once it is losing, **strategy by strategy**: each one's own paper buys, the best way to sell them on past data, how long to hold, the best time of day and the verdict. It shows even for a strategy with no booked round trip. Admins only. |
 
 ### Filters
 **Book** (all / LIVE / PAPER), **Deployment** (a deployment opened from a card's 🧾 results link is preselected and highlighted; **✕ all** clears it), **Structure**, **Symbol**, and the **window** (last 30 / 90 days / all, by exit date) — or **Dates**: a From → To range of whole IST days by exit, and for **one day** set From and To to the same date (**Today**, and ◀ ▶ step a trading day). The window scopes the whole page: the figures, the breakdowns, the round-trips table and the day curves. It is kept in the address (\`?from=…&to=…\`), so a day can be bookmarked.
@@ -652,7 +667,7 @@ One row per deployment with a **verdict** that compares its live per-trade resul
 | **Drifting** | Live per-trade is more than half below the backtest — a prompt to look. |
 | **Profitable · no backtest / Bleeding** | Enough trades, but no saved backtest to compare: making or losing money. |
 
-**Fading** marks a profitable deployment whose most recent trades lost. **Open now** lists structures currently open with their net MTM. **Compare** overlays the equity curves of the deployments you tick.
+**Fading** marks a profitable deployment whose most recent trades lost. **Open now** lists structures currently open with their net MTM. **Compare** overlays the equity curves of the deployments you tick, under this page's filters. Its ₹ are **per lot** by default, so a strategy trading 2 lots shows half of what its own row says; the panel names the booked figure, and [the same two choices](multi-leg#compare-tab) as the Compare tab are at its top.
 
 ### Which strategies are ready for real money?
 Each row has a **Live check** — click it (or the ▸ before the name) for the full list:
@@ -664,6 +679,10 @@ The details also show the worst and best trade, average win / loss, **t**, days 
 **Consistency** (0–100) is the single-leg backtest's score: how many periods made money × how straight the equity line is. A strategy that made all its money in one good week scores low even with a fine total.
 
 **Return ÷ margin** is net per trade ÷ the margin it blocks, per lot — it is what makes a ₹400 trade on a ₹25k condor better than a ₹900 trade on a ₹2L straddle. It uses the broker's SPAN margin when the trades have it (since 19-Oct-2026); older trades carry the engine's estimate, marked *.
+
+**Margin** is what one trade blocks at the size the deployment trades now: the margin per lot × its lots, from the broker's own calculator when the trades recorded it. Hover it for the per-lot figure and how many trades it comes from. **Filters → Max margin ₹ a trade** finds the strategies a smaller account can run.
+
+**Why MCX needs so much.** One MCX lot is a large contract: GOLD is 1 kg (about ₹1.2 crore of gold), SILVER 30 kg, CRUDEOIL 100 barrels. Fyers also margins every sold option on its own: each blocks about the margin of one futures lot plus its premium, a straddle's call and put get no offset, and bought wings barely reduce it. So a 1-lot GOLD short straddle blocks about ₹27 lakh. One lot is the smallest order, so the way to trade smaller is the mini contract: GOLDM (100 g) runs the same straddle for about ₹2.7 lakh, a tenth, and SILVERM (5 kg) for about ₹2.3 lakh. Profit and margin both scale with the contract, so the return per rupee of margin stays about the same. The flat ₹20 brokerage per order is a larger share of a mini's smaller profit.
 
 **Filters** (the button above the table): minimum trades, consistency, win %, profit factor, per trade, return ÷ margin and t; a maximum drawdown and charges ÷ gross; Live check; profitable only, hide fading, active only. Presets: **Live candidates** (20+ trades, consistency ≥ 50, profit factor ≥ 1.5, charges ≤ 50%, profitable, not fading), **Ready for go-live** and **Needs attention** (drifting or bleeding). The verdict chips filter too — click one or more. The card always says how many rows the filters hide. **Sort** offers every figure; **Columns** picks which show (a narrow panel folds the low-priority ones into the details). Filters and columns are remembered in this browser.
 
@@ -944,6 +963,25 @@ About 130 pairs take a few minutes the first time. The result is saved and shown
 **Try it on PAPER first.** On a LIVE deployment, *Backtest & update expiry days* from the timing grid opens it in the builder, where **Trial on its PAPER twin** puts the expiry-day times on its [PAPER twin](#deploy-twins) and leaves LIVE as it is. An [Auto](#auto-tab) champion that picked an expiry-day time is first checked on the recorded quotes, then trialled the same way.`,
         },
         {
+            id: 'near-expiry-entry',
+            title: 'Enter only near expiry',
+            where: 'Builder → Parameters; a deployment\'s Edit',
+            md: `**Enter only near expiry (trading days)** lets a deployment trade only on the last days of the contract it trades:
+- **0**: only on the expiry day.
+- **1**: the expiry day and the trading day before.
+- **Empty** (the default): every day, exactly as before.
+
+**How days are counted.** In trading days on the exchange's calendar: weekends and exchange holidays do not count. A Friday is 1 day before a Monday expiry. Thursday 24-Dec-2026 is 2 days before Tuesday 29-Dec, because Friday 25-Dec is closed. The contract is the one the deployment trades (its nearest leg), from the shared contract rule. Unlike *min_dte_entry*, it applies to intraday structures too.
+
+**On the other days** the engine stands down at its entry time, and the card says why ("2 trading days to the 2026-12-29 expiry — max_dte_entry 1 …"). The [Calendar tab](#calendar-tab) marks those days off in the same words. Backtests, the archive replay and Auto runs of the deployment's settings skip the same days and count them under one line.
+
+**Combine it with the [expiry-day times](#expiry-day-times).** With *entry_time* 11:00, *Expiry-day entry* empty and 1 here, it enters at 11:00 on the day before expiry and on the expiry day.
+
+**Why it exists.** On real stored option prices from Jan-2024 to Nov-2026, the BANKNIFTY, FINNIFTY and MIDCPNIFTY straddles earned on the expiry day and the day before at every entry time, and lost on the days further out at every entry time. Rules were picked on the days up to 30-Jun-2025 and judged on the days after. An 11:00 entry on those days was best on the earlier days and stayed best on the later ones: +₹98.4k on 88 later trades, 1 lot each. NIFTY's own result was weaker, so try it on PAPER first.
+
+**Refused by the server:** anything but a whole number from 0 to 30. Also refused: a positional structure whose value sits below its *min_dte_entry*, because it could rarely or never enter.`,
+        },
+        {
             id: 'research-tab',
             title: 'Research tab',
             md: `Ideas being tested before they touch money, in three views:
@@ -962,6 +1000,7 @@ Every idea tested on the platform, kept as an **experiment**: the rule, the ques
 **Kinds of experiment:**
 - **Entry / exit time on a day type** — a deployment's days replayed at the rule's pair and at a baseline pair (on the recorded quotes, every recorded day from a date), compared day by day on one kind of day (expiry days, the days before, the others, or all). It **holds** when the rule made more in total *and* was better on at least half the days the two differed; **mixed** when it made more but lost more days than it won; **fails** when it made no more. At least **4** judged days are needed — before that the verdict is **too early**.
 - **Leg stops: whipsaw or trend** — the leg stops of an index (or deployments) at a stop multiple, measured as in [Loss anatomy](#results-loss-anatomy). It **holds** when the stops saved more than they cost. At least **10** judged stops are needed.
+- **Good mornings given back: book, trail or hold** — the at-the-money straddle sold at the entry time (09:20) and held to the end (15:10) on every index-day since 2023, priced on the **real** 1-minute trades of the contract the engine picks that day, for the lots it names (2), after charges. A price at a time is the trade that ended by it, so no decision sees a later trade. It shows how often a good morning (25% of the credit by 14:30) was given back (70% of it by the end), by index and by day kind; what holding added when in profit at each check; what was knowable at the first check in profit (OI build-up, put/call ratio, volume, momentum, the move so far, days to expiry) against the rest of the day, with a p-value from shuffles and the sign on the days it never saw; and rules against holding: book half the lots at 10/20/30% of the credit, trailing locks, closing at 12:00–14:30, and later entries. The rule judged is the one that did best on the chosen days. It **holds** when it kept more than holding on at least **20** index-days it never saw, in total and on at least half the days they differed; **fails** means holding kept more. Every day left out is listed with its reason (an exchange holiday, a contract not yet stored, an option that barely traded). Every setting it ran with is shown, marked *yours* or *default*. The first study (22–23-Dec-2026, 4,379 index-days) found no rule that beat holding on both windows: the give-backs sit on expiry days.
 - **From Auto** — a champion's expiry-day time (Auto → *Check on the recorded quotes*): the champion itself, never deployed, replayed like the entry/exit time kind on expiry days. Chosen on the Auto run's range (modelled prices); judged on the expiry days after it. It can be deleted.
 - **Finished studies** — earlier research kept as it was, with its table and notes (re-entry, order-flow adjustments, adjustments). They are not re-run.
 
@@ -969,7 +1008,7 @@ Every idea tested on the platform, kept as an **experiment**: the rule, the ques
 
 **Pause** stops the weekly runs; **Run only by hand** keeps it but drops the schedule; **Archive** keeps it as it is. Seeded experiments cannot be deleted (they would come back at the next start); ones you made can.
 
-**New experiment.** Write the rule down **before** it is judged: give it a title, the last day it was chosen on, and for a time rule the deployment, the day type, the rule's pair and the baseline; for stops, the index, the stop multiple and the mode. A rule's settings and dates are its identity — a different rule is a new experiment.`,
+**New experiment.** Write the rule down **before** it is judged: give it a title, the last day it was chosen on, and for a time rule the deployment, the day type, the rule's pair and the baseline; for stops, the index, the stop multiple and the mode; for good mornings given back, the indices, the first day, the entry and end times, the lots and what counts as a good morning and as given back (the server checks each). A rule's settings and dates are its identity — a different rule is a new experiment.`,
         },
         {
             id: 'calendar-tab',
@@ -990,12 +1029,21 @@ Every idea tested on the platform, kept as an **experiment**: the rule, the ques
             md: `Deployed strategies side by side: up to **six** at a time, running, stopped, or deleted but with trades. Nothing on this tab changes a deployment.
 
 ### Choosing
-**Choose deployments** opens a searchable list (name, structure, index, mode), each with its net, trades and win rate in the window. **Quick picks**: the top four by net, every LIVE deployment, every deployment with the same structure as the first chosen, or on the same index. Each one gets a **colour** that it keeps in every table and chart on the tab. The choice is kept in the address (\`?tab=compare&cmp=…\`), so a comparison can be bookmarked or shared, and in this browser across a refresh. On the Results tab's scorecard, pick strategies to compare and press **Full comparison →** to open them here.
+**Choose deployments** opens a searchable list (name, structure, index, mode), each with its net (per lot, unless you chose *As traded*), the trades, their size and the win rate in the window. **Quick picks**: the top four by that net, every LIVE deployment, every deployment with the same structure as the first chosen, or on the same index. Each one gets a **colour** that it keeps in every table and chart on the tab. The choice is kept in the address (\`?tab=compare&cmp=…\`), so a comparison can be bookmarked or shared, and in this browser across a refresh. On the Results tab's scorecard, pick strategies to compare and press **Full comparison →** to open them here.
 
-The **window** (30 days, 90 days, all time) counts trades by exit date, as on the Results tab. Figures are after charges, and quarantined trades are left out. **CSV** downloads the results and settings of the chosen deployments.
+The **window** (30 days, 90 days, all time) counts trades by exit date, as on the Results tab. Figures are after charges, and quarantined trades are left out. **CSV** downloads the results and settings of the chosen deployments, and says in its first rows what the figures stand on.
+
+### Per lot or as traded, every day or shared days
+Two choices at the top decide what every ₹ on the tab stands on. The sentences under them say what you are looking at, and the panel under Results → Strategies follows the same choices.
+
+- **Per lot** (the default): each trade's amount divided by the lots **that trade** traded. A deployment trading 2 lots books twice the rupees of the same strategy on 1 lot, so side by side its average loss looks twice as bad and its net twice as good; per lot they are alike. It works trade by trade, so a deployment that was resized along the way is right too. The size of each one's trades, and its net as really booked, stay on its card. Between two **different indexes** one lot is not the same money either (each index has its own lot size and margin): compare those by **return on margin**.
+- **As traded**: the rupees each deployment really booked. When the sizes differ, the tab says so.
+- **Shared days only** (off by default): counts only the days on which **every** one of them closed a trade. A deployment with 62 trades has had three times as many chances of a very good or very bad day as one with 20. The tab says how many days they share, and how many trades are left out of which deployment.
+
+Win rate is the same either way. Profit factor, return on margin, recovery, t-stat and consistency are too, as long as a deployment's trades were all **one size**; for one that was resized they differ, because as traded its bigger trades weigh more. Against the backtest, per lot holds one lot of its trades against one lot of the backtest. Charges are the one cost that really depends on size: the flat ₹20 an order is shared by a trade's lots, so a bigger trade pays less per lot. The go-live checks always read the trades as booked.
 
 ### Cards
-One per deployment: structure, index, mode, status, an open position with its mark, the legs, a small equity curve, net, per trade, trades and win rate, and its verdict against its backtest. **Leads on N of M** counts the rows of the results table where it is the best (a trophy marks the leader). An open position whose last mark is more than 30 minutes old says how old it is (*mark 12d old*), in amber: with the engines off, or a deployment stopped while open, the stored mark can be days old and is not a current price. The list of deployments to choose from flags these as *open · old mark*.
+One per deployment: structure, index, the size of its trades, mode, status, an open position with its mark, the legs, a small equity curve, net, per trade, trades and win rate, and its verdict against its backtest. Per lot, one that traded more than 1 lot also shows its net as traded. **Leads on N of M** counts the rows of the results table where it is the best (a trophy marks the leader). An open position whose last mark is more than 30 minutes old says how old it is (*mark 12d old*), in amber: with the engines off, or a deployment stopped while open, the stored mark can be days old and is not a current price. The list of deployments to choose from flags these as *open · old mark*.
 
 On a narrow screen, or at a large Text Size, the tables below switch to one block per row with a line per deployment, so nothing has to be scrolled sideways.
 
@@ -1003,16 +1051,16 @@ On a narrow screen, or at a large Text Size, the tables below switch to one bloc
 The Results tab's own figures, grouped: returns (net, per trade, versus the backtest, return on margin, profit factor, t-stat), hit rate, risk (max drawdown, recovery, consistency, the typical worst point while open, profit handed back), costs (charges **per trade**, so a deployment that traded less does not win by default; charges as a share of gross profit) and activity. In each row that can be ranked, the **best** is marked ▲ and the **worst** ▼; rows such as trade count or margin are not ranked. The small bars compare sizes within a row. Hover a label for what it measures. With fewer than 20 trades a lead can be luck, and the table says so.
 
 ### Equity, drawdown and daily P&L
-The curves overlaid by trading day, in each deployment's colour: **Equity**, **Drawdown**, **Daily P&L** and **P&L distribution** (how many trades fell in each rupee bucket, one set of buckets for all, with each one's percentiles below). **All of them as one book** adds the dashed curve of their sum. Every chart zooms, pans, hides a series from its legend and exports, like every chart in the app.
+The curves overlaid by trading day, in each deployment's colour: **Equity**, **Drawdown**, **Daily P&L** and **P&L distribution** (how many trades fell in each rupee bucket, one set of buckets for all, with each one's percentiles below). **All of them as one book** (per lot: **one lot of each**) adds the dashed curve of their sum. Every chart zooms, pans, hides a series from its legend and exports, like every chart in the app.
 
 ### Deployed settings
-Every setting as the engine **runs** it: the structure's defaults, then the deployment's own values (the same merge the engine makes). A dot ● marks a value the deployment changed from its structure's default (hover for the default). **Only the differences** (on by default) hides settings that are the same everywhere, and the header counts how many differ. A dash means the setting is not set and the engine's own fallback applies. The top rows show the structure, legs, index, entry trigger (time, or a signal strategy), mode and status, when it was deployed and how often it was edited.
+Every setting as the engine **runs** it: the structure's defaults, then the deployment's own values (the same merge the engine makes). A dot ● marks a value the deployment changed from its structure's default (hover for the default). **Only the differences** (on by default) hides settings that are the same everywhere, and the header counts how many differ. A dash means the setting is not set and the engine's own fallback applies. A ₹ limit is one number for the whole structure, so on more than 1 lot it also shows what it comes to per lot: ₹20,000 on 2 lots is the same stop as ₹10,000 on 1. The top rows show the structure, legs, index, entry trigger (time, or a signal strategy), mode and status, when it was deployed and how often it was edited.
 
 ### Where the money came from
 A grid by **exit reason**, **entry hour** (IST) or **weekday**: each cell has the net, the trades and the win rate, shaded by the size of the gain or loss. Hover for per trade.
 
 ### Together
-- **As one book**: the net, the worst drawdown of the combined daily P&L, and their drawdowns added up. When the combined drawdown is well below the sum, their bad days did not coincide: running them together smoothed the curve.
+- **As one book** (per lot: one lot of each): the net, the worst drawdown of the combined daily P&L, and their drawdowns added up. When the combined drawdown is well below the sum, their bad days did not coincide: running them together smoothed the curve.
 - **Correlation** of daily P&L over the days both traded, for each pair: near +1 they win and lose together (no protection), near 0 or below they offset. A pair needs at least five shared trading days for a number; otherwise the cell shows how many days there were.
 - **Head to head**: on the days both traded, how often each made more, and their net on those days.`,
         },

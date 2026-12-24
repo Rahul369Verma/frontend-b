@@ -142,6 +142,16 @@ describe('LegStopFollowView', () => {
         expect(grid).toMatch(/no trigger -₹150/);
     });
 
+    it('counts the buys the re-run leaves out, with the reason, and links to each strategy\'s own results', () => {
+        const onPerStrategy = vi.fn();
+        const why = 'saved before 23-Dec-2026 (rule v2): its path kept only the prices just before each named exit, too few to re-run other exits';
+        render(<LegStopFollowView data={{ ...data, gridExcluded: { total: 133, reasons: { [why]: 133 } } }} onStudy={() => {}} onPerStrategy={onPerStrategy} />);
+        fireEvent.click(screen.getByRole('button', { name: 'Results → Leg-stop follow' }));
+        expect(onPerStrategy).toHaveBeenCalled();
+        tab('When to sell');
+        expect(screen.getByTestId('follow-grid-excluded').textContent).toMatch(/133 buys saved before 23-Dec-2026 \(rule v2\)/);
+    });
+
     it('runs the study from its button, and says when the engine is off here or the switch is off', () => {
         const onStudy = vi.fn();
         const { rerender } = render(<LegStopFollowView data={data} onStudy={onStudy} />);
@@ -160,7 +170,7 @@ describe('LegStopFollowView', () => {
         fireEvent.click(screen.getByRole('button', { name: /What the words mean/ }));
         const w = screen.getByTestId('follow-words').textContent;
         expect(w).toMatch(/up 20 \/ 30 \/ 40%/);
-        expect(w).toMatch(/Booked — how the test counts a buy: \+15% target \(else 15:10\)/);
+        expect(w).toMatch(/Booked — how the test counts a buy: sold at the exit set for its trigger when it was bought \(now: \+15% target \(else 15:10\)/);
         expect(w).toMatch(/No-trigger buy/);
     });
 

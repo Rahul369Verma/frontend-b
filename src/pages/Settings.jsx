@@ -1,30 +1,42 @@
 import React, { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import axios from 'axios';
-import { Key, Bell, RefreshCw, Trash2, CheckCircle, AlertTriangle, Cookie, Save, Settings as SettingsIcon } from 'lucide-react';
+import { Key, Bell, RefreshCw, Trash2, CheckCircle, AlertTriangle, Cookie, Save, Settings as SettingsIcon, UserRound, Users } from 'lucide-react';
 import { PageHeader, Tabs } from '../components/viz/primitives';
 import { istDateTime } from '../components/viz/tokens';
 import { API_URL } from '../config/api.js';
 import DocLink from '../components/DocLink.jsx';
 import BrokerAccounts from '../components/settings/BrokerAccounts.jsx';
+import MyAccount from '../components/settings/MyAccount.jsx';
+import UsersPanel from '../components/settings/UsersPanel.jsx';
+import { useAuthMaybe } from '../context/authState.js';
+
+const ADMIN_TABS = ['api', 'cookies', 'notifications', 'account', 'users'];
 
 
 export default function Settings() {
-  const [activeTab, setActiveTab] = useState('api');
+  // multi-user: an admin has every tab; anyone else only their own account (the others are the platform's)
+  const auth = useAuthMaybe();
+  const isAdmin = auth ? auth.isAdmin : true;
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [activeTab, setActiveTab] = useState(() => {
+    const want = searchParams.get('tab');
+    if (!isAdmin) return 'account';
+    return ADMIN_TABS.includes(want) ? want : 'api';
+  });
   const [config, setConfig] = useState(null);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState(null);
 
-  const [searchParams, setSearchParams] = useSearchParams();
-
   useEffect(() => {
+    if (!isAdmin) return;
     const authCode = searchParams.get('auth_code');
     if (authCode) {
       handleAuthCallback(authCode);
     } else {
       fetchConfig();
     }
-  }, [searchParams]);
+  }, [searchParams, isAdmin]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleAuthCallback = async (code) => {
     setLoading(true);
@@ -99,7 +111,7 @@ export default function Settings() {
     }
   };
 
-  useEffect(() => { fetchCookieMeta(); }, []);
+  useEffect(() => { if (isAdmin) fetchCookieMeta(); }, [isAdmin]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleSaveCookies = async () => {
     // Only send fields the user actually filled in this session — empty = "leave alone".
@@ -128,15 +140,19 @@ export default function Settings() {
     }
   };
 
-  const tabs = [
+  const tabs = isAdmin ? [
     { id: 'api', label: 'API Configuration', icon: Key },
     { id: 'cookies', label: 'AI Web Cookies', icon: Cookie },
     { id: 'notifications', label: 'Notifications', icon: Bell },
+    { id: 'account', label: 'My account', icon: UserRound },
+    { id: 'users', label: 'Users', icon: Users },
+  ] : [
+    { id: 'account', label: 'My account', icon: UserRound },
   ];
 
   return (
     <div className="p-6 space-y-6 max-w-4xl mx-auto">
-      <PageHeader docs="settings" icon={SettingsIcon} title="Settings" subtitle="Broker keys, AI web cookies and notifications." />
+      <PageHeader docs="settings" icon={SettingsIcon} title="Settings" subtitle={isAdmin ? 'Broker keys, AI web cookies, notifications, your account and users.' : 'Your account: password, Telegram and sessions.'} />
 
       {message && (
         <div className={`p-4 rounded-lg flex items-center gap-2 ${
@@ -454,6 +470,9 @@ export default function Settings() {
               </div>
             </div>
           )}
+
+          {activeTab === 'account' && <MyAccount />}
+          {activeTab === 'users' && isAdmin && <UsersPanel />}
 
           {activeTab === 'notifications' && (
              <div className="space-y-6">

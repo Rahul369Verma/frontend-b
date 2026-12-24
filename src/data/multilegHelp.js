@@ -86,6 +86,12 @@ export const HELP = {
         detail: "The expiry day is the day the NEAR contract this deployment trades expires, from the shared contract rule (the broker's list when live, the dated exchange record in backtests and replays), so a holiday-moved expiry counts: NIFTY expired on Monday 9-Nov and Monday 23-Nov-2026. On that day the entry window opens at the expiry-day entry and an intraday structure is closed at the expiry-day square-off; every other day keeps its every-day times. Live, backtests, Auto and the timing replay all ask the same rule (backend logic/multileg/dayRules.js). Not applied on Delta, whose contracts expire every day.",
         gotcha: "Chosen on the 1-Dec-2026 research (10:30 beat 09:20 on 21 expiry days of NIFTY and SENSEX), which was knife-edge day by day. The Research tab re-checks it every week on expiry days it never saw; the timing replay's Expiry-days view shows its own best pair and held-out check. The expiring contract's 15:00 close still applies whatever the square-off.",
     },
+    "near-expiry-entry": {
+        label: "Enter only near expiry",
+        short: "Enters only when the contract it trades expires within this many trading days: 0 = the expiry day only, 1 = the expiry day and the day before. Empty = every day.",
+        detail: "Counted in trading days on the exchange's calendar, so weekends and exchange holidays do not count: a Friday is 1 day before a Monday expiry, and Thursday 24-Dec-2026 (Friday 25-Dec closed) is 2 days before Tuesday 29-Dec. The contract is the one this deployment trades (its nearest leg), from the shared contract rule. On the other days the engine stands down for the day at its entry time and says why on the card; the Calendar tab marks those days off in the same words. Backtests, the archive replay and Auto runs skip the same days and count them. Unlike min_dte_entry it applies to intraday structures too.",
+        gotcha: "Chosen on the 24-Dec-2026 study of real stored option prices (Jan-2024 → Nov-2026): the BANKNIFTY, FINNIFTY and MIDCPNIFTY straddles earned on the expiry day and the day before at every entry time, and lost on the days further out at every entry time. Entering at 11:00 on those days was best on the earlier days and stayed best on the later ones. NIFTY's own result was weaker: try it on PAPER first.",
+    },
     "tp-level": {
         label: "TP level",
         short: "The profit figure at which the engine automatically closes the whole structure.",

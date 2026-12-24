@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useMemo, useState } from 'react';
 import axios from 'axios';
 import { io } from 'socket.io-client';
+import { socketOptions } from '../utils/scope.js';
 import { Zap, Plus, Play, Pause, Trash2, Activity, TrendingUp, TrendingDown, Clock, AlertTriangle, Octagon, Power, PowerOff, Eye, Square, Layers, Sliders } from 'lucide-react';
 import { INSTRUMENT_CONFIG, MONTH_NAMES } from '../constants';
 import { fetchExpiriesForSymbol } from '../utils/expiryUtils';
@@ -102,7 +103,7 @@ export default function TickStrategies() {
 
     useEffect(() => {
         fetchAll();
-        const socket = io(SOCKET_URL, { withCredentials: true });
+        const socket = io(SOCKET_URL, socketOptions());
         // Server emits 'tick_strategy_event' with a snapshot piggy-backed
         // so the live feed updates without a full refetch.
         socket.on('tick_strategy_event', (payload) => {

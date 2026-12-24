@@ -7,7 +7,9 @@
  *   STRATEGIES  one row per deployment: booked results, its equity line, the
  *               open position, and live vs the backtest it was deployed from —
  *               with a VERDICT that refuses to judge on too few trades.
- *   COMPARE     tick 2-4 rows to overlay their equity curves.
+ *   COMPARE     tick 2-4 rows to overlay their equity curves, per lot unless As traded is chosen:
+ *               GET /api/multileg/compare under the page's filters, the Compare tab's own numbers
+ *               (24-Dec-2026: the rows' ₹ are at the size traded, so 2 lots read as twice 1).
  *   LIVE CHECK  (23-Oct-2026) per row: the Go-Live page's own evidence checks plus four quality
  *               checks, with consistency (the single-leg backtest's score), return on margin,
  *               worst trade and t — and FILTERS / sorts over all of them (scorecardFilters.js).
@@ -17,7 +19,7 @@
  * room, the low-priority ones folded into Details when narrower, cards when narrower still —
  * so a larger Text Size moves the switch points.
  */
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import NewTabLink from '../NewTabLink.jsx';
 import { Link } from 'react-router-dom';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, Legend } from 'recharts';
@@ -31,9 +33,13 @@ import { fmt, num, rup, shortSym } from './builderFormat';
 import DocLink from '../DocLink.jsx';
 import useLocalStorage from '../../hooks/useLocalStorage';
 import ConsistencyPanel from '../viz/ConsistencyPanel.jsx';
+import useComparison from './compare/useComparison.js';
+import useCompareBasis from './compare/useCompareBasis.js';
+import { BasisControls, BasisNotes } from './compare/CompareBasis.jsx';
+import { lotSuffix, sizeText } from './compare/compareFormat.js';
 import { consistencyText, consistencyVerdict } from '../viz/consistencyFormat.js';
 import {
-    DEFAULT_FILTERS, LIVE_CANDIDATES, NUMBER_FILTERS, SORTS, activeFilterCount, normaliseFilters, passes, sortRows,
+    DEFAULT_FILTERS, LIVE_CANDIDATES, NUMBER_FILTERS, SORTS, activeFilterCount, marginNow, normaliseFilters, offerNewColumns, passes, sortRows,
 } from './scorecardFilters.js';
 
 
@@ -167,12 +173,24 @@ export function OpenNow({ sc, templates = [] }) {
     );
 }
 
-function ComparePanel({ rows, onClear }) {
+const NO_FILTERS = Object.freeze({});
+const NO_RESULTS = Object.freeze({ trades: 0, curve: [] });
+
+/** The ticked strategies side by side, under the page's own filters. */
+function ComparePanel({ picked, params = NO_FILTERS, nonce, onClear }) {
     const ct = useChartTheme();
     const colors = [...ct.categorical, ct.mark.live];
+    const { basis, sharedOnly, change } = useCompareBasis();
+    // a row known only by its name (trades from before deployments had an id) cannot be asked for
+    const ids = picked.map((r) => r.deploymentId).filter(Boolean);
+    const unasked = picked.filter((r) => !r.deploymentId);
+    const { data, deps, notes, loading, error, reload } = useComparison({ ids, params, basis, sharedOnly, nonce });
+    const rows = useMemo(() => deps.map((d) => ({ ...(d.results || NO_RESULTS), id: d.id, name: d.name })), [deps]);
+    const slot = (r) => ids.indexOf(r.id);   // its colour and dash stay its own when another has nothing to show
+    const money = (label) => (data?.basis === 'lot' ? `${label}${lotSuffix(label)}` : label);   // a label over ₹ says what they are for
     // one row per instant, a column per strategy, carried forward so each line
     // holds its level between its own exits
-    const data = useMemo(() => {
+    const series = useMemo(() => {
         const times = [...new Set(rows.flatMap(r => r.curve.map(p => p[0])))].sort((a, b) => a - b);
         const last = rows.map(() => 0);
         const idx = rows.map(() => 0);
@@ -187,58 +205,73 @@ function ComparePanel({ rows, onClear }) {
     }, [rows]);
     const fmtDay = (ms) => new Date(ms).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short' });
     return (
-        <div className="mt-3 rounded-lg border border-line bg-slate-900/30 p-3">
-            <div className="flex items-center gap-2 mb-2">
-                <h3 className="text-xs font-semibold text-fg-2">Comparing {rows.length} strategies — cumulative net by exit time</h3>
-                {rows.some((r) => r.deploymentId) && (
-                    <Link to={compareHref(rows.filter((r) => r.deploymentId).map((r) => r.deploymentId))} className="ml-auto text-2xs text-primary-ink hover:underline"
-                        title="Open them on the Compare tab: settings side by side, breakdowns, correlation and the combined book">Full comparison →</Link>
-                )}
-                <button type="button" onClick={onClear} className={`${rows.some((r) => r.deploymentId) ? '' : 'ml-auto '}text-2xs px-2 py-0.5 rounded border border-line-2 bg-slate-800 text-fg-4 hover:text-fg`}>Clear</button>
+        <div className="mt-3 rounded-lg border border-line bg-slate-900/30 p-3" data-testid="scorecard-compare">
+            <div className="flex flex-wrap items-center gap-2 mb-2">
+                <h3 className="text-xs font-semibold text-fg-2">Comparing {ids.length} {ids.length === 1 ? 'strategy' : 'strategies'}{data ? ` — ${money('cumulative net')}, by exit time` : ''}</h3>
+                <div className="ml-auto flex flex-wrap items-center gap-2">
+                    <BasisControls basis={basis} sharedOnly={sharedOnly} onChange={change} />
+                    {ids.length > 0 && (
+                        <Link to={compareHref(ids)} className="text-2xs text-primary-ink hover:underline"
+                            title="Open them on the Compare tab: settings side by side, breakdowns, correlation and the combined book">Full comparison →</Link>
+                    )}
+                    <button type="button" onClick={onClear} className="text-2xs px-2 py-0.5 rounded border border-line-2 bg-slate-800 text-fg-4 hover:text-fg">Clear</button>
+                </div>
             </div>
-            {data.length < 2 ? <div className="text-2xs text-fg-5">Not enough booked trades to draw a line yet.</div> : (
-                <ZoomableChart data={data} height={240}>
-                    <LineChart margin={{ top: 6, right: 12, bottom: 2, left: 4 }}>
-                        <CartesianGrid strokeDasharray="3 3" stroke={ct.gridSoft} />
-                        <XAxis dataKey="t" type="number" scale="time" domain={['dataMin', 'dataMax']} tickFormatter={fmtDay}
-                            tick={{ fontSize: ct.type['5xs'], fill: ct.text.secondary }} minTickGap={30} />
-                        <YAxis width={56} tick={{ fontSize: ct.type['5xs'], fill: ct.text.secondary }} tickFormatter={rupeeTick} />
-                        <ReferenceLine y={0} stroke={ct.axis} />
-                        <Tooltip contentStyle={ct.tooltipStyle({ fontSize: ct.type['3xs'] })} labelFormatter={(l) => fmtDay(l)}
-                            formatter={(v, k) => [rup(v), rows[Number(String(k).slice(1))]?.name || k]} />
-                        <Legend wrapperStyle={{ fontSize: ct.type['5xs'] }} formatter={(k) => rows[Number(String(k).slice(1))]?.name || k} />
-                        {rows.map((r, i) => (
-                            <Line key={r.deploymentId || i} type="stepAfter" dataKey={`s${i}`} stroke={colors[i % colors.length]}
-                                strokeDasharray={DASHES[i % DASHES.length]} dot={false} strokeWidth={2} isAnimationActive={false} />
-                        ))}
-                    </LineChart>
-                </ZoomableChart>
+            {unasked.length > 0 && <p className="mb-2 text-2xs text-warning">Not compared: {unasked.map((r) => r.name).join(', ')} — its trades do not say which deployment made them.</p>}
+            {error && (
+                <p className="mb-2 text-2xs text-danger" role="alert">The comparison could not be loaded: {error}.{' '}
+                    <button type="button" className="underline" onClick={reload}>Try again</button>{data ? ' Showing the previous answer.' : ''}</p>
             )}
-            <div className="overflow-x-auto mt-2">
-                <table className="w-full text-2xs text-fg-3">
-                    <thead><tr className="text-fg-5 text-left">
-                        <th className="py-1 pr-3 font-semibold">Strategy</th><th className="pr-3 text-right font-semibold">Trades</th>
-                        <th className="pr-3 text-right font-semibold">Net</th><th className="pr-3 text-right font-semibold">Per trade</th>
-                        <th className="pr-3 text-right font-semibold">Win%</th><th className="pr-3 text-right font-semibold">Max DD</th>
-                        <th className="text-right font-semibold">vs backtest /trade</th>
-                    </tr></thead>
-                    <tbody>
-                        {rows.map((r, i) => (
-                            <tr key={r.deploymentId || i} className="border-t border-line-0">
-                                <td className="py-1 pr-3">
-                                    <span className="inline-block w-3 h-0.5 align-middle mr-1.5" style={{ backgroundColor: colors[i % colors.length] }} aria-hidden="true" />{r.name}
-                                </td>
-                                <td className="pr-3 text-right tabular-nums">{r.trades}</td>
-                                <td className={`pr-3 text-right tabular-nums font-semibold ${pnlTone(r.net)}`}>{rup(r.net)}</td>
-                                <td className={`pr-3 text-right tabular-nums ${pnlTone(r.perTrade)}`}>{r.perTrade == null ? '—' : rup(r.perTrade)}</td>
-                                <td className="pr-3 text-right tabular-nums">{r.winRate == null ? '—' : `${r.winRate}%`}</td>
-                                <td className="pr-3 text-right tabular-nums text-danger">{r.maxDrawdown ? rup(r.maxDrawdown) : '—'}</td>
-                                <td className="text-right tabular-nums"><VsBacktest r={r} /></td>
-                            </tr>
-                        ))}
-                    </tbody>
-                </table>
-            </div>
+            {!data ? (loading && <div className="text-2xs text-fg-5">Loading the comparison…</div>) : (
+                <div className={loading ? 'opacity-60 transition-opacity' : ''} aria-busy={loading}>
+                    <BasisNotes notes={notes} onChange={change} className="mb-2" />
+                    {series.length < 2 ? <div className="text-2xs text-fg-5">Not enough booked trades to draw a line yet.</div> : (
+                        <ZoomableChart data={series} height={240} title={`Compare — ${money('cumulative net')}`}>
+                            <LineChart margin={{ top: 6, right: 12, bottom: 2, left: 4 }}>
+                                <CartesianGrid strokeDasharray="3 3" stroke={ct.gridSoft} />
+                                <XAxis dataKey="t" type="number" scale="time" domain={['dataMin', 'dataMax']} tickFormatter={fmtDay}
+                                    tick={{ fontSize: ct.type['5xs'], fill: ct.text.secondary }} minTickGap={30} />
+                                <YAxis width={56} tick={{ fontSize: ct.type['5xs'], fill: ct.text.secondary }} tickFormatter={rupeeTick} />
+                                <ReferenceLine y={0} stroke={ct.axis} />
+                                <Tooltip contentStyle={ct.tooltipStyle({ fontSize: ct.type['3xs'] })} labelFormatter={(l) => fmtDay(l)}
+                                    formatter={(v, k) => [rup(v), rows[Number(String(k).slice(1))]?.name || k]} />
+                                <Legend wrapperStyle={{ fontSize: ct.type['5xs'] }} formatter={(k) => rows[Number(String(k).slice(1))]?.name || k} />
+                                {rows.map((r, i) => (
+                                    <Line key={r.id} type="stepAfter" dataKey={`s${i}`} stroke={colors[slot(r) % colors.length]}
+                                        strokeDasharray={DASHES[slot(r) % DASHES.length]} dot={false} strokeWidth={2} isAnimationActive={false} />
+                                ))}
+                            </LineChart>
+                        </ZoomableChart>
+                    )}
+                    <div className="overflow-x-auto mt-2">
+                        <table className="w-full text-2xs text-fg-3">
+                            <thead><tr className="text-fg-5 text-left">
+                                <th className="py-1 pr-3 font-semibold">Strategy</th><th className="pr-3 text-right font-semibold">Size</th>
+                                <th className="pr-3 text-right font-semibold">Trades</th>
+                                <th className="pr-3 text-right font-semibold">{money('Net')}</th><th className="pr-3 text-right font-semibold">{money('Per trade')}</th>
+                                <th className="pr-3 text-right font-semibold">Win%</th><th className="pr-3 text-right font-semibold">{money('Max DD')}</th>
+                                <th className="text-right font-semibold">{money('vs backtest /trade')}</th>
+                            </tr></thead>
+                            <tbody>
+                                {rows.map((r) => (
+                                    <tr key={r.id} className="border-t border-line-0">
+                                        <td className="py-1 pr-3">
+                                            <span className="inline-block w-3 h-0.5 align-middle mr-1.5" style={{ backgroundColor: colors[slot(r) % colors.length] }} aria-hidden="true" />{r.name}
+                                        </td>
+                                        <td className="pr-3 text-right tabular-nums whitespace-nowrap">{sizeText(r.lotsTraded) || '—'}</td>
+                                        <td className="pr-3 text-right tabular-nums">{r.trades}</td>
+                                        <td className={`pr-3 text-right tabular-nums font-semibold ${pnlTone(r.net)}`}>{r.trades ? rup(r.net) : '—'}</td>
+                                        <td className={`pr-3 text-right tabular-nums ${pnlTone(r.perTrade)}`}>{r.perTrade == null ? '—' : rup(r.perTrade)}</td>
+                                        <td className="pr-3 text-right tabular-nums">{r.winRate == null ? '—' : `${r.winRate}%`}</td>
+                                        <td className="pr-3 text-right tabular-nums text-danger">{r.maxDrawdown ? rup(r.maxDrawdown) : '—'}</td>
+                                        <td className="text-right tabular-nums"><VsBacktest r={r} /></td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }
@@ -291,9 +324,14 @@ function Checklist({ checks }) {
 }
 
 const signedRup = (v) => (v == null ? '—' : rup(v));
+const marginBasisText = (r) => (r.margin.basis === 'span'
+    ? `broker SPAN (the broker's own calculator, SPAN + exposure), from ${r.margin.n} trade${r.margin.n === 1 ? '' : 's'}`
+    : 'estimate (ran ~2× the broker for naked shorts)');
 function marginText(r) {
     if (!r.margin) return 'not recorded';
-    return `${rup(r.margin.perLot)} per lot · ${r.margin.basis === 'span' ? 'broker SPAN' : 'estimate (ran ~2× the broker for naked shorts)'}`;
+    const a = r.margin.atSize;
+    const size = a ? ` · ${a.lots} lot${a.lots === 1 ? '' : 's'} now = ${rup(a.rupees)} a trade` : '';
+    return `${rup(r.margin.perLot)} per lot · ${marginBasisText(r)}${size}`;
 }
 
 /** Everything behind the row: the checklist, the figures, and where the profit came from. */
@@ -359,6 +397,7 @@ const COLUMNS = [
     { k: 'winRate', label: 'Win%', sort: 'winRate', on: true },
     { k: 'profitFactor', label: 'PF', sort: 'profitFactor', on: true, title: 'Profit factor: gross wins ÷ gross losses' },
     { k: 'maxDrawdown', label: 'Max DD', sort: 'maxDrawdown', on: true },
+    { k: 'margin', label: 'Margin', sort: 'margin', on: true, since: '2026-12-23', title: 'What one trade blocks at the size it trades now: margin per lot × lots (the broker\'s own figure when recorded)' },
     { k: 'romPct', label: 'Return ÷ margin', sort: 'romPct', on: true, title: 'Net per trade ÷ the margin it blocks, per lot' },
     { k: 'costPct', label: 'Costs ÷ gross', sort: 'costPct', p: 2, on: false },
     { k: 'worstTrade', label: 'Worst trade', sort: 'worstTrade', p: 2, on: false },
@@ -393,6 +432,10 @@ function Cell({ k, r, ctx }) {
         case 'winRate': return td('', r.winRate == null ? '—' : `${r.winRate}%`);
         case 'profitFactor': return td(r.profitFactor != null && r.profitFactor < 1 ? 'text-danger' : '', r.profitFactor == null ? '—' : r.profitFactor.toFixed(2));
         case 'maxDrawdown': return td('text-danger', r.maxDrawdown ? rup(r.maxDrawdown) : '—');
+        case 'margin': {
+            const m = marginNow(r);
+            return td('whitespace-nowrap', m == null ? '—' : `${rup(m)}${r.margin?.basis === 'estimate' ? '*' : ''}`, r.margin ? marginText(r) : 'No trade has recorded a margin yet');
+        }
         case 'romPct': return td(pnlTone(r.romPct), r.romPct == null ? '—' : `${r.romPct.toFixed(2)}%${r.margin?.basis === 'estimate' ? '*' : ''}`,
             r.margin ? `Per trade, on ${marginText(r)}` : 'No margin recorded');
         case 'costPct': return td(costTone(r.costPct), r.costPct == null ? '—' : `${r.costPct}%`,
@@ -468,8 +511,11 @@ function ColumnPicker({ cols, setCols }) {
     );
 }
 
-/** The Strategies card: the scorecard table (cards when narrow), filters, the live check, and Compare. */
-export default function StrategyScorecard({ sc, templates = [], single = false }) {
+/**
+ * The Strategies card: the scorecard table (cards when narrow), filters, the live check, and Compare.
+ * `params` and `nonce` are the page's filters and its refresh count: Compare asks under the same ones.
+ */
+export default function StrategyScorecard({ sc, params, nonce, templates = [], single = false }) {
     const ct = useChartTheme();
     const ref = useRef(null);
     const rem = useRemWidth(ref);
@@ -484,6 +530,13 @@ export default function StrategyScorecard({ sc, templates = [], single = false }
     const [storedFilters, setFilters] = useLocalStorage('multileg:scorecard:filters', DEFAULT_FILTERS);
     const filters = useMemo(() => normaliseFilters(storedFilters), [storedFilters]);
     const [cols, setCols] = useLocalStorage('multileg:scorecard:columns', DEFAULT_COLUMNS, { validate: Array.isArray });
+    // a column added since the list was saved (Margin, 23-Dec-2026) shows once; hidden again, it stays hidden
+    const [seenCols, setSeenCols] = useLocalStorage('multileg:scorecard:columnsSeen', null);
+    useEffect(() => {
+        const o = offerNewColumns(cols, seenCols, COLUMNS);
+        if (o.cols !== cols) setCols(o.cols);
+        if (!Array.isArray(seenCols) || seenCols.length !== o.seen.length) setSeenCols(o.seen);
+    }, [cols, seenCols, setCols, setSeenCols]);
     const data = sc?.data || null;
     const err = sc?.err || null;
     const allRows = useMemo(() => (Array.isArray(data?.rows) ? data.rows : []), [data]);
@@ -646,7 +699,7 @@ export default function StrategyScorecard({ sc, templates = [], single = false }
                                             <div className="min-w-0"><dt className="text-fg-5">vs backtest</dt><dd className="text-xs"><VsBacktest r={r} /></dd></div>
                                             <div><dt className="text-fg-5">Consistency</dt><dd className={`text-xs ${consTone(r.consistency?.score, goodConsistency)}`}>{consistencyText(r.consistency?.score)}</dd></div>
                                             <div><dt className="text-fg-5">Win% · PF</dt><dd className="text-xs">{r.winRate == null ? '—' : `${r.winRate}%`} · {r.profitFactor == null ? '—' : r.profitFactor.toFixed(2)}</dd></div>
-                                            <div><dt className="text-fg-5">Return ÷ margin</dt><dd className={`text-xs ${pnlTone(r.romPct)}`}>{r.romPct == null ? '—' : `${r.romPct.toFixed(2)}%`}</dd></div>
+                                            <div title={r.margin ? marginText(r) : undefined}><dt className="text-fg-5">Margin · return</dt><dd className="text-xs">{marginNow(r) == null ? '—' : rup(marginNow(r))} · <span className={pnlTone(r.romPct)}>{r.romPct == null ? '—' : `${r.romPct.toFixed(2)}%`}</span></dd></div>
                                             <div><dt className="text-fg-5">Max DD</dt><dd className="text-xs text-danger">{r.maxDrawdown ? rup(r.maxDrawdown) : '—'}</dd></div>
                                             <div><dt className="text-fg-5">Worst trade</dt><dd className={`text-xs ${pnlTone(r.worstTrade)}`}>{signedRup(r.worstTrade)}</dd></div>
                                             <div><dt className="text-fg-5">Open MTM</dt><dd className={`text-xs ${r.open ? pnlTone(r.open.mtmNet) : 'text-fg-5'}`}>{r.open ? rup(r.open.mtmNet) : '—'}</dd></div>
@@ -674,14 +727,14 @@ export default function StrategyScorecard({ sc, templates = [], single = false }
                     {asTable && droppedForWidth.length > 0 && (
                         <span>Narrow panel: {droppedForWidth.map(c => c.label).join(', ')} hidden — each row's Details has them.</span>
                     )}
-                    {allRows.some(r => r.margin?.basis === 'estimate') && chosen.some(c => c.k === 'romPct') && (
+                    {allRows.some(r => r.margin?.basis === 'estimate') && chosen.some(c => c.k === 'romPct' || c.k === 'margin') && (
                         <span>* return on an estimated margin (before 19-Oct the margin was estimated, about 2× the broker's for naked shorts).</span>
                     )}
                 </div>
                 {!single && allRows.length > 1 && pickedRows.length < 2 && (
                     <div className="mt-2 text-2xs text-fg-5">Tick 2–{MAX_COMPARE} strategies to overlay their equity curves.{pickedRows.length === 1 ? ' One picked — pick one more.' : ''}</div>
                 )}
-                {pickedRows.length >= 2 && <ComparePanel rows={pickedRows} onClear={() => setPicked([])} />}
+                {pickedRows.length >= 2 && <ComparePanel picked={pickedRows} params={params} nonce={nonce} onClear={() => setPicked([])} />}
             </Panel>
     );
 }

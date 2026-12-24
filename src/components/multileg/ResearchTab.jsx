@@ -15,7 +15,7 @@ import { Microscope, Play, Pause, Archive, Trash2, RefreshCw, Plus } from 'lucid
 import { API_URL } from '../../config/api.js';
 import { Panel, Card, DataTable, StatusBadge, StatTile, StatRow, Chip, EmptyState, Spinner } from '../viz/primitives';
 import { inr, istDayLabel, istDateTime, pnlTone } from '../viz/tokens';
-import { VERDICT_LEVEL, verdictText, slugOf, archivedColumns, groupExperiments, experimentDraftErrors, draftToBody } from './researchModel.js';
+import { VERDICT_LEVEL, verdictText, slugOf, archivedColumns, groupExperiments, experimentDraftErrors, draftToBody, REVERSAL_INDICES, reversalSettingsRows } from './researchModel.js';
 
 const signed = (v) => (v == null ? '—' : inr(v, { dp: 0, sign: true }));
 const day = (d) => (d ? istDayLabel(d) : '—');
@@ -24,7 +24,11 @@ const btn = 'h-7 px-2 inline-flex items-center gap-1 rounded border border-line 
 const btnPrimary = 'h-7 px-2 inline-flex items-center gap-1 rounded border border-primary/50 bg-primary/15 text-xs text-primary-ink disabled:opacity-50 disabled:cursor-not-allowed';
 const field = 'h-7 bg-slate-800 border border-line rounded px-1 text-xs text-fg-2';
 const Tone = ({ v }) => <span className={pnlTone(v)}>{signed(v)}</span>;
-const KIND_LABEL = { 'timing-day': 'entry / exit time', 'stop-anatomy': 'leg stops', archived: 'finished study' };
+const KIND_LABEL = { 'timing-day': 'entry / exit time', 'stop-anatomy': 'leg stops', 'reversal-patterns': 'book, trail or hold', archived: 'finished study' };
+/** A share of the credit (0.31) as "31%"; signed for what the rest of a day added. */
+const pct = (v, { sign = false, dp = 0 } = {}) => (v == null || !Number.isFinite(Number(v)) ? '—' : `${sign && v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v * 100).toFixed(dp)}%`);
+const WINDOW_LABEL = { chosen: 'Chosen on', judged: 'Judged on' };
+const KIND_WORDS = { expiry: 'expiry days', preExpiry: 'days before expiry', other: 'other days' };
 
 export function VerdictBadge({ verdict }) {
     return <StatusBadge level={VERDICT_LEVEL[verdict] || 'info'}>{verdictText(verdict)}</StatusBadge>;
@@ -138,17 +142,162 @@ function ArchivedResult({ r }) {
     );
 }
 
+/** A section of a long result that folds (the user's rule: long panels are accordions). */
+function Fold({ title, hint, open = false, children, testId }) {
+    return (
+        <details className="rounded border border-line/60 px-2 py-1" open={open} data-testid={testId}>
+            <summary className="cursor-pointer text-2xs text-fg-3">{title}{hint ? <span className="text-fg-5"> — {hint}</span> : null}</summary>
+            <div className="pt-2 space-y-2">{children}</div>
+        </details>
+    );
+}
+
+/**
+ * "Good mornings that give it back" (backend logic/multileg/reversalStudy.js): the base rates, holding when in
+ * profit, what was knowable then, the rules against holding, other entry times, the give-back days it never saw,
+ * every day left out and why, and the settings it ran with (default or yours).
+ */
+export function ReversalResult({ r, params }) {
+    const j = r.judged || {};
+    const ins = r.inSample || {};
+    const P = r.settings || {};
+    const w = r.window || {};
+    const lots = P.lots ? `${P.lots} lots` : 'the lots';
+    const rate = (rows) => rows.map((x, i) => ({ ...x, _key: `${x.window}-${x.u}-${x.kind || ''}-${i}` }));
+    const rateCols = [
+        { key: 'window', header: 'Window', render: (x) => WINDOW_LABEL[x.window] || x.window },
+        { key: 'u', header: 'Index / day kind', render: (x) => (x.kind ? KIND_WORDS[x.kind] || x.kind : x.u) },
+        { key: 'days', header: 'Days', align: 'right' },
+        { key: 'good', header: `Good mornings (≥ ${P.goodPct ?? 25}%)`, align: 'right' },
+        { key: 'gaveBack', header: `Gave back ≥ ${P.givePct ?? 70}%`, align: 'right' },
+        { key: 'share', header: 'Share', align: 'right', render: (x) => pct(x.share) },
+        { key: 'meanEnd', header: 'Mean day (of the credit)', align: 'right', render: (x) => <span className={pnlTone(x.meanEnd)}>{pct(x.meanEnd, { sign: true, dp: 1 })}</span> },
+    ];
+    const ruleRows = (r.rules || []).map((x) => ({ ...x, _key: x.name }));
+    const settingsRows = reversalSettingsRows(P, params, r.defaults);
+    return (
+        <div className="space-y-3" data-testid="reversal-result">
+            <p className="text-xs text-fg-4">
+                The at-the-money straddle sold at <span className="text-fg-2 tabular-nums">{P.entry}</span> and held to <span className="text-fg-2 tabular-nums">{P.end}</span> on
+                {' '}{w.days ?? 0} index-days ({(P.indices || []).join(', ')}), {day(w.from)} → {day(w.to)}, on the REAL 1-minute last trades of the contract the engine
+                picks that day · {lots}, after charges{w.skipped ? ` · ${w.skipped} index-day(s) left out (listed below with the reason)` : ''}.
+            </p>
+            <StatRow cols={5}>
+                <StatTile label="Judged index-days" value={j.days ?? 0} hint={j.minDays ? `${j.minDays} needed for a verdict` : undefined} />
+                <StatTile label={`"${r.pick || 'the rule'}"`} value={signed(j.ruleNet)} tone={j.ruleNet > 0 ? 'positive' : j.ruleNet < 0 ? 'negative' : 'neutral'} hint="the best rule on the chosen days, on days it never saw" />
+                <StatTile label="Holding" value={signed(j.baseNet)} tone={j.baseNet > 0 ? 'positive' : j.baseNet < 0 ? 'negative' : 'neutral'} />
+                <StatTile label="Rule − holding" value={signed(j.diff)} tone={j.diff > 0 ? 'positive' : j.diff < 0 ? 'negative' : 'neutral'} />
+                <StatTile label="Days better / worse" value={`${j.won ?? 0} / ${j.lost ?? 0}`} hint={j.same ? `${j.same} the same` : undefined} />
+            </StatRow>
+            <p className="text-2xs text-fg-5">
+                On the days it was chosen on ({ins.days ?? 0}): the rule {signed(ins.ruleNet)}, holding {signed(ins.baseNet)}, difference <Tone v={ins.diff} />
+                {' '}({ins.won ?? 0} better, {ins.lost ?? 0} worse). In-sample — shown for comparison, never judged.
+                {' '}Every variant fills at the last trade (candles carry no bid or ask), holding included: the comparison is fair, the absolute ₹ is optimistic by the spread.
+            </p>
+            <Fold title="Rules against holding" hint={`₹ for ${lots} after charges; the picked rule is marked`} open testId="reversal-rules">
+                <DataTable dense maxHeight={360}
+                    columns={[
+                        { key: 'name', header: 'Rule', render: (x) => (x.name === r.pick ? <span className="text-fg-2">{x.name} <Chip tone="info">picked</Chip></span> : x.name) },
+                        { key: 'cd', header: 'Chosen: − holding', align: 'right', render: (x) => <Tone v={x.chosen?.diff} /> },
+                        { key: 'cbw', header: 'better / worse', align: 'right', render: (x) => `${x.chosen?.better ?? 0} / ${x.chosen?.worse ?? 0}` },
+                        { key: 'jd', header: 'Judged: − holding', align: 'right', render: (x) => <Tone v={x.judged?.diff} /> },
+                        { key: 'jbw', header: 'better / worse', align: 'right', render: (x) => `${x.judged?.better ?? 0} / ${x.judged?.worse ?? 0}` },
+                        { key: 'je', header: 'of it on expiry days', align: 'right', render: (x) => <Tone v={x.judged?.expiryDiff} /> },
+                    ]}
+                    rows={ruleRows} empty="No rule was measured." />
+            </Fold>
+            <Fold title="How often a good morning is given back" hint="by index and by day kind" testId="reversal-rates">
+                <DataTable dense maxHeight={360} columns={rateCols} rows={rate(r.baseRates || [])} empty="No day measured." />
+            </Fold>
+            <Fold title="Holding when in profit" hint="at each check: what the rest of the day added, and how often half was given back">
+                <DataTable dense maxHeight={360}
+                    columns={[
+                        { key: 'check', header: 'Check' },
+                        { key: 'window', header: 'Window', render: (x) => WINDOW_LABEL[x.window] || x.window },
+                        { key: 'n10', header: 'Days ≥ 10%', align: 'right' },
+                        { key: 'rest10', header: 'Rest of the day', align: 'right', render: (x) => <span className={pnlTone(x.rest10)}>{pct(x.rest10, { sign: true, dp: 1 })}</span> },
+                        { key: 'gaveHalf10', header: 'Gave half', align: 'right', render: (x) => pct(x.gaveHalf10) },
+                        { key: 'n25', header: 'Days ≥ 25%', align: 'right' },
+                        { key: 'rest25', header: 'Rest of the day', align: 'right', render: (x) => <span className={pnlTone(x.rest25)}>{pct(x.rest25, { sign: true, dp: 1 })}</span> },
+                        { key: 'gaveHalf25', header: 'Gave half', align: 'right', render: (x) => pct(x.gaveHalf25) },
+                    ]}
+                    rows={(r.holding || []).map((x) => ({ ...x, _key: `${x.check}-${x.window}` }))} empty="No check measured." />
+            </Fold>
+            <Fold title="What was knowable at the first check in profit" hint={`Spearman IC against the rest of the day; p from ${P.shuffles ?? 1000} shuffles within each index; a feature matters only with a small p AND the same sign on the judged days`} testId="reversal-features">
+                <DataTable dense maxHeight={420}
+                    columns={[
+                        { key: 'label', header: 'Feature' },
+                        { key: 'icChosen', header: 'IC chosen', align: 'right', render: (x) => (x.icChosen == null ? '—' : x.icChosen.toFixed(3)) },
+                        { key: 'p', header: 'p', align: 'right', render: (x) => (x.p == null ? '—' : <span className={x.p < 0.05 ? 'text-fg-2' : 'text-fg-5'}>{x.p.toFixed(3)}</span>) },
+                        { key: 'icJudged', header: 'IC judged', align: 'right', render: (x) => (x.icJudged == null ? '—' : x.icJudged.toFixed(3)) },
+                        { key: 'sameSign', header: 'Same sign', render: (x) => (x.sameSign == null ? '—' : x.sameSign ? 'yes' : <span className="text-warning">no</span>) },
+                        { key: 'n', header: 'Days (chosen / judged)', align: 'right', render: (x) => `${x.nChosen} / ${x.nJudged}` },
+                    ]}
+                    rows={(r.features || []).map((x) => ({ ...x, _key: x.key }))} empty="Too few days in profit to rank anything." />
+            </Fold>
+            <Fold title="Entry times, held to the end" hint="mean ₹ per index-day and the worst 5% day">
+                <DataTable dense
+                    columns={[
+                        { key: 'entry', header: 'Entry' },
+                        ...['chosen', 'judged'].flatMap((wn) => [
+                            { key: `${wn}e`, header: `${WINDOW_LABEL[wn]}: expiry days`, align: 'right', render: (x) => <Tone v={x[`${wn}_expiry`]?.mean} /> },
+                            { key: `${wn}ew`, header: 'worst 5%', align: 'right', render: (x) => <Tone v={x[`${wn}_expiry`]?.worst5} /> },
+                            { key: `${wn}o`, header: 'other days', align: 'right', render: (x) => <Tone v={x[`${wn}_other`]?.mean} /> },
+                        ]),
+                    ]}
+                    rows={(r.entryTimes || []).map((x) => ({ ...x, _key: x.entry }))} empty="No entry time measured." />
+            </Fold>
+            <Fold title="The give-back days it never saw" hint={`good mornings that gave back ≥ ${P.givePct ?? 70}%, largest first`} testId="reversal-days">
+                <DataTable dense maxHeight={320}
+                    columns={[
+                        { key: 'day', header: 'Day', render: (x) => day(x.day) },
+                        { key: 'u', header: 'Index' },
+                        { key: 'kind', header: 'Day kind', render: (x) => KIND_WORDS[x.kind] || x.kind },
+                        { key: 'best', header: 'Best', align: 'right', render: (x) => pct(x.best) },
+                        { key: 'end', header: 'End', align: 'right', render: (x) => <span className={pnlTone(x.end)}>{pct(x.end, { sign: true })}</span> },
+                        { key: 'hold', header: 'Holding', align: 'right', render: (x) => <Tone v={x.hold} /> },
+                        { key: 'rule', header: r.pick ? `"${r.pick}"` : 'The rule', align: 'right', render: (x) => <Tone v={x.rule} /> },
+                    ]}
+                    rows={(r.reversals || []).map((x) => ({ ...x, _key: `${x.day}-${x.u}` }))} empty="No give-back day on the judged window yet." />
+            </Fold>
+            <Fold title={`Left out: ${w.skipped ?? 0} index-day(s)`} hint="each with its reason — none is priced by a model" testId="reversal-skipped">
+                <DataTable dense maxHeight={260}
+                    columns={[
+                        { key: 'u', header: 'Index' }, { key: 'why', header: 'Reason' }, { key: 'n', header: 'Days', align: 'right' },
+                        { key: 'last', header: 'Last', render: (x) => day(x.last) }, { key: 'example', header: 'Example', render: (x) => <span className="text-fg-5">{x.example}</span> },
+                    ]}
+                    rows={(r.skipped || []).map((x, i) => ({ ...x, _key: `${x.u}-${i}` }))} empty="Nothing left out." />
+                {(r.coverage || []).length > 0 && (
+                    <p className="text-3xs text-fg-5">
+                        Measured: {r.coverage.map((c) => `${c.u} ${c.days} day(s) ${day(c.first)} → ${day(c.last)}${c.shifted ? ` (${c.shifted} on the nearest stored strike, one step away)` : ''}`).join(' · ')}.
+                    </p>
+                )}
+            </Fold>
+            {settingsRows.length > 0 && (
+                <div className="flex flex-wrap gap-1 text-3xs" data-testid="reversal-settings">
+                    <span className="text-fg-5">Ran with:</span>
+                    {settingsRows.map((x) => (
+                        <Chip key={x.key} tone={x.yours ? 'info' : 'muted'} title={x.yours ? 'set by this experiment' : 'the server\'s default'}>{x.label} {x.value} · {x.yours ? 'yours' : 'default'}</Chip>
+                    ))}
+                </div>
+            )}
+        </div>
+    );
+}
+
 function ResultBody({ x }) {
     const r = x.result;
     if (!r) return <p className="text-xs text-fg-5">No result yet — the first run fills this in.</p>;
     if (x.kind === 'timing-day') return <TimingResult r={r} />;
     if (x.kind === 'stop-anatomy') return <AnatomyResult r={r} />;
+    if (x.kind === 'reversal-patterns') return <ReversalResult r={r} params={x.params} />;
     return <ArchivedResult r={r} />;
 }
 
 function RunsTable({ runs }) {
     const summaryText = (s) => {
         if (!s) return '—';
+        if (s.rule) return `${s.days} index-day(s): "${s.rule}" ${signed(s.ruleNet)} vs holding ${signed(s.baseNet)} (${signed(s.diff)}; ${s.won ?? 0} better, ${s.lost ?? 0} worse)`;
         if (s.days != null) return `${s.days} day(s): rule ${signed(s.ruleNet)} vs ${signed(s.baseNet)} (${signed(s.diff)}; ${s.won ?? 0} better, ${s.lost ?? 0} worse)`;
         if (s.stops != null) return `${s.stops} stop(s): ${s.whipsaws ?? 0} whipsaws, ${s.trends ?? 0} trends, net ${signed(s.net)}`;
         return '—';
@@ -265,6 +414,7 @@ const EMPTY_DRAFT = {
     chosenFrom: '', chosenTo: '', schedule: 'weekly',
     deploymentId: '', view: 'expiry', ruleEntry: '10:30', ruleExit: '15:10', baseEntry: '09:20', baseExit: '15:10', replayFrom: '2026-09-15',
     symbol: 'NSE:NIFTY50-INDEX', legSlX: '1.5', mode: '',
+    revIndices: ['NIFTY', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', 'SENSEX'], revFrom: '2023-01-01', revEntry: '09:20', revEnd: '15:10', revLots: '2', revGood: '25', revGive: '70',
 };
 
 function NewExperiment({ deployments, onCreated }) {
@@ -300,6 +450,7 @@ function NewExperiment({ deployments, onCreated }) {
                         <select className={field} value={d.kind} onChange={(e) => set({ kind: e.target.value })}>
                             <option value="timing-day">Entry / exit time on a day type</option>
                             <option value="stop-anatomy">Leg stops: whipsaw or trend</option>
+                            <option value="reversal-patterns">Good mornings given back: book, trail or hold</option>
                         </select>
                     </L>
                     <L label="Title" wide><input className={field} value={d.title} onChange={(e) => set({ title: e.target.value })} placeholder="e.g. SENSEX straddle enters at 10:30 on expiry days" /></L>
@@ -336,6 +487,29 @@ function NewExperiment({ deployments, onCreated }) {
                         <L label="Baseline entry"><input type="time" className={field} value={d.baseEntry} onChange={(e) => set({ baseEntry: e.target.value })} /></L>
                         <L label="Baseline exit"><input type="time" className={field} value={d.baseExit} onChange={(e) => set({ baseExit: e.target.value })} /></L>
                         <L label="Replay from"><input type="date" className={field} value={d.replayFrom} onChange={(e) => set({ replayFrom: e.target.value })} /></L>
+                    </div>
+                ) : d.kind === 'reversal-patterns' ? (
+                    <div className="space-y-2" data-testid="research-new-reversal">
+                        <div className="flex flex-wrap items-center gap-3 text-2xs" role="group" aria-label="Indices">
+                            <span className="text-fg-5">Indices</span>
+                            {REVERSAL_INDICES.map((u) => (
+                                <label key={u} className="inline-flex items-center gap-1 text-fg-3">
+                                    <input type="checkbox" checked={d.revIndices.includes(u)}
+                                        onChange={(e) => set({ revIndices: e.target.checked ? [...d.revIndices, u] : d.revIndices.filter((x) => x !== u) })} />{u}
+                                </label>
+                            ))}
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+                            <L label="Study from"><input type="date" className={field} value={d.revFrom} onChange={(e) => set({ revFrom: e.target.value })} /></L>
+                            <L label="Entry"><input type="time" className={field} value={d.revEntry} onChange={(e) => set({ revEntry: e.target.value })} /></L>
+                            <L label="End"><input type="time" className={field} value={d.revEnd} onChange={(e) => set({ revEnd: e.target.value })} /></L>
+                            <L label="Lots (book half = half)"><input inputMode="numeric" className={field} value={d.revLots} onChange={(e) => set({ revLots: e.target.value })} /></L>
+                            <L label="Good morning ≥ % of credit"><input inputMode="decimal" className={field} value={d.revGood} onChange={(e) => set({ revGood: e.target.value })} /></L>
+                            <L label="Gave back ≥ % of the best"><input inputMode="decimal" className={field} value={d.revGive} onChange={(e) => set({ revGive: e.target.value })} /></L>
+                        </div>
+                        <p className="text-3xs text-fg-5">
+                            The rules (book half at 10/20/30%, trailing locks, close at 12:00–14:30), the checks and the feature list are the server's defaults; the result lists every setting it ran with.
+                        </p>
                     </div>
                 ) : (
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">

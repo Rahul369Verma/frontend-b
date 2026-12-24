@@ -8,6 +8,7 @@ import { Activity, Play, TrendingUp, AlertTriangle, Code, ChevronDown, ChevronRi
 import { copyStrategyJson, resultsFromRow } from '../components/optimizer/copyStrategy.js';
 import { useGlobalState } from '../context/GlobalContext';
 import { io } from 'socket.io-client';
+import { socketOptions } from '../utils/scope.js';
 import { INSTRUMENT_CONFIG } from '../constants';
 import { sizesByLots, currentLot, withCurrentLot, lotText } from '../utils/lots.js';
 import { fetchExpiriesForSymbol } from '../utils/expiryUtils';
@@ -219,7 +220,7 @@ export default function Optimizer() {
   React.useEffect(() => {
     // withCredentials sends the dash_session cookie on the WS handshake so
     // the server-side io.use() auth middleware accepts the connection.
-    const socket = io(API_ORIGIN, { withCredentials: true });
+    const socket = io(API_ORIGIN, socketOptions());
 
     socket.on('optimization_progress', (data) => {
       // Only OUR run's progress (a second tab's run must not take this page over).

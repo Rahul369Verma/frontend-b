@@ -73,10 +73,13 @@ describe('Multi-Leg → Deploy views', () => {
         expect(screen.queryByText('saved-straddle-0920')).toBeNull();
         expect(screen.queryByText(/LIVE capital/)).toBeNull();
         expect(screen.queryByText('Engine events')).toBeNull();
-        // and the research cards are not on Deploy at all (they never act): no reads of them here
+        // and the research cards are not on Deploy at all (they never act): no reads of them here. The one
+        // follow read on Deploy feeds the cards' 👣 chips (user, 23-Dec-2026: "on the deploy page cards also not
+        // showing the results for this for its card"): ONE summary for all cards, never the research panel's reads
         expect(screen.queryByText(/Leg-stop follow/)).toBeNull();
         expect(screen.queryByText(/Market regime & structure fit/)).toBeNull();
-        expect(gets(/\/multileg\/(follows|regime)/)).toHaveLength(0);
+        expect(gets(/\/multileg\/regime/)).toHaveLength(0);
+        expect(gets(/\/multileg\/follows/)).toEqual([expect.stringMatching(/\/multileg\/follows\/by-deployment$/)]);
         // the LIVE broker reads (each costs broker requests) wait for their own view
         expect(gets(/\/multileg\/live-capital|\/broker\/orders/)).toHaveLength(0);
     });

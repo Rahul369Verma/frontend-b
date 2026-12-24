@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, Suspense } from 'react';
-import { BrowserRouter as Router, Routes, Route, Link, useLocation, useNavigationType, matchPath } from 'react-router-dom';
-import { LogOut, Palette, PanelLeftClose, PanelLeftOpen, Shield, Terminal } from 'lucide-react';
+import { BrowserRouter as Router, Routes, Route, Link, Navigate, useLocation, useNavigationType, matchPath } from 'react-router-dom';
+import { LogOut, Palette, PanelLeftClose, PanelLeftOpen, Shield, Terminal, Lock } from 'lucide-react';
 import LoginPage from './pages/LoginPage';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { GlobalProvider } from './context/GlobalContext';
@@ -17,6 +17,8 @@ import { useConfirm } from './components/confirmContext.js';
 import { assertMatchesServer } from './config/marketSession.js';
 import { API_URL } from './config/api.js';
 import NotificationBell from './components/notify/NotificationBell.jsx';
+import PasswordChangeForm from './components/settings/PasswordChangeForm.jsx';
+import { getScope, setScope } from './utils/scope.js';
 
 /**
  * App shell — provider stack, sidebar rail and the route table.
@@ -108,7 +110,10 @@ function Sidebar() {
   const t = useT();
   const location = useLocation();
   const health = useHealth();
+  const { canPage, isAdmin } = useAuth();
   const isActive = (path) => location.pathname === path;
+  // multi-user: the rail lists only the pages this user may open (the server refuses the rest anyway)
+  const items = NAV_ITEMS.filter((item) => canPage(item.path));
 
   // Collapsed state persisted to localStorage so it survives reload.
   // Defaults to COLLAPSED on first visit (no stored preference) to maximise
@@ -193,7 +198,7 @@ function Sidebar() {
         collapsed measurements are unchanged (spill 0px, same scrollHeight).
       */}
       <nav className={`flex-1 min-h-0 overflow-y-auto p-4 space-y-2 ${collapsed ? 'overflow-x-hidden' : ''}`}>
-        {NAV_ITEMS.map((item) => {
+        {items.map((item) => {
           const label = t(item.labelKey);
           const Icon = item.icon;
           return (
@@ -227,8 +232,8 @@ function Sidebar() {
       </nav>
 
       <div className="p-4 border-t border-line space-y-2">
-        {/* Everything that needs a person: warnings, failures, notices (also sent to Telegram). */}
-        <NotificationBell collapsed={collapsed} focusClass={FOCUS} />
+        {/* Everything that needs a person: warnings, failures, notices (also sent to Telegram). The platform's: admins only. */}
+        {isAdmin && <NotificationBell collapsed={collapsed} focusClass={FOCUS} />}
         {/*
           Appearance. Deliberately in the footer rather than the rail: it is not
           a page, it does not change the route, and it must not read as one. The
@@ -256,6 +261,7 @@ function Sidebar() {
           />
           {!collapsed && <span title={health.detail}>{health.label}</span>}
         </div>
+        <UserChip collapsed={collapsed} />
         {!collapsed && <SessionFooter />}
       </div>
 
@@ -268,6 +274,53 @@ function Sidebar() {
       <ThemePanel open={appearanceOpen} onClose={() => setAppearanceOpen(false)} />
     </div>
   );
+}
+
+/**
+ * UserChip — who is signed in, their role, and (admins) whose records the pages show: their own,
+ * or everyone's. The choice is remembered in this browser and switching reloads the page, so every
+ * panel and live feed shows the same one (utils/scope.js).
+ */
+function UserChip({ collapsed }) {
+    const t = useT();
+    const { user, isAdmin, status } = useAuth();
+    if (!user) return null;
+    const name = user.displayName || user.username || '?';
+    const scope = getScope();
+    const everyone = isAdmin && scope === 'all';
+    const initial = String(name).trim().charAt(0).toUpperCase() || '?';
+    if (collapsed) {
+        return (
+            <div className="flex justify-center" title={`${t('sidebar.signedInAs', { name })} · ${user.role}${everyone ? ` · ${t('sidebar.everyone')}` : ''}`}>
+                <span className={`w-7 h-7 rounded-full grid place-items-center text-xs font-bold ${everyone ? 'bg-warning/20 text-warning' : 'bg-primary/15 text-primary-ink'}`}>{initial}</span>
+            </div>
+        );
+    }
+    return (
+        <div className="px-3 py-2 rounded-lg bg-fg/5 space-y-2" data-testid="user-chip">
+            <div className="flex items-center gap-2 min-w-0">
+                <span className="w-7 h-7 flex-shrink-0 rounded-full grid place-items-center text-xs font-bold bg-primary/15 text-primary-ink">{initial}</span>
+                <div className="min-w-0">
+                    <div className="text-sm text-fg font-medium truncate" title={t('sidebar.signedInAs', { name })}>{name}</div>
+                    <div className="text-2xs text-fg-5">{user.role}{user.owner ? ` · ${t('sidebar.owner')}` : ''}{status === 'disabled' ? ` · ${t('sidebar.signInOff')}` : ''}</div>
+                </div>
+            </div>
+            {isAdmin && (
+                <div>
+                    <div role="group" aria-label={t('sidebar.scopeTitle')} className="flex rounded-md border border-line overflow-hidden text-2xs">
+                        {[['mine', t('sidebar.mine'), t('sidebar.scopeMineHelp')], ['all', t('sidebar.everyone'), t('sidebar.scopeEveryoneHelp')]].map(([v, label, help]) => (
+                            <button key={v} type="button" aria-pressed={scope === v} title={help}
+                                onClick={() => { if (scope !== v) setScope(v); }}
+                                className={`flex-1 px-2 py-1 transition-colors ${FOCUS} ${scope === v ? 'bg-primary/15 text-primary-ink font-semibold' : 'text-fg-5 hover:text-fg-3'}`}>
+                                {label}
+                            </button>
+                        ))}
+                    </div>
+                    {everyone && <p className="text-3xs text-warning mt-1">{t('sidebar.scopeEveryoneOn')}</p>}
+                </div>
+            )}
+        </div>
+    );
 }
 
 /**
@@ -319,13 +372,55 @@ function SessionFooter() {
 }
 
 /**
+ * A new account (or one an admin reset) chooses its own password before anything else.
+ */
+function FirstPassword() {
+    const t = useT();
+    const { user, setUser, logout } = useAuth();
+    return (
+        <div className="min-h-screen flex items-center justify-center bg-bg p-6">
+            <div className="w-full max-w-md bg-surface border border-line rounded-2xl p-8 space-y-4">
+                <div className="flex items-center gap-2">
+                    <Lock className="w-5 h-5 text-primary-ink" />
+                    <h1 className="text-lg font-bold text-fg">{t('auth.firstPasswordTitle')}</h1>
+                </div>
+                <p className="text-sm text-fg-4">{t('auth.firstPasswordBody', { name: user?.displayName || user?.username || '' })}</p>
+                <PasswordChangeForm submitLabel={t('auth.firstPasswordSave')} onChanged={(nu) => setUser(nu ? { ...nu, mustChangePassword: false } : { ...user, mustChangePassword: false })} />
+                <button type="button" onClick={logout} className="text-xs text-fg-5 hover:text-fg-3 underline">{t('sidebar.logout')}</button>
+            </div>
+        </div>
+    );
+}
+
+/**
+ * A page this user may not open: the rail does not list it, and a typed address lands here. The home
+ * page sends them to the first page they may open instead.
+ */
+function PageGate({ path, children }) {
+    const t = useT();
+    const { canPage, policy } = useAuth();
+    if (canPage(path)) return children;
+    // their home: the first page their policy names (the server lists Multi-Leg first), else the first in the rail
+    const home = (policy?.pages || []).map((p) => NAV_ITEMS.find((item) => item.path === p)).find(Boolean);
+    const first = home || NAV_ITEMS.find((item) => canPage(item.path));
+    if (path === '/' && first) return <Navigate to={first.path} replace />;
+    return (
+        <div className="p-8 max-w-xl space-y-2" role="alert">
+            <h1 className="text-lg font-bold text-fg flex items-center gap-2"><Lock className="w-5 h-5" /> {t('auth.notForYou')}</h1>
+            <p className="text-sm text-fg-4">{t('auth.notForYouHelp')}</p>
+            {first && <Link to={first.path} className="text-sm text-primary-ink hover:underline">{t(first.labelKey)} →</Link>}
+        </div>
+    );
+}
+
+/**
  * AuthGate — wraps the routed app. While checking, shows a spinner. If
  * unauthenticated, shows LoginPage. Once authenticated (or when auth is
  * disabled server-side), shows the children.
  */
 function AuthGate({ children }) {
     const t = useT();
-    const { status } = useAuth();
+    const { status, user } = useAuth();
     if (status === 'checking') {
         return (
             <div className="min-h-screen flex items-center justify-center bg-bg text-fg-5 text-sm">
@@ -340,6 +435,7 @@ function AuthGate({ children }) {
         );
     }
     if (status === 'unauthenticated') return <LoginPage />;
+    if (status === 'authenticated' && user && user.mustChangePassword) return <FirstPassword />;
     // 'authenticated' or 'disabled' → render the app
     return children;
 }
@@ -546,7 +642,9 @@ function App() {
                           path={route.path}
                           element={(
                             <RouteBoundary route={route}>
-                              <route.component />
+                              <PageGate path={route.path}>
+                                <route.component />
+                              </PageGate>
                             </RouteBoundary>
                           )}
                         />

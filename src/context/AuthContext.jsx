@@ -1,71 +1,110 @@
-import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import React, { useContext, useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import axios from 'axios';
 import { API_URL } from '../config/api.js';
+import { getScope } from '../utils/scope.js';
+import { AuthContext, policyAllows, policyAllowsPage } from './authState.js';
 
 /**
- * AuthContext — single-password gate for the whole app.
+ * AuthContext — who is signed in, and what they may use.
  *
  * Status values:
  *   'checking'        initial — calling /api/auth/check
  *   'authenticated'   cookie valid; show app
  *   'unauthenticated' show login screen
- *   'disabled'        backend has no LOGIN_PASSWORD set; auth turned off
+ *   'disabled'        backend has no LOGIN_PASSWORD set; sign-in is off (everything is the owner's)
  *
- * The session token is in an HttpOnly cookie set by the backend, so React
- * never touches it directly. We just remember the boolean here.
+ * The session token is in an HttpOnly cookie set by the backend, so React never touches it.
+ *
+ * MULTI-USER (backend docs/MULTI_USER_ARCHITECTURE.md): the server answers with the user and their
+ * POLICY: the routes and pages they may use. `can(method, path)` and `canPage(path)` read it to hide
+ * what a user cannot use; the SERVER still refuses it (a hidden button is a courtesy, not the rule).
+ * With no policy known (tests, an old server) nothing is hidden.
  */
-const AuthContext = createContext(null);
-
 export function AuthProvider({ children }) {
     const [status, setStatus] = useState('checking');
     const [expiresAt, setExpiresAt] = useState(null);
     const [error, setError] = useState(null);
+    const [user, setUser] = useState(null);
+    const [policy, setPolicy] = useState(null);
+    const [sessionDays, setSessionDays] = useState(null);
+
+    const signedOut = useCallback((why = null) => {
+        setStatus('unauthenticated');
+        setUser(null);
+        setPolicy(null);
+        if (why) setError(why);
+    }, []);
 
     const checkSession = useCallback(async () => {
         try {
             const res = await axios.get(`${API_URL}/auth/check`, { withCredentials: true });
-            if (res.data?.mode === 'disabled') {
+            const d = res.data || {};
+            if (d.mode === 'disabled') {
                 setStatus('disabled');
-            } else if (res.data?.authenticated) {
+                setUser(d.user || null);
+                setPolicy(d.policy || null);
+            } else if (d.authenticated) {
                 setStatus('authenticated');
-                setExpiresAt(res.data.expiresAt || null);
+                setExpiresAt(d.expiresAt || null);
+                setUser(d.user || null);
+                setPolicy(d.policy || null);
             } else {
-                setStatus('unauthenticated');
+                signedOut();
             }
-        } catch {
-            // 401 → not logged in. Anything else → treat as unauth and show login.
-            setStatus('unauthenticated');
+        } catch (err) {
+            // 401 → not signed in (the answer says how long a session lasts). Anything else → sign in.
+            const d = err?.response?.data || {};
+            if (d.sessionDays) setSessionDays(d.sessionDays);
+            signedOut(d.code === 'SESSION_ENDED' ? 'Your session was ended (a password change, "end sessions", or the account was disabled). Sign in again.' : null);
         }
-    }, []);
+    }, [signedOut]);
 
     useEffect(() => { checkSession(); }, [checkSession]);
 
-    // ── 401 interceptor: if any API call returns 401, force re-login ────────
-    // Stored as a global axios interceptor so EVERY axios call in the app
-    // benefits (including those in pages we never touched).
+    // ── every API call: the cookie, and an admin's Mine/Everyone (utils/scope.js) ────────
     useEffect(() => {
-        // Ensure all axios calls send the auth cookie by default.
         axios.defaults.withCredentials = true;
+        const id = axios.interceptors.request.use((config) => {
+            if (getScope() === 'all') {
+                config.headers = config.headers || {};
+                if (typeof config.headers.set === 'function') config.headers.set('X-Scope', 'all');
+                else config.headers['X-Scope'] = 'all';
+            }
+            return config;
+        });
+        return () => axios.interceptors.request.eject(id);
+    }, []);
+
+    // ── 401 → sign in again; a disabled account → signed out with its reason ────────
+    const signedOutRef = useRef(signedOut);
+    useEffect(() => { signedOutRef.current = signedOut; }, [signedOut]);
+    useEffect(() => {
         const id = axios.interceptors.response.use(
             (resp) => resp,
             (err) => {
                 const url = err?.config?.url || '';
+                const st = err?.response?.status;
+                const code = err?.response?.data?.code;
                 // Don't recurse if the failed call IS the auth check
-                if (err?.response?.status === 401 && !url.includes('/auth/')) {
-                    setStatus('unauthenticated');
-                }
+                if (st === 401 && !url.includes('/auth/')) signedOutRef.current(code === 'SESSION_ENDED' ? 'Your session was ended. Sign in again.' : null);
+                if (st === 403 && code === 'USER_DISABLED') signedOutRef.current(err.response.data.error || 'This account is disabled.');
                 return Promise.reject(err);
             }
         );
         return () => axios.interceptors.response.eject(id);
     }, []);
 
-    const login = useCallback(async (password) => {
+    const login = useCallback(async (password, username = '') => {
         setError(null);
         try {
-            const res = await axios.post(`${API_URL}/auth/login`, { password }, { withCredentials: true });
+            const body = { password };
+            const name = String(username || '').trim().toLowerCase();
+            if (name) body.username = name;
+            const res = await axios.post(`${API_URL}/auth/login`, body, { withCredentials: true });
             setStatus('authenticated');
             setExpiresAt(res.data?.expiresAt || null);
+            setUser(res.data?.user || null);
+            setPolicy(res.data?.policy || null);
             return { ok: true };
         } catch (err) {
             const data = err?.response?.data || {};
@@ -87,15 +126,25 @@ export function AuthProvider({ children }) {
         // Deliberate: the local sign-out below happens whether or not the server
         // acknowledges, so a failure here must not block it — but it should be visible.
         catch (err) { console.warn('Server logout failed; clearing local session anyway:', err); }
-        setStatus('unauthenticated');
+        signedOut();
         setExpiresAt(null);
-    }, []);
+    }, [signedOut]);
 
-    return (
-        <AuthContext.Provider value={{ status, expiresAt, error, login, logout, refresh: checkSession }}>
-            {children}
-        </AuthContext.Provider>
-    );
+    const value = useMemo(() => {
+        const isAdmin = !policy || !!policy.all;
+        return {
+            status, expiresAt, error, login, logout, refresh: checkSession,
+            user, policy, sessionDays,
+            isAdmin,
+            readOnly: !!(policy && policy.readOnly),
+            can: (method, path) => policyAllows(policy, method, path),
+            canPage: (path) => policyAllowsPage(policy, path),
+            /** after /api/me/password: the server's answer replaces the user (mustChangePassword cleared) */
+            setUser,
+        };
+    }, [status, expiresAt, error, login, logout, checkSession, user, policy, sessionDays]);
+
+    return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth() {
@@ -103,3 +152,4 @@ export function useAuth() {
     if (!ctx) throw new Error('useAuth must be used inside <AuthProvider>');
     return ctx;
 }
+

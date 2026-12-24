@@ -13,16 +13,22 @@
  * account the SHARE of its plan downloads use (PUT …/share), after how many per-minute refusals it stops for the day
  * (PUT …/stop-after), today's refusals with Fyers' own words, when a stopped account comes back, and "Use again now"
  * (POST …/use-again) — refused by the server when one more refusal could get the account blocked.
+ *
+ * 23-Dec-2026 (user: "fix this also" — mohit was refused twice just after its 06:00 IST token change and stopped for
+ * the day): each account's DAILY PAUSE (PUT …/quiet {window: {from, to} | 'off' | null}) — the window that applies,
+ * yours or the default (05:45–06:45 IST for a "Downloads only" account, none for the others), and "paused now" with
+ * when it ends.
  */
 import React, { useCallback, useEffect, useState } from 'react';
 import axios from 'axios';
 import { API_URL } from '../../config/api.js';
 import { istDateTime, istTime, num } from '../viz/tokens.js';
 import { useConfirm } from '../confirmContext.js';
-import { SHARE_CHOICES, backText, limitText, refusalLine, todayUse, confirmUseAgain } from './downloadControls.js';
+import { SHARE_CHOICES, backText, limitText, refusalLine, todayUse, confirmUseAgain, quietText } from './downloadControls.js';
 
 const BTN = 'text-2xs border border-line rounded px-1.5 py-0.5 text-fg-3 hover:text-fg-1 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary';
 const SELECT = 'text-2xs bg-transparent border border-line rounded px-1 py-0.5 text-fg-3 disabled:opacity-50';
+const TIME = 'text-2xs bg-transparent border border-line rounded px-1 py-0.5 text-fg-3 w-20';
 
 function planText(r) {
     if (r.plan === 'prime') return `Prime (proven ${r.noDailyCapDay})`;
@@ -162,6 +168,45 @@ function StoppedLine({ r, onUseAgain, busy, editable }) {
     );
 }
 
+/**
+ * Its daily pause: the window that applies (yours or the default) and whether it is on now; where downloads run, the
+ * times, "No pause" and "default". Inside it the account sends no request and is not logged in.
+ */
+function QuietControl({ r, onSet, busy, editable }) {
+    const q = r.quiet;
+    const wf = q && q.window ? q.window.from : '', wt = q && q.window ? q.window.to : '';
+    const dw = (q && q.defaultWindow) || { from: '05:45', to: '06:45' };
+    // the times being edited; a new window from the server remounts this (key = quietKey) and starts from it
+    const [v, setV] = useState({ from: wf || dw.from, to: wt || dw.to });
+    if (!q) return null;   // a server from before 23-Dec-2026
+    const changed = v.from !== wf || v.to !== wt;
+    return (
+        <div className="mt-0.5 text-2xs" data-testid="quiet-control">
+            <div className={q.now ? 'text-warning' : 'text-fg-5'}>{quietText(q)}{q.now ? ` — paused now, ${backText(q.now.until) || 'until it ends'}` : ''}</div>
+            {editable && r.id && (
+                <details className="text-fg-5">
+                    <summary className="cursor-pointer">change the pause</summary>
+                    <div className="flex items-center gap-1 flex-wrap mt-0.5">
+                        <input type="time" value={v.from} onChange={(e) => setV({ ...v, from: e.target.value })} aria-label={`${r.label} daily pause from`} className={TIME} />
+                        <span>–</span>
+                        <input type="time" value={v.to} onChange={(e) => setV({ ...v, to: e.target.value })} aria-label={`${r.label} daily pause to`} className={TIME} />
+                        <span>IST</span>
+                        <button type="button" className={BTN} disabled={busy || !changed || !v.from || !v.to} onClick={() => onSet(r, { from: v.from, to: v.to })}>Save pause</button>
+                        {q.window && <button type="button" className={BTN} disabled={busy} onClick={() => onSet(r, 'off')} title="Downloads may use this account at every hour they run">No pause</button>}
+                        {q.set && <button type="button" className="text-2xs text-primary-ink hover:underline disabled:opacity-50" disabled={busy} onClick={() => onSet(r, null)}>default</button>}
+                    </div>
+                    <p className="mt-0.5">
+                        Inside its pause this account sends no request and is not logged in; a download running then stops, and its next run goes on after the pause. At most {q.maxHours || 12} hours.
+                        {q.defaultWindow ? ` The default for a "Downloads only" account is ${q.defaultWindow.from}–${q.defaultWindow.to} IST: its token changes at 06:00 IST, and Fyers refused it at the per-minute limit twice just after (06:05, 06:07 on 23-Dec-2026), most likely while the other person's app started its day.` : ''}
+                    </p>
+                </details>
+            )}
+        </div>
+    );
+}
+
+const quietKey = (r) => (r.quiet ? `quiet:${r.quiet.window ? `${r.quiet.window.from}-${r.quiet.window.to}` : 'none'}:${r.quiet.off ? 'off' : ''}` : 'quiet');
+
 function TodayCell({ r, onSetStopAfter, busy, editable }) {
     const strikes = (r.today && r.today.strikes) || 0;
     const allowance = allowanceText(r);
@@ -196,6 +241,7 @@ export default function FyersDownloadAccounts({ wide = true }) {
     const setDownloads = (r, on) => put(r, 'downloads', { on });
     const setShare = (r, pct) => put(r, 'share', { pct }, () => `${r.label}: ${pct == null ? 'default share' : `${pct}% of its limit`} — used from its next run`);
     const setStopAfter = (r, n) => put(r, 'stop-after', { n }, () => `${r.label}: ${n == null ? 'default stop' : `stops for the day after ${n} refusal${n === 1 ? '' : 's'}`}`);
+    const setQuiet = (r, w) => put(r, 'quiet', { window: w }, () => `${r.label}: ${w === null ? 'the default daily pause' : w === 'off' ? 'no daily pause' : `pauses ${w.from}–${w.to} IST every day`} — used from its next run`);
     const useAgain = async (r) => {
         if (!await confirm(confirmUseAgain(r))) return;
         send(r, () => axios.post(`${API_URL}/data/fyers-accounts/${r.id}/use-again`),
@@ -224,7 +270,7 @@ export default function FyersDownloadAccounts({ wide = true }) {
                 </p>
             )}
             {msg && <p className="text-2xs text-fg-3 mb-2" role="status">{msg}</p>}
-            {!editable && <p className="text-2xs text-fg-5 mb-2" data-testid="accounts-read-only">This server mirrors production and never downloads: the limit, stop-after and Use again now settings are production's — change them on production's Data Manager.</p>}
+            {!editable && <p className="text-2xs text-fg-5 mb-2" data-testid="accounts-read-only">This server mirrors production and never downloads: the limit, stop-after, daily pause and Use again now settings are production's — change them on production's Data Manager.</p>}
             {st.err && <p className="text-2xs text-danger">Could not do it: {st.err}</p>}
             {d && d.prodError && <p className="text-2xs text-warning">{d.prodError}</p>}
             {d && Array.isArray(d.rows) && rows.length === 0 && <p className="text-2xs text-fg-5">No Fyers account is connected.</p>}
@@ -250,7 +296,7 @@ export default function FyersDownloadAccounts({ wide = true }) {
                                         <td className="py-1 px-2 text-fg-3">{tokenText(r)}</td>
                                         <td className="py-1 px-2 text-fg-2">{planText(r)}{r.id && <div><PlanSelect r={r} onSet={setPlan} busy={busy === r.id} /></div>}</td>
                                         <td className="py-1 px-2 text-fg-3"><div data-testid="limit-line">{limitText(r)}</div>{r.id && <ShareSelect r={r} onSet={setShare} busy={busy === r.id || !editable} />}</td>
-                                        <td className={`py-1 px-2 ${s.tone}`}>{s.text}<StoppedLine r={r} onUseAgain={useAgain} busy={busy === r.id} editable={editable} /></td>
+                                        <td className={`py-1 px-2 ${s.tone}`}>{s.text}<StoppedLine r={r} onUseAgain={useAgain} busy={busy === r.id} editable={editable} /><QuietControl key={quietKey(r)} r={r} onSet={setQuiet} busy={busy === r.id} editable={editable} /></td>
                                         <td className="py-1 pl-2"><TodayCell r={r} onSetStopAfter={setStopAfter} busy={busy === r.id} editable={editable} /></td>
                                     </tr>
                                 );
@@ -271,7 +317,7 @@ export default function FyersDownloadAccounts({ wide = true }) {
                                     <dt className="text-fg-5">Token</dt><dd className="text-fg-3">{tokenText(r)}</dd>
                                     <dt className="text-fg-5">Plan</dt><dd className="text-fg-3">{planText(r)}{r.id && <div><PlanSelect r={r} onSet={setPlan} busy={busy === r.id} /></div>}</dd>
                                     <dt className="text-fg-5">Limit</dt><dd className="text-fg-3"><div data-testid="limit-line">{limitText(r)}</div>{r.id && <ShareSelect r={r} onSet={setShare} busy={busy === r.id || !editable} />}</dd>
-                                    <dt className="text-fg-5">Now</dt><dd className={s.tone}>{s.text}<StoppedLine r={r} onUseAgain={useAgain} busy={busy === r.id} editable={editable} /></dd>
+                                    <dt className="text-fg-5">Now</dt><dd className={s.tone}>{s.text}<StoppedLine r={r} onUseAgain={useAgain} busy={busy === r.id} editable={editable} /><QuietControl key={quietKey(r)} r={r} onSet={setQuiet} busy={busy === r.id} editable={editable} /></dd>
                                     <dt className="text-fg-5">Today</dt><dd><TodayCell r={r} onSetStopAfter={setStopAfter} busy={busy === r.id} editable={editable} /></dd>
                                 </dl>
                             </div>

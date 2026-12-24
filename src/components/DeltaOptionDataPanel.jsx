@@ -10,6 +10,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import axios from 'axios';
 import { API_URL } from '../config/api.js';
 import DocLink from './DocLink.jsx';
+import { keepText } from './data/downloadControls.js';
 
 const mb = (b) => (b == null ? '—' : `${(b / 1e6).toFixed(1)} MB`);
 const when = (d) => (d ? new Date(d).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false }) : '—');
@@ -65,7 +66,7 @@ export default function DeltaOptionDataPanel() {
                             </ul>
                         ) : <p className="text-fg-5">{d.measuring > 0 ? 'Measuring the recorded days…' : 'Nothing recorded yet.'}</p>}
                         {d.measuring > 0 && <p className="text-2xs text-fg-5 mt-1">Still measuring {d.measuring} day(s) in the background: the totals above leave them out until they are counted.</p>}
-                        <p className="text-2xs text-fg-5 mt-1">Stored {mb(d.storage?.storageSizeBytes)} on disk ({mb(d.storage?.dataSizeBytes)} raw) · kept {d.retentionDays} days{rec?.metrics?.failures ? ` · ${rec.metrics.failures} failed passes (last: ${rec.metrics.lastError})` : ''}</p>
+                        <p className="text-2xs text-fg-5 mt-1">Stored {mb(d.storage?.storageSizeBytes)} on disk ({mb(d.storage?.dataSizeBytes)} raw) · kept {keepText(d.retentionDays)}{rec?.metrics?.failures ? ` · ${rec.metrics.failures} failed passes (last: ${rec.metrics.lastError})` : ''}</p>
                     </section>
                 </div>
             )}

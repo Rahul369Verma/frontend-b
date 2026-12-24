@@ -1,7 +1,8 @@
 import React from 'react';
-import { describe, it, expect, beforeEach } from 'vitest';
-import { render, screen, fireEvent, within } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import axios from 'axios';
 import StrategyScorecard, { OpenNow } from './StrategyScorecard.jsx';
 import ExcursionsPanel from './ExcursionsPanel.jsx';
 
@@ -12,11 +13,31 @@ const row = (i, over = {}) => ({
     flags: [], verdict: 'too-few', leaning: 'up', expected: { perTrade: 1578, winRate: 90.9, source: 'oos', label: 'out-of-sample' },
     ci95: null, gapPerTrade: 250 * i - 1578, why: null, open: null, ...over,
 });
+vi.mock('axios');
+/** GET /multileg/compare as the backend answers it: every deployment asked for, its ₹ ÷ its lots on basis lot. */
+const LOTS = { d2: 2 };
+const compareAnswer = ({ ids, basis, shared }) => {
+    const asked = ids.split(',');
+    const deployments = asked.map((id) => {
+        const lots = LOTS[id] || 1, div = basis === 'lot' ? lots : 1;
+        const r = row(Number(id.slice(1)));
+        return {
+            id, found: true, name: r.name, daily: [], results: {
+                ...r, net: r.net / div, perTrade: r.perTrade / div, maxDrawdown: r.maxDrawdown / div, curve: r.curve.map(([t, v]) => [t, v / div]),
+                lotsTraded: { min: lots, max: lots, sum: 4 * lots, n: 4 }, ...(basis === 'lot' ? { asTraded: { net: r.net } } : {}),
+            },
+        };
+    });
+    return { deployments, basis, sharedOnly: shared === 1, coverage: { sharedDays: 2, anyDays: 5, from: '2026-10-07', to: '2026-10-08', members: asked.map((id) => ({ id, days: id === 'd1' ? 5 : 2, trades: id === 'd1' ? 5 : 2, sharedTrades: 2 })) } };
+};
+const answerCompare = () => axios.get.mockImplementation((url, cfg) => Promise.resolve({ data: compareAnswer(cfg.params) }));
+const compareCalls = () => axios.get.mock.calls.filter(([u]) => /\/multileg\/compare$/.test(u)).map(([, cfg]) => cfg.params);
+
 const SC = (rows, open = { n: 0, mtmNet: 0, unmarked: 0 }) => ({ data: { minTrades: 20, rows, verdictCounts: { 'too-few': rows.length }, open }, err: null });
 const wrap = (ui) => render(<MemoryRouter>{ui}</MemoryRouter>);
 
 describe('StrategyScorecard', () => {
-    beforeEach(() => localStorage.clear());
+    beforeEach(() => { localStorage.clear(); axios.get.mockReset(); answerCompare(); });
 
     it('labels small samples honestly and shows live vs the backtest it came from', () => {
         wrap(<StrategyScorecard sc={SC([row(1)])} templates={[{ key: 'short_straddle', name: 'Short Straddle' }]} />);
@@ -35,15 +56,16 @@ describe('StrategyScorecard', () => {
         expect(screen.getAllByRole('checkbox')).toHaveLength(20);
     });
 
-    it('compares 2-4 strategies and blocks a fifth', () => {
+    it('compares 2-4 strategies and blocks a fifth', async () => {
         wrap(<StrategyScorecard sc={SC(Array.from({ length: 6 }, (_, i) => row(i + 1)))} />);
         const boxes = screen.getAllByRole('checkbox');
         fireEvent.click(boxes[0]);
         expect(screen.getByText(/pick one more/)).toBeInTheDocument();
         fireEvent.click(boxes[1]);
-        expect(screen.getByText('Comparing 2 strategies — cumulative net by exit time')).toBeInTheDocument();
+        expect(await screen.findByText('Comparing 2 strategies — cumulative net per lot, by exit time')).toBeInTheDocument();
         fireEvent.click(boxes[2]); fireEvent.click(boxes[3]);
         expect(boxes[4]).toBeDisabled();
+        expect(await screen.findByText(/^Comparing 4 strategies/)).toBeInTheDocument();
         fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
         expect(screen.queryByText(/Comparing/)).not.toBeInTheDocument();
     });
@@ -60,6 +82,61 @@ describe('StrategyScorecard', () => {
     it('open now says so when nothing is open', () => {
         wrap(<OpenNow sc={SC([row(1)])} />);
         expect(screen.getByText(/Nothing open in this filter/)).toBeInTheDocument();
+    });
+});
+
+describe('StrategyScorecard — Compare, per lot by default (24-Dec-2026)', () => {
+    beforeEach(() => { localStorage.clear(); axios.get.mockReset(); answerCompare(); });
+    const FILTERS = Object.freeze({ days: 30, trade_mode: 'PAPER' });
+    const compare = (rows = [row(1), row(2)], props = {}) => {
+        wrap(<StrategyScorecard sc={SC(rows)} params={FILTERS} nonce={0} {...props} />);
+        for (const r of rows) fireEvent.click(screen.getByRole('checkbox', { name: `Compare ${r.name}` }));
+        return screen.getByTestId('scorecard-compare');
+    };
+    const heads = (panel) => within(panel).getAllByRole('columnheader').map((h) => h.textContent);
+    const cells = (panel, name) => [...within(panel).getAllByText(name).find((e) => e.closest('td')).closest('tr').querySelectorAll('td')].map((td) => td.textContent);
+
+    it('reads the Compare tab\'s own numbers under the page\'s filters, per lot, and names each size', async () => {
+        const panel = compare();
+        expect(within(panel).getByText('Loading the comparison…')).toBeInTheDocument();
+        expect(await within(panel).findByText(/Every ₹ is for 1 lot.*As traded: strat-2 \(PAPER\) \+₹2,000 at 2 lots/)).toBeInTheDocument();
+        expect(compareCalls()).toEqual([{ days: 30, trade_mode: 'PAPER', ids: 'd1,d2', basis: 'lot' }]);
+        expect(heads(panel)).toEqual(['Strategy', 'Size', 'Trades', 'Net per lot', 'Per trade, per lot', 'Win%', 'Max DD per lot', 'vs backtest /trade, per lot']);
+        // the row above says ₹2,000 for 2 lots; here it is one lot of it
+        expect(cells(panel, 'strat-2 (PAPER)').slice(1, 5)).toEqual(['2 lots', '4', '₹1,000', '₹250']);
+        expect(cells(panel, 'strat-1 (PAPER)').slice(1, 5)).toEqual(['1 lot', '4', '₹1,000', '₹250']);
+    });
+
+    it('as traded, and shared days only, on request; the choice is the one the Compare tab remembers', async () => {
+        const panel = compare();
+        await within(panel).findByText(/Every ₹ is for 1 lot/);
+        fireEvent.click(within(panel).getByRole('button', { name: 'As traded' }));
+        await waitFor(() => expect(cells(panel, 'strat-2 (PAPER)')[3]).toBe('₹2,000'));
+        expect(heads(panel)[3]).toBe('Net');
+        expect(within(panel).getByText(/Different sizes: strat-1 \(PAPER\) 1 lot, strat-2 \(PAPER\) 2 lots/)).toBeInTheDocument();
+        fireEvent.click(within(panel).getByRole('button', { name: 'Show per lot' }));
+        await waitFor(() => expect(heads(panel)[3]).toBe('Net per lot'));
+        fireEvent.click(within(panel).getByLabelText('shared days only'));
+        expect(await within(panel).findByText(/Counting only the 2 days both traded.*Left out: 3 of the 5 trades of strat-1 \(PAPER\)/)).toBeInTheDocument();
+        expect(compareCalls().at(-1)).toEqual({ days: 30, trade_mode: 'PAPER', ids: 'd1,d2', basis: 'lot', shared: 1 });
+        expect(JSON.parse(localStorage.getItem('ml.compare.basis'))).toBe('lot');
+        expect(JSON.parse(localStorage.getItem('ml.compare.sharedDays'))).toBe(true);
+    });
+
+    it('a failure says why and can be tried again', async () => {
+        axios.get.mockRejectedValueOnce({ response: { data: { error: 'database unavailable' } } });
+        const panel = compare();
+        expect(await within(panel).findByRole('alert')).toHaveTextContent('could not be loaded: database unavailable');
+        fireEvent.click(within(panel).getByRole('button', { name: 'Try again' }));
+        expect(await within(panel).findByText(/Every ₹ is for 1 lot/)).toBeInTheDocument();
+        expect(within(panel).queryByRole('alert')).toBeNull();
+    });
+
+    it('trades that name no deployment cannot be asked for: said, not dropped', async () => {
+        const panel = compare([row(1), row(2), row(3, { deploymentId: null, name: 'from-before-ids' })]);
+        expect(await within(panel).findByText('Comparing 2 strategies — cumulative net per lot, by exit time')).toBeInTheDocument();
+        expect(within(panel).getByText(/Not compared: from-before-ids/)).toBeInTheDocument();
+        expect(compareCalls().at(-1).ids).toBe('d1,d2');
     });
 });
 
@@ -111,6 +188,22 @@ describe('StrategyScorecard — ready for live, filters, columns (23-Oct-2026)',
         fireEvent.click(screen.getByRole('button', { name: /Drifting · 1/ }));
         expect(screen.getAllByRole('link', { name: /^strat-\d/ }).map(a => a.textContent)).toEqual(['strat-3 (PAPER)']);
         expect(JSON.parse(localStorage.getItem('multileg:scorecard:filters')).verdicts).toEqual(['drifting']);
+    });
+
+    it('margin column (23-Dec-2026): what one trade blocks at its size now, the broker\'s figure in its hover text', () => {
+        const gold = rr(1, { symbol: 'MCX:GOLD', margin: { perLot: 2709850, basis: 'span', n: 6, perTrade: 2709850, atSize: { lots: 1, rupees: 2709850 } } });
+        wrap(<StrategyScorecard sc={SC2([gold, rr(2)])} />);
+        expect(screen.getByRole('columnheader', { name: /^Margin/ })).toBeInTheDocument();
+        const cell = within(screen.getByRole('link', { name: 'strat-1 (PAPER)' }).closest('tr')).getByText('₹27,09,850');
+        expect(cell).toHaveAttribute('title', expect.stringMatching(/₹27,09,850 per lot · broker SPAN .* from 6 trades · 1 lot now = ₹27,09,850 a trade/));
+    });
+
+    it('a saved column list from before the Margin column gets it once', () => {
+        localStorage.setItem('multileg:scorecard:columns', JSON.stringify(['verdict', 'trades', 'net', 'romPct']));
+        wrap(<StrategyScorecard sc={SC2([rr(1)])} />);
+        expect(screen.getByRole('columnheader', { name: /^Margin/ })).toBeInTheDocument();
+        expect(JSON.parse(localStorage.getItem('multileg:scorecard:columns'))).toContain('margin');
+        expect(JSON.parse(localStorage.getItem('multileg:scorecard:columnsSeen'))).toContain('margin');
     });
 
     it('sorts by consistency, and the column picker hides a column and remembers it', () => {
