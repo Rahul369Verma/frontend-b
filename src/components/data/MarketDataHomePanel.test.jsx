@@ -25,7 +25,7 @@ describe('Where market data lives', () => {
         render(<MarketDataHomePanel />);
         const box = await screen.findByTestId('market-data-home');
         expect(await screen.findByText(/MIRRORS production/)).toBeTruthy();
-        expect(box.textContent).toMatch(/Nightly collector \(production \(read-only\)\)/);
+        expect(box.textContent).toMatch(/Nightly collector production \(read-only\)/);
         expect(screen.queryByLabelText('Run mcx-marks now')).toBeNull();
         const jobs = screen.getAllByTestId('market-data-job');
         expect(jobs[0].textContent).toMatch(/stopped early/);
@@ -285,5 +285,40 @@ describe('Where market data lives: what is recorded and kept (23-Dec-2026, "we n
         render(<MarketDataHomePanel />);
         await screen.findByTestId('setting-expiredGraceDays');
         expect(screen.queryByTestId('recording-settings')).toBeNull();
+    });
+});
+
+describe('Where market data lives: what a run did, and Fyers\' own errors (25-Dec-2026)', () => {
+    beforeEach(() => { vi.clearAllMocks(); localStorage.clear(); });
+    const kinds = { errorRetries: { type: 'int', min: 0, max: 5 }, secondsErrorNights: { type: 'int', min: 1, max: 30 } };
+    const home = (o) => ({ role: 'home', source: 'default connection', jobsFrom: 'this server', collector: { on: true, why: 'the home (production)' }, rows: [coll()], jobs: [job()],
+        settings: { autoNight: true, manualAnyHours: true, waitForLive: true, errorRetries: 2, secondsErrorNights: 3 }, settingsSet: [], settingsRange: { defaults: { autoNight: true, manualAnyHours: true, waitForLive: true, errorRetries: 2, secondsErrorNights: 3 }, kinds }, ...o });
+    it('says in words how often Fyers was asked and why so few times, and when the job looks again, in IST', async () => {
+        axios.get.mockResolvedValue({ data: home({ jobs: [job({ id: 'index-marks', lastOutcome: 'complete', lastEnd: '2026-12-25T10:30:23Z', nextAt: '2026-12-26T10:30:23Z', next: 'complete — next try after 2026-12-26T10:30:23Z',
+            facts: { requests: 105, saved: 92, already: 115577, failed: 0, stoppedBy: null, says: ['Asked Fyers 105 times. 92 contracts saved; 1,15,577 were saved before and are not asked for again.', 'Nothing else was left to ask for.'] } }),
+        job({ id: 'seconds-backfill', lastOutcome: 'complete', lastEnd: '2026-12-25T16:29:00Z', facts: { requests: 394, saved: 296, failed: 98, stoppedBy: null, says: ['98 requests failed.'] } })] }) });
+        render(<MarketDataHomePanel />);
+        const [a, b] = await screen.findAllByTestId('market-data-job');
+        expect(a.textContent).toMatch(/complete/);
+        expect(a.textContent).toMatch(/Asked Fyers 105 times\. 92 contracts saved; 1,15,577 were saved before/);
+        expect(a.textContent).toMatch(/next: looks again from 26 Dec 2026, 16:00 IST/);
+        expect(a.textContent).not.toMatch(/T10:30:23/);
+        expect(b.textContent).toMatch(/done, 98 failed/);
+        expect(b.textContent).not.toMatch(/complete/);
+    });
+    it('how often to ask again when Fyers\' server fails: shown with its default, saved through the server, answered beside it', async () => {
+        axios.get.mockResolvedValue({ data: home() });
+        axios.put.mockResolvedValue({ data: { ok: true } });
+        render(<MarketDataHomePanel />);
+        const row = await screen.findByTestId('setting-errorRetries');
+        expect(row.textContent).toMatch(/default/);
+        const box = row.querySelector('input');
+        expect(box.value).toBe('2');
+        fireEvent.change(box, { target: { value: '4' } });
+        fireEvent.click(screen.getByText('Save'));
+        expect(axios.put).toHaveBeenCalledWith(expect.stringMatching(/\/data\/home\/settings$/), { errorRetries: 4 });
+        const box2 = screen.getByTestId('collector-settings');
+        await waitFor(() => expect(box2.textContent).toMatch(/setting saved/));
+        expect(screen.getByTestId('setting-secondsErrorNights').textContent).toMatch(/nights/);
     });
 });

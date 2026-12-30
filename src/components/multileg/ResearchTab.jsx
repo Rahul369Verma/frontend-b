@@ -14,17 +14,18 @@ import axios from 'axios';
 import { Microscope, Play, Pause, Archive, Trash2, RefreshCw, Plus } from 'lucide-react';
 import { API_URL } from '../../config/api.js';
 import { Panel, Card, DataTable, StatusBadge, StatTile, StatRow, Chip, EmptyState, Spinner } from '../viz/primitives';
-import { inr, istDayLabel, istDateTime, pnlTone } from '../viz/tokens';
+import { istDateTime, pnlTone } from '../viz/tokens';
+import { Fold, Tone, signed, day } from './research/parts.jsx';
+import ExpiryDaysResult from './research/ExpiryDaysResult.jsx';
+import ExpiryDaysForm from './research/ExpiryDaysForm.jsx';
+import { draftOf } from './research/expiryDaysModel.js';
 import { VERDICT_LEVEL, verdictText, slugOf, archivedColumns, groupExperiments, experimentDraftErrors, draftToBody, REVERSAL_INDICES, reversalSettingsRows } from './researchModel.js';
 
-const signed = (v) => (v == null ? '—' : inr(v, { dp: 0, sign: true }));
-const day = (d) => (d ? istDayLabel(d) : '—');
 const errText = (e) => e?.response?.data?.error || e?.response?.data?.why || e?.message || 'request failed';
 const btn = 'h-7 px-2 inline-flex items-center gap-1 rounded border border-line bg-slate-800 text-xs text-fg-3 hover:text-fg disabled:opacity-50 disabled:cursor-not-allowed';
 const btnPrimary = 'h-7 px-2 inline-flex items-center gap-1 rounded border border-primary/50 bg-primary/15 text-xs text-primary-ink disabled:opacity-50 disabled:cursor-not-allowed';
 const field = 'h-7 bg-slate-800 border border-line rounded px-1 text-xs text-fg-2';
-const Tone = ({ v }) => <span className={pnlTone(v)}>{signed(v)}</span>;
-const KIND_LABEL = { 'timing-day': 'entry / exit time', 'stop-anatomy': 'leg stops', 'reversal-patterns': 'book, trail or hold', archived: 'finished study' };
+const KIND_LABEL = { 'timing-day': 'entry / exit time', 'stop-anatomy': 'leg stops', 'reversal-patterns': 'book, trail or hold', 'expiry-days': 'each day to expiry', archived: 'finished study' };
 /** A share of the credit (0.31) as "31%"; signed for what the rest of a day added. */
 const pct = (v, { sign = false, dp = 0 } = {}) => (v == null || !Number.isFinite(Number(v)) ? '—' : `${sign && v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v * 100).toFixed(dp)}%`);
 const WINDOW_LABEL = { chosen: 'Chosen on', judged: 'Judged on' };
@@ -104,9 +105,9 @@ function AnatomyResult({ r }) {
             <StatRow cols={5}>
                 <StatTile label="Judged stops" value={j.judged ?? 0} hint={j.minStops ? `${j.minStops} needed for a verdict` : undefined} />
                 <StatTile label="Whipsaws" value={j.whipsaws ?? 0} hint="back under the stop within 30 min" />
-                <StatTile label="They cost" value={signed(j.whipsawCost)} tone={j.whipsawCost < 0 ? 'negative' : 'neutral'} />
+                <StatTile label="Whipsaws net" value={signed(j.whipsawCost)} tone={j.whipsawCost > 0 ? 'positive' : j.whipsawCost < 0 ? 'negative' : 'neutral'} hint="+ those stops saved money, − they cost it" />
                 <StatTile label="Trends" value={j.trends ?? 0} hint="still above the stop after 30 min" />
-                <StatTile label="Stops net" value={signed(j.net)} tone={j.net > 0 ? 'positive' : j.net < 0 ? 'negative' : 'neutral'} hint={`trends saved ${signed(j.trendSaved)}`} />
+                <StatTile label="Stops net" value={signed(j.net)} tone={j.net > 0 ? 'positive' : j.net < 0 ? 'negative' : 'neutral'} hint={`trends net ${signed(j.trendSaved)}`} />
             </StatRow>
             {r.byMode && (
                 <DataTable dense
@@ -139,16 +140,6 @@ function ArchivedResult({ r }) {
             )}
             {Array.isArray(r.notes) && r.notes.length > 0 && <ul className="text-2xs text-fg-4 list-disc pl-4 space-y-0.5">{r.notes.map((n) => <li key={n}>{n}</li>)}</ul>}
         </div>
-    );
-}
-
-/** A section of a long result that folds (the user's rule: long panels are accordions). */
-function Fold({ title, hint, open = false, children, testId }) {
-    return (
-        <details className="rounded border border-line/60 px-2 py-1" open={open} data-testid={testId}>
-            <summary className="cursor-pointer text-2xs text-fg-3">{title}{hint ? <span className="text-fg-5"> — {hint}</span> : null}</summary>
-            <div className="pt-2 space-y-2">{children}</div>
-        </details>
     );
 }
 
@@ -291,12 +282,14 @@ function ResultBody({ x }) {
     if (x.kind === 'timing-day') return <TimingResult r={r} />;
     if (x.kind === 'stop-anatomy') return <AnatomyResult r={r} />;
     if (x.kind === 'reversal-patterns') return <ReversalResult r={r} params={x.params} />;
+    if (x.kind === 'expiry-days') return <ExpiryDaysResult key={x.lastRunAt || ''} r={r} experimentKey={x.key} />;
     return <ArchivedResult r={r} />;
 }
 
 function RunsTable({ runs }) {
     const summaryText = (s) => {
         if (!s) return '—';
+        if (s.way) return `${s.days} index-day(s), ${s.structure}: ${signed(s.ruleNet)} vs today's settings every day ${signed(s.baseNet)} (${signed(s.diff)}; ${s.won ?? 0} better, ${s.lost ?? 0} worse)`;
         if (s.rule) return `${s.days} index-day(s): "${s.rule}" ${signed(s.ruleNet)} vs holding ${signed(s.baseNet)} (${signed(s.diff)}; ${s.won ?? 0} better, ${s.lost ?? 0} worse)`;
         if (s.days != null) return `${s.days} day(s): rule ${signed(s.ruleNet)} vs ${signed(s.baseNet)} (${signed(s.diff)}; ${s.won ?? 0} better, ${s.lost ?? 0} worse)`;
         if (s.stops != null) return `${s.stops} stop(s): ${s.whipsaws ?? 0} whipsaws, ${s.trends ?? 0} trends, net ${signed(s.net)}`;
@@ -417,7 +410,7 @@ const EMPTY_DRAFT = {
     revIndices: ['NIFTY', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', 'SENSEX'], revFrom: '2023-01-01', revEntry: '09:20', revEnd: '15:10', revLots: '2', revGood: '25', revGive: '70',
 };
 
-function NewExperiment({ deployments, onCreated }) {
+function NewExperiment({ deployments, forms, onCreated }) {
     const [d, setD] = useState(EMPTY_DRAFT);
     const [err, setErr] = useState(null);
     const [saving, setSaving] = useState(false);
@@ -426,13 +419,16 @@ function NewExperiment({ deployments, onCreated }) {
         if (patch.title !== undefined && !cur.keyTouched) next.key = slugOf(patch.title);
         return next;
     });
-    const problems = experimentDraftErrors(d);
+    // the day-by-day study's fields start from the server's defaults (forms), each editable
+    const daysForm = forms?.['expiry-days'] || null;
+    const dd = d.kind === 'expiry-days' ? { ...d, days: d.days || draftOf(daysForm?.defaults) } : d;
+    const problems = experimentDraftErrors(dd);
     const symbols = useMemo(() => [...new Set(['NSE:NIFTY50-INDEX', 'BSE:SENSEX-INDEX', ...deployments.map((x) => x.symbol).filter((s) => s && !String(s).startsWith('DELTA:'))])], [deployments]);
     const save = () => {
         if (problems.length) { setErr(problems.join('; ')); return; }
         setSaving(true); setErr(null);
         const dep = deployments.find((x) => String(x._id) === String(d.deploymentId));
-        axios.post(`${API_URL}/research/experiments`, draftToBody(d, dep), { timeout: 20000 })
+        axios.post(`${API_URL}/research/experiments`, draftToBody(dd, dep, daysForm), { timeout: 20000 })
             .then(() => { setD(EMPTY_DRAFT); onCreated(); })
             .catch((e) => setErr(errText(e)))
             .finally(() => setSaving(false));
@@ -451,6 +447,7 @@ function NewExperiment({ deployments, onCreated }) {
                             <option value="timing-day">Entry / exit time on a day type</option>
                             <option value="stop-anatomy">Leg stops: whipsaw or trend</option>
                             <option value="reversal-patterns">Good mornings given back: book, trail or hold</option>
+                            {daysForm && <option value="expiry-days">Each day before expiry on its own</option>}
                         </select>
                     </L>
                     <L label="Title" wide><input className={field} value={d.title} onChange={(e) => set({ title: e.target.value })} placeholder="e.g. SENSEX straddle enters at 10:30 on expiry days" /></L>
@@ -466,7 +463,9 @@ function NewExperiment({ deployments, onCreated }) {
                         </select>
                     </L>
                 </div>
-                {d.kind === 'timing-day' ? (
+                {d.kind === 'expiry-days' && dd.days ? (
+                    <ExpiryDaysForm value={dd.days} onChange={(patch) => set({ days: { ...dd.days, ...patch } })} form={daysForm} L={L} field={field} />
+                ) : d.kind === 'timing-day' ? (
                     <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
                         <L label="Deployment" wide>
                             <select className={field} value={d.deploymentId} onChange={(e) => set({ deploymentId: e.target.value })}>
@@ -621,7 +620,7 @@ export default function ResearchTab() {
                     ))}
                 </section>
             ))}
-            <NewExperiment deployments={deployments} onCreated={reload} />
+            <NewExperiment deployments={deployments} forms={data?.forms} onCreated={reload} />
         </div>
     );
 }

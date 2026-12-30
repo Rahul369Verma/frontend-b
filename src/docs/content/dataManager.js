@@ -8,20 +8,31 @@ export default {
         {
             id: 'inventory',
             title: 'What data we have',
-            md: `The first panel lists **every dataset the platform holds**, measured live: what it is, how fine it is, what it covers, the first and last moment stored, how many market sessions, how much is stored and its size, and how long it is kept. **Show per instrument** splits a row by index, commodity or coin. It measures again every 15 minutes, or when you press **Measure again**.
+            md: `The first panel shows **every dataset the platform holds**, measured from the database, never typed in. It measures again every 15 minutes, or when you press **Measure again**.
 
-**How fine is each kind of data?**
+**The timeline.** One line per kind of price, from the first day stored to the last, grouped by market. The closer the stripes, the finer the prices:
 
-| Resolution | Meaning | Where we have it |
+| Stripes | Meaning | Where we have it |
 |---|---|---|
-| **Every tick** | each price change the broker sent, several a second | NSE/BSE index options near the money: the **quote tape**, since 2-Nov-2026 |
-| **About 1 minute** | a snapshot of the whole option chain each minute | NSE/BSE chains since 15-Sep-2026; MCX chains since 18-Nov-2026; Delta options since 28-Oct-2026 |
-| **5 minutes** | Delta's mark price of expired options | every BTC/ETH option near the money since January 2024 |
-| **Daily** | one candle per contract per session | NSE/BSE index options (bhavcopy) since January 2024; MCX options and futures from Fyers' expired-data service; NSE stocks since March 2020 |
+| **Every tick** (solid) | each price change the broker sent, several a second | index options near the money: the [quote tape](data-manager#quote-tape), since 2-Nov-2026 |
+| **5 seconds** | open, high, low, close, volume and open interest (OI) every 5 seconds | index options and futures and MCX contracts since Oct-2018; the indexes themselves and NSE stocks since 16-Nov-2026 |
+| **1 minute** | expired options: price, volume, OI and implied volatility (IV). Recorded chains: bid/ask too | expired index options since 2018; recorded NSE/BSE chains since 15-Sep-2026, MCX since 18-Nov-2026, Delta since 28-Oct-2026 |
+| **5 minutes** | Delta's mark price of expired options; what the live engine saw of the indexes | crypto since January 2024; indexes since March 2026 |
+| **Daily** | one candle per contract per session | index options (exchange file) since January 2024; MCX since 2018; NSE stocks since March 2020 |
 
-**The five groups.** *Recorded by the platform*: production saves these while markets are open (dev reads them, read-only, through the database tunnel). *Downloaded history*: fetched once for research. *CSV files*: downloads made on this page. *Asked from the broker when needed*: nothing is kept; every backtest asks again. *Trading records*: what the engines did.
+- The dots on the right say which fields each line has: price, volume, OI, IV, bid/ask.
+- **What do we have for** a day: pick a date, or point at one on the timeline, and the panel says how fine each market's prices are on that day.
+- **Everything / 1 year / 3 months** zooms in. Open a line to see each index, commodity or coin with its own dates.
+- A dashed box means nothing is stored yet, and says why.
 
-**Broker plan.** The table under the datasets shows Fyers' published limits on our plan (**Standard**) next to **Prime**: requests per second, minute and day, live-feed symbols, how far back candles go, expired-contract data, brokerage and price. Below it, **Limit replies from Fyers** counts the days production was refused because it sent more requests in a minute than the plan allows. A row shows **Could not measure** with the reason when a store cannot be reached (on dev, usually the database tunnel is not running).
+**What can never be filled in.**
+- **Bid/ask** exists only from the day we started recording it. No broker sells its history.
+- **IV at 5 seconds**: Fyers does not give it. The 1-minute prices have it.
+- **The indexes at 5 seconds before 16-Nov-2026**: an index never expires, so it is not in Fyers' expired-contract data, and Fyers' normal history keeps 5-second bars for about 30 trading days. The nearest index future has them since 2018. The indexes' 1-minute prices are saved from 2018 (see [Where market data lives](data-manager#market-data-home)).
+
+**The five groups.** Below the timeline, each group opens to a table with what each dataset is, its size, how long it is kept and what uses it. *Recorded by the platform*: production saves these while markets are open (dev reads them, read-only, through the database tunnel). *Downloaded history*: fetched once for research. *CSV files*: downloads made on this page. *Asked from the broker when needed*: nothing is kept; every backtest asks again. *Trading records*: what the engines did.
+
+**Broker plan.** Open it under the groups. It shows Fyers' published limits on our plan (**Standard**) next to **Prime**: requests per second, minute and day, live-feed symbols, how far back candles go, expired-contract data, brokerage and price. Below it, **Limit replies from Fyers** counts the days production was refused because it sent more requests in a minute than the plan allows. A row shows **Could not measure** with the reason when a store cannot be reached (on dev, usually the database tunnel is not running).
 
 **Fyers accounts for downloads.** Research downloads (expired options, history) spread their requests over **every connected Fyers account**, each at its own limits, so each account you add makes them faster. The table lists each account:
 - **Token used:** this server's own, or **borrowed from production** (read-only). Fyers keeps one session per account per API app, so this server never logs in an app on which production holds a live session: production's active account, and the accounts its downloads log in each morning (e.g. mohit). It logs one in itself only after production's token has ended.
@@ -31,6 +42,7 @@ export default {
 - **Downloads only** (set in Settings → Broker accounts): someone else also uses that Fyers account, for example a relative's Prime account. Give it its own API app, so this server's daily login never logs that person out. Fyers does not say whether the per-minute limit is counted per app or per account, so by default downloads take **90% of its per-minute limit and of its daily cap** (Prime: 450 a minute, 450,000 a day), pause for a minute at its first per-minute refusal and stop for the day at the second, so at most 2 of that person's refusals are ours before Fyers blocks the account.
 - **Limit for downloads:** how much of the account's plan downloads may use, per minute and per day, with the plan's own limits beside it. Choose a share from 5% to 100%, or **default** (90%). A lower share leaves room for anyone else on the account and makes a per-minute refusal less likely. The next run uses it.
 - **Today:** requests sent against the day's budget, the expired-intraday allowance, and the **per-minute refusals** so far. Fyers blocks an account's API for the rest of the day after more than 3. **Stop for the day after** sets how many refusals the account takes before downloads leave it until 00:00 IST: by default 1 for a trading account, 2 for a "Downloads only" account and 3 for any other. **Today's refusals** lists each one with its time and Fyers' own words.
+- **Last error and today's other errors:** an answer from Fyers that is not a refusal, for example code **-99**, "Something went wrong". Fyers' own server failed on that one request. It does not count toward the block and does not hold the account back. The request is asked again (see **When Fyers' own server fails, ask again at once** in [Where market data lives](data-manager#market-data-home)), and the list says how many worked the second time.
 - **Stopped for today:** the row says why and when it comes back (00:00 IST). **Use again now** lets it download until its next refusal, and then it stops again. It is offered only while that refusal stays within Fyers' 3; the dialog says how many it has had, and that refusals from someone else's app count too.
 - **Daily pause:** an hour a day when downloads leave the account alone: no request and no login. By default 05:45–06:45 IST for a "Downloads only" account and none for the others. Its token changes at 06:00 IST, and on 23-Dec-2026 Fyers refused it twice just after (06:05, 06:07), which stopped it for the rest of the day. A download running at the start of the pause stops, and its next run goes on after it; research history waits too. **change the pause** sets other times (at most 12 hours), **No pause** switches it off, and **default** forgets yours. The row says "paused now" and when it ends.
 - **Stop downloads / Use for downloads:** whether downloads use the account at all. Every account is used by default, so each night uses the limits of every connected account. **default** forgets your choice.
@@ -52,18 +64,42 @@ What an account may download is learned from its answers. One that refuses data 
 - **Its token:** production's while it is unexpired. When production's has ended, this server logs the account in itself, if the account is saved here in Settings → Broker accounts as **Downloads only**.`,
         },
         {
+            id: 'expiries',
+            title: 'Did the latest expiries arrive whole?',
+            md: `When an option expires, production downloads its prices from Fyers. Sometimes Fyers has not published the last day yet, and the answer is empty or stops early. This panel checks every expiry of the last 2 weeks, 45 days or 4 months. An option is **whole** when its stored prices reach its expiry day.
+
+For each expiry you see how many contracts are whole at 1 minute and at 5 seconds, and what the rest are:
+
+| Word | Meaning |
+|---|---|
+| **stop earlier** | prices are stored, but not up to the expiry day |
+| **empty** | Fyers answered with no prices at all |
+| **not asked for yet** | the download has not reached it. 5-second prices are asked for only once the 1-minute prices exist |
+
+The line underneath says what happens next:
+- **asked again each night until** a date: the repair is running. How long it goes on is the setting **Ask again about a just-expired contract for** in [Where market data lives](data-manager#market-data-home).
+- **Fyers has nothing more for them:** the time is over. These are nearly always strikes that did not trade on the last day.
+- **not asked for again by the version production runs:** production needs the current version of the app. It asks for all of them again at its first run.
+
+**Missing their last day** shows only the expiries where more than 10% of the contracts miss it. **Read again** reads the stored prices now; otherwise the page keeps an answer for 10 minutes.
+
+> **Note:** Fyers serves the 1-minute and 5-second prices of old expired contracts only to a **Prime** account. A gap must be repaired while the Prime plan lasts.`,
+        },
+        {
             id: 'market-data-home',
             title: 'Where market data lives',
             md: `**Production is the one home of downloaded market data.** That is the data we fetch rather than record: MCX expired option candles and 5-minute prices, Delta's option marks, and the NSE/BSE end-of-day files. Production downloads it and keeps the only original. A dev server or the optimizer box **mirrors** it: it never downloads this data itself, and copies what production has into its own database, so backtests and optimizer runs read it locally and at full speed.
 
 **Nightly collector (production).** Downloads run only on production. By default they start by themselves **after market hours** (weekdays 15:50–08:30 IST and all weekend) and **only while no LIVE position is open**, in any market. A running job stops within a minute when market hours begin or a LIVE position opens, and continues the next night. If the open positions cannot be read, nothing starts. The jobs use every connected Fyers account at its share of its limits; the trading account (Main) keeps its day's cap for its trades (see Fyers accounts for downloads).
 
-**Settings.** Above the jobs, changed on production (a mirror shows them read-only). Each says **default** or **yours (default …)**; **Use default** forgets yours:
+**Download settings.** Under the jobs, changed on production (a mirror shows them read-only). Each says **default** or **yours (default …)**; **Use default** forgets yours:
 - **Start downloads by themselves after market hours.** Off: nothing starts until you press Run now.
 - **Run now works at any hour.** A run you start is not stopped when market hours begin. In market hours it uses only accounts no server trades on, so Main keeps its limit for live trading.
 - **Wait while a LIVE position is open.** Off: downloads start and go on beside live trading.
 - **Ask again about a just-expired contract for** (default 7 days, 1–30). Fyers sometimes answers a contract that has just expired with no bars, or bars that stop before its expiry day. All 66 NIFTY 15-Dec-2026 contracts came back empty 2½ days after it. Such a contract is asked again each night until this many days after its expiry, and only a fuller answer replaces the stored one. After that it is final, and the job's output says why.
 - **Ask once more for an older empty contract within** (default 2 strikes, 0 = never). An empty contract that close to the money at some session surely traded, so it is asked one more time.
+- **When Fyers' own server fails, ask again at once** (default 2 times, 0–5). For no answer at all, a server error, or code -99, "Something went wrong". It waits 2 seconds before the first new try, then 6, 12, 20 and 30. A refusal for sending too much is never tried again this way.
+- **Try 5-second bars that Fyers' server fails on for** (default 3 nights, 1–30). Such a contract is saved at 1 minute at once, so nothing is lost meanwhile. After this many nights it keeps its 1-minute prices for good. On 25-Dec-2026 these were 97 weekly SENSEX and BANKEX futures: Fyers' server failed on their 5-second bars for every range asked, and served their 1-minute bars whole.
 - **Save the indexes' own 1-minute prices from** (default 2018-01-01). Once, through the Prime account (about 300 requests): the 8 indexes, from this day up to their first 5-second day, newest first. Research reads them from the store instead of asking Fyers each time. If Fyers refuses the oldest days, the job's output says which and asks again the next day; a later day here stops asking.
 
 **What is recorded and kept** (23-Dec-2026: "we need to save everything … bid ask … everything fyers have"). Fyers keeps no history of bid/ask: the recorded option chains are the only copy.
@@ -78,7 +114,9 @@ Jobs:
 - **Delta 5-minute marks:** BTC, ETH and XAUT.
 - **NSE/BSE F&O end-of-day files.**
 
-One MCX job runs at a time, because the Fyers download pool holds one lease; Delta and the exchange files run beside it. For each job you see its last run and how it ended:
+The jobs are grouped by what they share. Jobs **through the Prime account** run one after the other; the daily save **through the Standard accounts** and the jobs **from public sources** run beside them.
+
+For each job you see its last run in a sentence: how many contracts it asked for and saved, how many had no prices, how many failed, and why few requests can be right (a contract is one request, and a contract already saved is not asked for again). It also shows when it runs next and what it is waiting for, and how the last run ended:
 - **complete:** nothing left to download.
 - **stopped early:** the night ended, a LIVE position opened, an account used its allowance, or you stopped or paused it. It continues at its next run.
 - **waited:** another download held the pool.
@@ -88,9 +126,25 @@ On production:
 - **Run now** starts a job without waiting for its next turn (a paused job too). While a job runs you see its live output.
 - **Stop** ends the run that is going; the schedule starts the job again later.
 - **Pause** stops it if it runs and keeps it from starting until you press **Resume** (or Run now).
-- **Schedule** (under each job): how long after a complete run it looks for new data again, how long after a run that stopped early it tries again, and the most one run may take. **Use defaults** goes back to the job's own.
+- **Schedule** (under each job). **Use defaults** goes back to the job's own:
+  - *When nothing was left to download, look again after*: a run that ended **complete** has everything Fyers has today. Asking again sooner finds nothing new, because new data appears only when a session ends or a contract expires.
+  - *When a run stopped early, go on after*: how soon the rest is continued.
+  - *Stop one run after*: the most one run may take.
 
-**Downloaded collections.** On a mirror, each collection shows two counts: what is stored here and what production has. The copy runs every 30 minutes, with smaller batches in NSE market hours. It replaces a document that production downloaded again, and never deletes what only this server has. **Sync now** copies immediately. "production has newer documents" means the next copy will bring them.
+**Downloaded collections.** Every collection has a line on one time axis, with its dates written beside it:
+
+| Mark | Meaning |
+|---|---|
+| **Saved** (solid) | stored, from the first day to the last |
+| **Saved in part** (striped) | some contracts of that period are still to come |
+| **Pending** (dashed outline) | nothing of that period is stored yet; a later run downloads it |
+
+- Under the line you read why a period is pending and what it waits for. Collections with a pending period come first.
+- **Pending** means exactly what the download job still plans to ask for. A contract Fyers has no prices for is not pending. It is counted under **What cannot be downloaded, source and backup**.
+- Open a line to see each index or commodity with its own dates.
+- **Measure again** reads the stores now. Otherwise the page shows the last measurement, at most about 30 minutes old while the page is in use.
+- The counts say how much production has and how much is stored here. The copy to a mirror runs every 30 minutes, with smaller batches in NSE market hours. It replaces a document that production downloaded again, and never deletes what only this server has. **Sync now** copies immediately. "production has newer documents" means the next copy will bring them.
+- The **intraday bars** are kept on production only: they are too large to copy, and a mirror reads them there.
 
 **Backups.** Delta's marks are not backed up, because Delta keeps every listed option's history and a lost copy can be downloaded again. The MCX data and the exchange files are backed up once a week, because Fyers serves expired contracts for 2 years only.
 
@@ -188,7 +242,7 @@ The panel shows the list's coverage, whether the recorder is running (and why no
         {
             id: 'options',
             title: 'Options archiver',
-            md: `Downloads 1-minute history of the **current month's** options (calls and puts) around the at-the-money strike, while they are still tradable. Choose the **Target Symbols**, the **Expiry Date** (or **Auto-Select (Current Month) for Batch**) and **Strike Range (+/-)** — how many strikes either side of ATM — then **Archive Option Chain**.
+            md: `Downloads the 1-minute history of one expiry's options (calls and puts) around today's at-the-money strike, while they are still tradable. A weekly expiry gets the weekly contract, a monthly one the month's. Choose the **Target Symbols**, the **Expiry Date** (or **Auto-Select (Current Month) for Batch**) and **Strike Range (+/-)** — how many strikes either side of ATM — then **Archive Option Chain**. The answer says which expiry was saved, and how many contracts the broker had no candles for. A commodity is listed by its future's expiry; its options end some days before, and those are the ones saved.
 
 > **Tip:** Run it before an expiry: after the contract expires the broker will not supply its candles any more.`,
         },

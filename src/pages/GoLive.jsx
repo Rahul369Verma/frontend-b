@@ -219,16 +219,17 @@ function DeploymentRow({ r, job, onGates, onVerify, onPromote, onDemote, onCanar
                     <div className="flex flex-wrap items-center gap-1.5">
                         <span className="text-sm font-medium text-fg truncate" title={r.name}>{r.name}</span>
                         <ModeChip mode={r.mode} />
-                        <Chip tone="muted">{r.kind === 'multileg' ? 'multi-leg' : 'single-leg'}</Chip>
+                        <Chip tone="muted">{r.kind === 'multileg' ? 'multi-leg' : r.link ? 'leg-stop buy' : 'single-leg'}</Chip>
                         {r.isActive === false && <Chip tone="muted" title="Stopped — it takes no new entries">stopped</Chip>}
                     </div>
                     <div className="text-2xs text-fg-5 mt-0.5">{r.symbol}{r.strategy ? ` · ${r.strategy}` : ''}{r.segment ? ` · ${r.segment}` : ''}</div>
+                    {r.link && <div className="text-2xs text-fg-4 mt-0.5">Signals from “{r.link.source?.name || 'a deleted strategy'}”{r.link.source?.mode ? ` (${r.link.source.mode})` : ''}. It sells: {r.link.sells}.</div>}
                 </div>
                 <ReadinessLine summary={r.summary} />
             </div>
             <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-0.5 mt-2 text-2xs">
                 <div><dt className="inline text-fg-5">Paper: </dt><dd className="inline text-fg-3">{p.n ? `${p.n} trades over ${p.days} days · ${inr(p.mean, { sign: true })}/trade${p.t != null ? ` · t ${p.t.toFixed(2)}` : ''}` : 'no closed trades'}{p.skippedNoPnl ? ` (${p.skippedNoPnl} without P&L not counted)` : ''}</dd></div>
-                <div><dt className="inline text-fg-5">Backtest: </dt><dd className="inline text-fg-3">{evidenceText(r)}</dd></div>
+                <div><dt className="inline text-fg-5">{r.link ? 'Past data' : 'Backtest'}: </dt><dd className="inline text-fg-3">{evidenceText(r)}</dd></div>
             </dl>
             {r.canary && <div className="mt-1.5"><CanaryLine c={r.canary} live={live} lots={r.lots} onDemote={() => onDemote(r)} onDecide={(d) => onCanary(r, d)} /></div>}
             {job && job.state !== 'none' && (
@@ -244,7 +245,8 @@ function DeploymentRow({ r, job, onGates, onVerify, onPromote, onDemote, onCanar
             )}
             <div className="flex flex-wrap gap-1.5 mt-2">
                 <button type="button" onClick={() => onGates(r)} className="px-2.5 py-1 rounded text-2xs border border-line text-fg-3">All gates</button>
-                {r.kind === 'single' && (
+                {/* a leg-stop buy has no candles to backtest: its evidence is the past-data study, read by the gate itself */}
+                {r.kind === 'single' && !r.link && (
                     <button type="button" onClick={() => onVerify(r)} disabled={running} className="px-2.5 py-1 rounded text-2xs border border-line text-fg-3 inline-flex items-center gap-1 disabled:opacity-40">
                         <FlaskConical className="w-3 h-3" aria-hidden="true" /> Verify backtest
                     </button>

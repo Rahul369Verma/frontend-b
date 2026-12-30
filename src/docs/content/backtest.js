@@ -21,7 +21,7 @@ export default {
 - **Min Conf (%)** — for strategies that output a confidence, ignore signals below this.
 - **Exchange / Symbol** — the index (or stock) to test on. **Start / End Date** — the period.
 - **Backtest Mode** — *Simulated Premium* estimates the option price from the index move (fast, approximate); *Real Option Data* uses recorded option prices (slow, accurate). For each trade-day it takes the option's prices from, in order: local option files, then the **recorded option-chain archive** (production's real prices for the trade's own contract, from Aug 2026), then the broker. The broker has nothing for a contract that has already expired. The line under the box shows where recorded prices are read from and whether that source answers. The result's notes count how many trade-days came from each source.
-- **Data Source** — where index candles come from: the broker API, the current-month future, or the **local archive** (stored history, fast). *Auto* picks for you.
+- **Data Source** — where index candles come from: the broker API, the current-month future, or the **local archive** (stored history, fast). *Auto* picks for you. With *Current Month Future* the **Futures Expiry Date** stays on **Auto**: the contract that was current on each day, joined at each expiry. Pick a date only to test one contract.
 - **Option side** — *Buy options*, *Sell options (naked)* or *Sell options, hedged (research only)*.
   - **Selling** trades the *opposite* option: a bullish signal **sells the put**, a bearish one sells the call, so the premium sold falls as the signal plays out. The stop sits **above** the premium sold, the target below it. Trades record both the option held and the signal's direction.
   - **Margin** is worked out for every entry, from the contract and premium then: the exchange's SPAN + exposure rule for index options (measured against the broker's own calculator — about ₹1.5–2.5 lakh per naked NIFTY lot). An entry the capital can't margin is **skipped and counted** in the results' notes; the lots are never quietly cut. Set capital to match.
@@ -74,7 +74,7 @@ Import also accepts older shapes — a saved strategy, or a plain object of sett
             title: 'Configuration · AI options',
             md: `Optional AI layers; each is off unless you turn it on.
 
-- **Internal ML model filter** — a trained in-house model scores each signal; trades below **Min Confidence** are skipped. **Majority vote** needs 2+ models.
+- **AI Confirmation** — meant to skip signals that the platform's own [static model](ai-manager#static) scores below **Min Confidence**. Its questions do not reach the model yet, so today it lets every trade through.
 - **AI Risk Filter (Multi-Model)** — ask Claude and/or Gemini to confirm each signal. **Fail-closed on AI errors** = if the AI cannot answer, reject the trade (otherwise the normal rules decide).
 - **Web research** — let the AI look up news before answering.
 - **In-flight position review** (live engine only) — the AI re-checks open trades every few minutes, with a safety buffer, and may tighten the stop, move the target or close.
@@ -101,7 +101,7 @@ Import also accepts older shapes — a saved strategy, or a plain object of sett
             md: `- **Total P&L**, **Avg P&L / Trade**, **Win Rate**, **Total Trades**, **Max Drawdown**, **Sharpe Ratio** — see [statistics](basics#stats).
 - **Equity curve** — running profit; switch between the option **premium** view and the **spot index** view.
 - **🤖 Ask AI to Improve This Strategy** — see [the AI review](#ai-review) below.
-- **Stop** halts a running backtest (and AI processing) but keeps what was computed so far.`,
+- **Stop Backtest** ends a running backtest at once, on the server too; a stopped run has no result. **⛔ Stop** in the AI banner ends only the AI's judging and keeps the decisions received so far. If the AI ends early for another reason (an error, a restarted AI service), the page says why and how many trades were judged.`,
         },
         {
             id: 'consistency',

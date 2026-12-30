@@ -7,7 +7,12 @@
  */
 import '@testing-library/jest-dom/vitest';
 import { vi, afterEach } from 'vitest';
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
+
+// findBy… and waitFor give up after 1 s by default. A page's first render takes longer than that when the whole suite
+// runs beside other work, and the test then failed for the machine's sake. Waiting longer hides nothing: what never
+// appears still fails.
+configure({ asyncUtilTimeout: 8000 });
 
 // jsdom implements neither of these; charting and responsive layout need both.
 // `globalThis` rather than Node's `global`: this file is linted with the app's

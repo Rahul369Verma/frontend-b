@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import axios from 'axios';
 import { RefreshCw, ShieldAlert, Layers, Activity, PieChart, Gauge, SlidersHorizontal } from 'lucide-react';
 import {
@@ -11,10 +11,21 @@ import { inr, num, istTime, useChartTheme } from '../components/viz/tokens';
 import { pollInterval } from '../hooks/usePolling.js';
 import { API_URL } from '../config/api.js';
 import DocLink from '../components/DocLink.jsx';
+import { strategyLabel } from '../components/singleleg/legstop/legStopFormat.js';
 
 /** Risk tab → its documentation section. */
+const PART = { greeks: 'The live book', stress: 'The stress grid', scenarios: 'The named scenarios', margin: 'The margin', attribution: 'The attribution', factors: 'The portfolio model' };
 const TAB_DOC = { book: 'live-book', stress: 'stress', attribution: 'attribution', portfolio: 'portfolio', limits: 'limits' };
 
+/** Read several parts of the risk API: { got: {part: answer}, bad: {part: reason | null} }. One failing leaves the rest. */
+async function readParts(names, params) {
+    const got = {}, bad = {};
+    await Promise.all(names.map(async (n) => {
+        try { got[n] = (await axios.get(`${API_URL}/risk/${n}`, params && { params })).data; bad[n] = null; }
+        catch (e) { bad[n] = e?.response?.data?.error || e.message; }
+    }));
+    return { got, bad };
+}
 
 /**
  * Portfolio Risk — the whole-account view.
@@ -25,55 +36,44 @@ const TAB_DOC = { book: 'live-book', stress: 'stress', attribution: 'attribution
  *   Attribution where the money went, and where it is leaking
  *   Portfolio   how many bets do I really run (vs how many strategies)
  *
- * All of it is read-only. Nothing on this page can place, modify or cancel an
- * order.
+ *   Limits      what the engine refuses (the one tab that changes anything)
+ *
+ * Nothing on this page can place, modify or cancel an order.
  */
 export default function Risk() {
     const ct = useChartTheme();
     const [tab, setTab] = useState('book');
-    const [greeks, setGreeks] = useState(null);
-    const [stress, setStress] = useState(null);
-    const [scenarios, setScenarios] = useState(null);
-    const [margin, setMargin] = useState(null);
-    const [attribution, setAttribution] = useState(null);
-    const [factors, setFactors] = useState(null);
+    // What was last read, and what could not be read: each part answers for itself, so one
+    // failing endpoint does not blank (or silently freeze) the other three.
+    const [live, setLive] = useState({});       // { greeks, stress, scenarios, margin }
+    const [past, setPast] = useState({});       // { attribution, factors } for the chosen days
+    const [failed, setFailed] = useState({});   // { part: the reason }
     const [days, setDays] = useState(30);
-    const [loading, setLoading] = useState(false);
-    const [err, setErr] = useState(null);
+    const [loading, setLoading] = useState(true);
     const [autoRefresh, setAutoRefresh] = useState(true);
     const [lastAt, setLastAt] = useState(null);
+    const pastAsk = useRef(0);
 
     // Live book + stress refresh together (they read the same positions).
-    const loadLive = useCallback(async () => {
-        try {
-            const [g, s, sc, m] = await Promise.all([
-                axios.get(`${API_URL}/risk/greeks`),
-                axios.get(`${API_URL}/risk/stress`),
-                axios.get(`${API_URL}/risk/scenarios`),
-                axios.get(`${API_URL}/risk/margin`),
-            ]);
-            setGreeks(g.data); setStress(s.data); setScenarios(sc.data); setMargin(m.data);
-            setLastAt(new Date());
-            setErr(null);
-        } catch (e) {
-            setErr(e?.response?.data?.error || e.message);
-        }
-    }, []);
+    const loadLive = useCallback(() => readParts(['greeks', 'stress', 'scenarios', 'margin']).then(({ got, bad }) => {
+        setLive((was) => ({ ...was, ...got }));
+        setFailed((was) => ({ ...was, ...bad }));
+        if (got.greeks) setLastAt(new Date());
+    }), []);
 
     // Historical analytics refresh only when asked (they scan trade_history).
-    const loadHistory = useCallback(async () => {
-        setLoading(true);
-        try {
-            const [a, f] = await Promise.all([
-                axios.get(`${API_URL}/risk/attribution`, { params: { days } }),
-                axios.get(`${API_URL}/risk/factors`, { params: { days } }),
-            ]);
-            setAttribution(a.data); setFactors(f.data);
-            setErr(null);
-        } catch (e) {
-            setErr(e?.response?.data?.error || e.message);
-        } finally { setLoading(false); }
+    const loadHistory = useCallback(() => {
+        const ask = ++pastAsk.current;
+        return readParts(['attribution', 'factors'], { days }).then(({ got, bad }) => {
+            if (ask !== pastAsk.current) return;   // other days were chosen meanwhile
+            setPast((was) => ({ ...was, ...got }));
+            setFailed((was) => ({ ...was, ...bad }));
+            setLoading(false);
+        });
     }, [days]);
+
+    const chooseDays = (n) => { setPast({}); setLoading(true); setDays(n); };   // the old window's numbers never stand under the new one
+    const problems = Object.entries(failed).filter(([, why]) => why);
 
     useEffect(() => { loadLive(); }, [loadLive]);
     useEffect(() => { loadHistory(); }, [loadHistory]);
@@ -97,11 +97,11 @@ export default function Risk() {
     return (
         <div className="p-6 space-y-4">
             <PageHeader foldAll docs="risk" icon={Gauge} title="Portfolio Risk"
-                subtitle="Whole-account view across the single-leg and multi-leg engines. Read-only."
+                subtitle="Whole-account view across the single-leg and multi-leg engines. Read-only, except Limits."
                 actions={(
                     <>
                     {['attribution', 'portfolio'].includes(tab) && (
-                        <select value={days} onChange={e => setDays(Number(e.target.value))}
+                        <select value={days} onChange={e => chooseDays(Number(e.target.value))} aria-label="Window of closed trades"
                                 className="bg-surface border border-line rounded px-2 py-1.5 text-xs text-fg-3">
                             {[7, 14, 30, 60, 90, 180].map(d => <option key={d} value={d}>Last {d} days</option>)}
                         </select>
@@ -118,7 +118,7 @@ export default function Risk() {
                                className="accent-fg-5" />
                         Auto 15s
                     </label>
-                    <button onClick={() => { loadLive(); loadHistory(); }}
+                    <button onClick={() => { setLoading(true); loadLive(); loadHistory(); }}
                             className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-surface border border-line text-xs text-fg-3 hover:bg-slate-800">
                         <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
                         Refresh
@@ -129,14 +129,16 @@ export default function Risk() {
             {/* Same tint/edge/ink recipe as StatusBadge, so the error banner
                 follows the theme's danger token instead of a fixed red that
                 disappears against a light surface. */}
-            {err && (
-                <div className="px-3 py-2 rounded text-xs"
+            {problems.length > 0 && (
+                <div role="alert" className="px-3 py-2 rounded text-xs space-y-0.5"
                      style={{
                          backgroundColor: ct.alpha(ct.status.critical, 0.12),
                          border: `1px solid ${ct.alpha(ct.status.critical, 0.33)}`,
                          color: ct.status.critical,
                      }}>
-                    {err}
+                    {problems.map(([part, why]) => (
+                        <div key={part}>{PART[part]} could not be read: {why}{(live[part] || past[part]) ? ' (the numbers shown are from the last time it could)' : ''}</div>
+                    ))}
                 </div>
             )}
 
@@ -150,10 +152,12 @@ export default function Risk() {
                 </span>}
             </div>
 
-            {tab === 'book' && <LiveBook greeks={greeks} margin={margin} />}
-            {tab === 'stress' && <Stress stress={stress} scenarios={scenarios} greeks={greeks} />}
-            {tab === 'attribution' && <AttributionPanel data={attribution} context="live" />}
-            {tab === 'portfolio' && <Portfolio factors={factors} />}
+            {tab === 'book' && <LiveBook greeks={live.greeks} margin={live.margin} failed={failed} />}
+            {tab === 'stress' && <Stress stress={live.stress} scenarios={live.scenarios} greeks={live.greeks} failed={failed} />}
+            {tab === 'attribution' && (past.attribution
+                ? <AttributionPanel data={past.attribution} context="live" />
+                : <Placeholder>{failed.attribution ? 'No attribution to show.' : 'Loading attribution…'}</Placeholder>)}
+            {tab === 'portfolio' && <Portfolio factors={past.factors} failed={failed} />}
             {tab === 'limits' && <RiskLimitsPanel />}
         </div>
     );
@@ -163,9 +167,9 @@ export default function Risk() {
 /* Live Book                                                                  */
 /* ══════════════════════════════════════════════════════════════════════════ */
 
-function LiveBook({ greeks, margin }) {
+function LiveBook({ greeks, margin, failed }) {
     const ct = useChartTheme();
-    if (!greeks) return <Placeholder>Loading book…</Placeholder>;
+    if (!greeks) return <Placeholder>{failed.greeks ? 'No book to show.' : 'Loading book…'}</Placeholder>;
     if (!greeks.ok) return <Placeholder>Book unavailable: {greeks.reason}</Placeholder>;
 
     const b = greeks.book;
@@ -200,10 +204,10 @@ function LiveBook({ greeks, margin }) {
                 <StatTile
                     label={margin?.basis === 'span' ? 'Margin (broker SPAN)' : 'Margin (estimate)'}
                     value={inr(margin?.requiredRupees ?? margin?.hedgeRecognisedTotalRupees, { compact: true })}
-                    hint={margin?.hedgeBenefitRupees > 0
+                    hint={!margin ? (failed.margin ? 'could not be read' : 'loading…') : margin.hedgeBenefitRupees > 0
                         ? `${inr(margin.hedgeBenefitRupees, { compact: true })} saved by hedge recognition`
                         : 'no hedge offsets on the book'}
-                    badge={margin?.basis === 'span'
+                    badge={!margin ? null : margin.basis === 'span'
                         ? <StatusBadge level="good" title="Real SPAN from the broker">Exact</StatusBadge>
                         : <StatusBadge level="warning" title="Broker margin API unavailable — approximation">Est.</StatusBadge>}
                 />
@@ -316,7 +320,7 @@ function LiveBook({ greeks, margin }) {
                                 { key: 'source', header: 'Engine', render: r => (
                                     <span className="text-fg-5">{r.structure || r.source}</span>
                                 ) },
-                                { key: 'strategyName', header: 'Strategy', render: r => <span className="text-fg-4">{r.strategyName || '—'}</span> },
+                                { key: 'strategyName', header: 'Strategy', render: r => <span className="text-fg-4">{strategyLabel(r.strategyName) || '—'}</span> },
                                 { key: 'side', header: 'Side', render: r => (
                                     <span style={{ color: r.side === 1 ? ct.diverging.positive : ct.diverging.negative }}>
                                         {r.side === 1 ? 'LONG' : 'SHORT'}
@@ -352,9 +356,9 @@ function LiveBook({ greeks, margin }) {
 /* Stress                                                                     */
 /* ══════════════════════════════════════════════════════════════════════════ */
 
-function Stress({ stress, scenarios, greeks }) {
+function Stress({ stress, scenarios, greeks, failed }) {
     const ct = useChartTheme();
-    if (!stress) return <Placeholder>Loading stress grid…</Placeholder>;
+    if (!stress) return <Placeholder>{failed.stress ? 'No stress grid to show.' : 'Loading stress grid…'}</Placeholder>;
     if (!stress.legCount) return <Card><Placeholder>No open positions to stress.</Placeholder></Card>;
 
     const spotShocks = stress.grid?.spotShocksPct || [];
@@ -422,6 +426,7 @@ function Stress({ stress, scenarios, greeks }) {
                         } },
                     ]}
                     rows={(scenarios?.scenarios || []).map((s, i) => ({ _key: s.name + i, ...s }))}
+                    empty={scenarios ? 'No scenarios.' : failed.scenarios ? 'The named scenarios could not be read.' : 'Loading…'}
                 />
                 <p className="text-2xs text-fg-5 mt-3 leading-snug">
                     These magnitudes are templates for the <em>kinds</em> of day an index book must survive,
@@ -438,9 +443,9 @@ function Stress({ stress, scenarios, greeks }) {
 /* Portfolio — how many bets do you really run                                */
 /* ══════════════════════════════════════════════════════════════════════════ */
 
-function Portfolio({ factors }) {
+function Portfolio({ factors, failed }) {
     const ct = useChartTheme();
-    if (!factors) return <Placeholder>Loading portfolio model…</Placeholder>;
+    if (!factors) return <Placeholder>{failed.factors ? 'No portfolio model to show.' : 'Loading portfolio model…'}</Placeholder>;
     const cl = factors.clusters;
     if (!cl || !cl.strategyCount) {
         return <Card><Placeholder>Not enough trading history to model correlations. Needs ~10 active days per strategy.</Placeholder></Card>;

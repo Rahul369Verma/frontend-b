@@ -62,7 +62,12 @@ A pass counts for **14 days**. Fyers accepts orders through the API only while t
 - **Evidence gates** — enough paper trades, a positive out-of-sample backtest, and so on. **Verify backtest** re-runs the evidence backtest.
 - **All gates** — opens the full checklist with the reason for each pass or fail.
 
-A **Stopped** badge means the deployment takes no new entries.`,
+A **Stopped** badge means the deployment takes no new entries.
+
+A row marked **leg-stop buy** takes its signals from a multi-leg strategy, named on the row (see [Leg-stop buys](dashboard#leg-stop-buys)). It has no candles to backtest, so its evidence is the leg-stop study on past data, judged on the second half of the study's days. It has checks of its own:
+- **Same account**: a LIVE multi-leg strategy that still holds the sold option and a LIVE buy of the same option cannot exist together. This check cannot be overridden.
+- **Its own legs**: what the study and the paper test made on the legs of the strategy it follows.
+- **What one buy can lose**: without a stop, all of what the option cost.`,
         },
         {
             id: 'promote',

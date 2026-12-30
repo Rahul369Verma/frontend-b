@@ -524,9 +524,13 @@ describe('buildDayCurves — performance', () => {
             const exit = entry + 401 * spacing;
             trades.push(nt({ id: `p${i}`, entryMs: entry, exitMs: exit, bookedNet: -10 + (i % 13), path }));
         }
-        const t0 = performance.now();
-        const res = buildDayCurves(trades);
-        const ms = performance.now() - t0;
+        // the best of three: one timing also measures whatever else the machine is doing
+        let res, ms = Infinity;
+        for (let i = 0; i < 3; i++) {
+            const t0 = performance.now();
+            res = buildDayCurves(trades);
+            ms = Math.min(ms, performance.now() - t0);
+        }
         expect(res.days.length).toBeGreaterThan(200);
         const sumDays = res.days.reduce((s, d) => s + d.total, 0);
         const sumBooked = trades.reduce((s, t) => s + t.bookedNet, 0);

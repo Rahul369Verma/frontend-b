@@ -36,6 +36,7 @@ import {
     Brain,
     Gauge,
     CandlestickChart,
+    History,
     LayoutDashboard,
     Layers,
     LineChart,
@@ -94,6 +95,7 @@ const Notifications = lazy(() => import('../pages/Notifications'));
 const Delta = lazy(() => import('../pages/Delta'));
 const GoLive = lazy(() => import('../pages/GoLive'));
 const Docs = lazy(() => import('../pages/Docs'));
+const Replay = lazy(() => import('../pages/Replay'));
 
 /** The sidebar rail, in order. One entry per navigable page. */
 export const NAV_ITEMS = [
@@ -104,6 +106,9 @@ export const NAV_ITEMS = [
     // Sits next to the portfolio: that page says what happened, this one shows
     // WHERE it happened — the same trades, drawn on price.
     { path: '/charts', icon: CandlestickChart, labelKey: 'nav.charts', component: Charts },
+    // Practice on past days: charts, option chain and orders play forward from a chosen
+    // moment with practice money. Nothing on it reaches a broker or an engine.
+    { path: '/replay', icon: History, labelKey: 'nav.replay', component: Replay },
     { path: '/backtest', icon: LineChart, labelKey: 'nav.backtest', component: Backtest },
     { path: '/optimizer', icon: Activity, labelKey: 'nav.optimizer', component: Optimizer },
     { path: '/multi-leg', icon: Layers, labelKey: 'nav.multiLeg', component: MultiLeg },

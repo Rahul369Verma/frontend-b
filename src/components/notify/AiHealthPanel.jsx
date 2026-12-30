@@ -63,12 +63,12 @@ export default function AiHealthPanel({ id = 'ai-health' }) {
     const [err, setErr] = useState(null);
     const [testing, setTesting] = useState(false);
     const [showHistory, setShowHistory] = useState(false);
-    const waitFor = useRef(null);
+    const waitFor = useRef(null);      // { before }: the check on record when Test now was pressed. A different one is the answer (no clock is compared)
     const load = useCallback(async () => {
         try {
             const r = await axios.get(`${API_URL}/ai/health`);
             setData(r.data); setErr(null);
-            if (waitFor.current && !r.data.running && r.data.lastRunAt && new Date(r.data.lastRunAt).getTime() > waitFor.current) {
+            if (waitFor.current && !r.data.running && r.data.lastRunAt && r.data.lastRunAt !== waitFor.current.before) {
                 waitFor.current = null;
                 setTesting(false);
                 const bad = (r.data.latest || []).filter((m) => m.last && !m.last.ok).length;
@@ -87,7 +87,7 @@ export default function AiHealthPanel({ id = 'ai-health' }) {
 
     const runNow = async () => {
         try {
-            waitFor.current = Date.now() - 1000;
+            waitFor.current = { before: data?.lastRunAt ?? null };
             setTesting(true);
             await axios.post(`${API_URL}/ai/health/run`);
             toast.info('Sending the sample prompt — about a minute (failures retry, so up to ~3 minutes).');
@@ -98,11 +98,15 @@ export default function AiHealthPanel({ id = 'ai-health' }) {
     };
 
     const bad = (data?.latest || []).filter((m) => m.last && !m.last.ok).length;
+    const unchecked = (data?.latest || []).filter((m) => !m.last).length;
+    const models = (k) => `${k} model${k === 1 ? '' : 's'}`;
+    const summary = !data ? null : data.enabled === false ? 'Off' : !data.inUse ? 'No deployment uses AI' : bad ? `${bad} of ${data.inUse} not answering`
+        : unchecked ? `${unchecked} of ${models(data.inUse)} not checked yet` : `${models(data.inUse)} working`;
     return (
         <div id={id} className="scroll-mt-4">
             <Panel icon={Bot} title="AI health" storageKey="fold:notifications|ai-health"
                 subtitle={`A sample review prompt every ${data?.intervalHours || 6} hours, per AI model your deployments use`}
-                summary={data ? (data.inUse ? (bad ? `${bad} of ${data.inUse} not answering` : `${data.inUse} model${data.inUse === 1 ? '' : 's'} working`) : 'No deployment uses AI') : null}
+                summary={summary}
                 right={data?.enabled !== false && (
                     <button type="button" className={BTN} onClick={runNow} disabled={testing || data?.running}>
                         {testing || data?.running ? <Spinner size="xs" label="Testing…" /> : <><Play className="w-3 h-3" aria-hidden="true" />Test now</>}
@@ -135,7 +139,7 @@ export default function AiHealthPanel({ id = 'ai-health' }) {
                                             columns={[
                                                 { key: 'at', header: 'When (IST)', render: (h) => istDateTime(h.at) },
                                                 { key: 'model', header: 'Model', render: (h) => modelName(h.model) },
-                                                { key: 'trigger', header: 'Why run', render: (h) => ({ boot: 'server start', schedule: 'every 6 h', manual: 'Test now' }[h.trigger] || h.trigger || '—') },
+                                                { key: 'trigger', header: 'Why run', render: (h) => ({ boot: 'server start', schedule: `every ${data.intervalHours || 6} h`, manual: 'Test now' }[h.trigger] || h.trigger || '—') },
                                                 { key: 'ok', header: 'Result', render: (h) => <StatusBadge level={h.ok ? 'good' : 'critical'}>{h.ok ? 'answered' : 'failed'}</StatusBadge> },
                                                 { key: 'reason', header: 'Reason', render: (h) => (h.ok ? `${Math.round((h.latencyMs || 0) / 1000)} s` : h.reason || '—') },
                                             ]} />

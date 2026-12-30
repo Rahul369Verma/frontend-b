@@ -23,7 +23,7 @@ Every figure counts **closed** trades only. Open positions are shown separately 
             where: 'Header',
             md: `- **Single-leg / Multi-leg** — which engine's book to show: single-option trades or multi-leg structures.
 - **7d / 30d / 90d / All** — the window, by the day each trade **closed**.
-- **Refresh** reloads now (the page also updates itself).
+- **Refresh** reads everything again. The page does not reload by itself.
 - For multi-leg, the link to **Multi-Leg Results** opens the full results tab with filters by deployment, symbol and structure, and every round-trip.`,
         },
         {
@@ -38,12 +38,14 @@ Every figure counts **closed** trades only. Open positions are shown separately 
 
 The **costs** line says how much trading cost against what was made before costs, and how many trades actually recorded their charges (older trades may not have).
 
-> **Tip:** If charges are a large share of gross profit, the strategy's edge is being spent on costs — trading less often, or in larger size per trade, may matter more than better signals.`,
+> **Tip:** If charges are a large share of gross profit, the strategy's edge is being spent on costs — trading less often, or in larger size per trade, may matter more than better signals.
+
+[Leg-stop buys](dashboard#leg-stop-buys) are single-option trades, so their results are in these figures. When there are any, a line under the tiles says how many and what they made, PAPER and LIVE apart, with a link to compare them.`,
         },
         {
             id: 'strategies',
             title: 'Strategy cards',
-            md: `One card per strategy, ranked by net over the window. Each shows net, per trade, win rate, profit factor, the last 7 and 30 days, the most recent trade, a small equity curve and the mode of its deployments. Labels:
+            md: `One card per strategy, ranked by net over the window. Each shows net, per trade, win rate, profit factor (∞ when nothing lost), the last 7 and 30 days (a dash when the window is shorter than that), the most recent trade, a small equity curve and the mode of its deployments. Labels:
 
 - **Running** — has active deployments.
 - **Bleeding** — net negative over the window.

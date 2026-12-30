@@ -2,12 +2,14 @@
 // helpers the combiner UI shares. Design: backend/docs/STRATEGY_COMBINER_ARCHITECTURE.md.
 import axios from 'axios';
 import { API_URL } from '../../config/api.js';
+import { splitDeployments } from '../singleleg/legstop/legStopFormat.js';
 
 export const getCombinerMembers = () => axios.get(`${API_URL}/combiner/members`).then(r => r.data);
 export const resolveCombinerMembers = (body) => axios.post(`${API_URL}/combiner/resolve`, body).then(r => r.data);
 export const getCombinerCandidates = (jobId, perStrategy = 1) =>
     axios.get(`${API_URL}/combiner/candidates`, { params: { jobId, perStrategy } }).then(r => r.data);
-export const getDeployments = () => axios.get(`${API_URL}/deployments`).then(r => r.data);
+/** The deployments that can vote or be combined: those with candle signals (a leg-stop buy has none). */
+export const getDeployments = () => axios.get(`${API_URL}/deployments`).then(r => splitDeployments(r.data).own);
 export const getOptimizerJobs = () => axios.get(`${API_URL}/engine/optimizer/jobs`, { params: { limit: 30 } }).then(r => r.data);
 
 /** The `members` param in any of its forms (array, JSON string, comma ids) → member refs. */

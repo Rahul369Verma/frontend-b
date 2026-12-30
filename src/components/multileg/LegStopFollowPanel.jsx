@@ -23,6 +23,7 @@
  */
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
+import { Link } from 'react-router-dom';
 import { Footprints, Play, RefreshCw } from 'lucide-react';
 import { API_URL } from '../../config/api.js';
 import { Card, Chip, Spinner, Placeholder, StatusBadge, DataTable, Tabs, Segmented } from '../viz/primitives';
@@ -36,6 +37,9 @@ import {
     shortOption, gridLabel, statText, triggerLabel, triggerShort, followState, alsoText,
     triggerPlain, exitHeader, halvesVerdict, followDays, triggerCounts, bookedLabelOf, bookedSummaryLabel,
 } from './legStopFollowFormat.js';
+import { ROUTES } from '../../config/routes.js';
+import { useAuthMaybe } from '../../context/authState.js';
+import { LEG_STOP_PATH } from '../singleleg/legstop/legStopApi.js';
 import FollowSettings from './FollowSettings.jsx';
 import FollowResults from './FollowResults.jsx';
 
@@ -342,7 +346,7 @@ function Words({ rule }) {
     );
 }
 
-export function LegStopFollowView({ data, onStudy, busy, narrow, onPerStrategy = null, onSettingsSaved = null }) {
+export function LegStopFollowView({ data, onStudy, busy, narrow, onPerStrategy = null, onSettingsSaved = null, ownBuys = null }) {
     const [view, setView] = useLocalStorage('ml.follow.view', 'summary', { validate: (v) => VIEW_IDS.includes(v) });
     if (!data) return null;
     const rule = data.rule || {};
@@ -381,6 +385,7 @@ export function LegStopFollowView({ data, onStudy, busy, narrow, onPerStrategy =
                     <button type="button" onClick={onPerStrategy} className="text-primary-ink hover:underline">Results → Leg-stop follow</button>.
                 </p>
             )}
+            {ownBuys}
 
             <Tabs size="sm" ariaLabel="Leg-stop follow views" tabs={tabs} value={view} onChange={setView} />
             {view === 'summary' && <SummaryView data={data} rule={rule} narrow={narrow} />}
@@ -394,6 +399,8 @@ export function LegStopFollowView({ data, onStudy, busy, narrow, onPerStrategy =
 }
 
 export default function LegStopFollowPanel({ onPerStrategy = null }) {
+    const auth = useAuthMaybe();
+    const ownAllowed = auth ? auth.can('GET', LEG_STOP_PATH) : true;
     const [data, setData] = useState(null);
     const [err, setErr] = useState(null);
     const [busy, setBusy] = useState(false);
@@ -423,7 +430,12 @@ export default function LegStopFollowPanel({ onPerStrategy = null }) {
                 open={open} onOpenChange={setOpen} summary={summary}>
                 {err && <Placeholder>Could not load the follows: {err}</Placeholder>}
                 {!data && !err && <Spinner label="Loading follows…" />}
-                <LegStopFollowView data={data} onStudy={onStudy} busy={busy} narrow={rem != null && rem < 70} onPerStrategy={onPerStrategy} onSettingsSaved={load} />
+                <LegStopFollowView data={data} onStudy={onStudy} busy={busy} narrow={rem != null && rem < 70} onPerStrategy={onPerStrategy} onSettingsSaved={load}
+                    ownBuys={ownAllowed ? (
+                        <p className="text-2xs text-fg-4" data-testid="follow-own-buys-link">
+                            Want one of these as a strategy of its own, with its own results, chart and LIVE switch? <Link to={ROUTES.legStopBuys} className="text-primary-ink hover:underline">Leg-stop buys on the Dashboard</Link>.
+                        </p>
+                    ) : null} />
             </Card>
         </div>
     );

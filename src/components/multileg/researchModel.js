@@ -3,6 +3,7 @@
  * a finished study's table columns, the active / paused / archived groups, and the new-experiment form turned
  * into the server's body. The server checks everything again (backend logic/services/research.js validate()).
  */
+import { draftErrors as expiryDaysErrors, paramsOf as expiryDaysParams, ruleOf as expiryDaysRule } from './research/expiryDaysModel.js';
 
 /** StatusBadge level of a verdict — the badge carries an icon and the word too, never colour alone. */
 export const VERDICT_LEVEL = Object.freeze({ holds: 'good', fails: 'critical', mixed: 'warning', 'too early': 'info', error: 'critical', archived: 'info' });
@@ -73,6 +74,8 @@ export function experimentDraftErrors(d = {}) {
         if (!(Number.isInteger(Number(d.revLots)) && Number(d.revLots) >= 2 && Number(d.revLots) <= 50)) e.push('2–50 lots ("book half" books half of them)');
         for (const [k, w] of [['revGood', 'a good-morning profit'], ['revGive', 'a give-back share']]) if (!(Number(d[k]) > 0 && Number(d[k]) < 100)) e.push(`${w} between 0 and 100%`);
         if (ISO_DAY.test(String(d.revFrom || '')) && ISO_DAY.test(String(d.chosenTo || '')) && d.chosenTo < d.revFrom) e.push('a "chosen on" end after the first day studied');
+    } else if (d.kind === 'expiry-days') {
+        e.push(...expiryDaysErrors(d.days, ISO_DAY.test(String(d.chosenTo || '')) ? d.chosenTo : null));
     } else {
         e.push('a kind');
     }
@@ -109,7 +112,7 @@ export function reversalSettingsRows(settings, params = {}, defaults = null) {
 }
 
 /** The POST body for the form (the rule's words written for it when left empty). */
-export function draftToBody(d, dep = null) {
+export function draftToBody(d, dep = null, daysForm = null) {
     const body = {
         key: String(d.key || '').trim(), title: String(d.title || '').trim(), question: d.question || '', notes: d.notes || '',
         kind: d.kind, schedule: d.schedule === 'manual' ? 'manual' : 'weekly',
@@ -123,6 +126,9 @@ export function draftToBody(d, dep = null) {
         };
         body.rule = String(d.rule || '').trim()
             || `Enter at ${d.ruleEntry} and exit at ${d.ruleExit} on ${VIEW_WORDS[d.view || 'all']}, against ${d.baseEntry} → ${d.baseExit}.`;
+    } else if (d.kind === 'expiry-days') {
+        body.params = expiryDaysParams(d.days, daysForm?.defaults);
+        body.rule = String(d.rule || '').trim() || expiryDaysRule(d.days, daysForm?.ways);
     } else if (d.kind === 'reversal-patterns') {
         body.params = {
             indices: [...d.revIndices], from: d.revFrom, entry: d.revEntry, end: d.revEnd, lots: Number(d.revLots),

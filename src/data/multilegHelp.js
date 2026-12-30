@@ -23,14 +23,14 @@ export const HELP = {
     "mtm-charges": {
         label: "chg ₹ (charges estimate)",
         short: "Estimated total cost of opening AND closing this structure, in rupees.",
-        detail: "Computed leg-by-leg with the same Indian cost model used when a trade is finally booked: ₹20 brokerage per order (entry + exit), 0.0625% securities transaction tax on the sell side, ~0.035% exchange fee, 18% GST on brokerage+exchange fee, SEBI fee and stamp duty. Open legs are costed at the current price, already-closed legs at their real exit price. It is the amount standing between the gross number and the net one.",
+        detail: "Computed leg-by-leg with the same Indian cost model used when a trade is finally booked: ₹20 brokerage per order (entry + exit), securities transaction tax on what is sold (0.15% of the premium since April 2026), the exchange's fee (about 0.035%), 18% GST on the brokerage and fees, the SEBI fee and stamp duty, each at the rate in force on the day. Open legs are costed at the current price, already-closed legs at their real exit price. It is the amount standing between the gross number and the net one.",
         gotcha: "It is a full round-trip estimate — half of it (the entry side) is already spent and cannot be avoided by holding on.",
     },
     "per-unit-vs-rupees": {
         label: "/u (per unit) vs ₹",
         short: "'/u' is per single share of the index; ₹ is the whole position in money.",
-        detail: "Options trade in lots (e.g. 75 units of NIFTY per lot). Anything ending in '/u' — net credit, max profit, TP/SL levels — is quoted for ONE unit, so it is a small number like ₹42.5. Multiply by lot size × number of lots to get rupees; the card does this for you and shows the rupee figure in brackets. The multiplier it uses is taken from the engine's own gross-MTM ratio, so it stays right even if the broker filled you a different number of lots than requested.",
-        gotcha: "A '/u' number and a '₹' number on the same card can differ by 75× or more — they are not two different estimates, they are the same number in different units.",
+        detail: "Options trade in lots (e.g. 65 units of NIFTY per lot). Anything ending in '/u' — net credit, max profit, TP/SL levels — is quoted for ONE unit, so it is a small number like ₹42.5. Multiply by lot size × number of lots to get rupees; the card does this for you and shows the rupee figure in brackets. The multiplier it uses is taken from the engine's own gross-MTM ratio, so it stays right even if the broker filled you a different number of lots than requested.",
+        gotcha: "A '/u' number and a '₹' number on the same card can differ by 65× or more — they are not two different estimates, they are the same number in different units.",
     },
     "net-credit-debit": {
         label: "net credit / net debit",
@@ -91,6 +91,12 @@ export const HELP = {
         short: "Enters only when the contract it trades expires within this many trading days: 0 = the expiry day only, 1 = the expiry day and the day before. Empty = every day.",
         detail: "Counted in trading days on the exchange's calendar, so weekends and exchange holidays do not count: a Friday is 1 day before a Monday expiry, and Thursday 24-Dec-2026 (Friday 25-Dec closed) is 2 days before Tuesday 29-Dec. The contract is the one this deployment trades (its nearest leg), from the shared contract rule. On the other days the engine stands down for the day at its entry time and says why on the card; the Calendar tab marks those days off in the same words. Backtests, the archive replay and Auto runs skip the same days and count them. Unlike min_dte_entry it applies to intraday structures too.",
         gotcha: "Chosen on the 24-Dec-2026 study of real stored option prices (Jan-2024 → Nov-2026): the BANKNIFTY, FINNIFTY and MIDCPNIFTY straddles earned on the expiry day and the day before at every entry time, and lost on the days further out at every entry time. Entering at 11:00 on those days was best on the earlier days and stayed best on the later ones. NIFTY's own result was weaker: try it on PAPER first.",
+    },
+    "day-plan": {
+        label: "Settings by day to expiry",
+        short: "Its own entry time, square-off, gap rule, stops and target for a day before expiry, or no trade on it. Off = every day uses the settings above.",
+        detail: "A row is a day (or a range, like 2-4 or 5+) counted in trading days to the expiry of the contract this deployment trades: 0 is the expiry day, 1 the trading day before; weekends and exchange holidays do not count. On such a day the row's values stand in for the every-day ones. An empty box, and a day without a row, keep the every-day value. 'No trade' stands the deployment down for that day and the card says why. Live, backtests, the archive replay, the exact replay, Auto and the Calendar tab all ask the same rule (backend logic/multileg/dayRules.js), so a backtest shows what live would do. An open structure is managed to the values of the day it is on; the card names that day. A structure held over days may only change its entry (whether it trades, its time, its gap rule). A row cannot switch a stop off. Not used on Delta, which lists an expiry every day.",
+        gotcha: "On the 25-Dec-2026 study (6,605 index-days of real option prices, chosen up to Jun-2025, judged after it), leaving out the days that lost helped on later days: the straddles of the five indices made +₹1.10 lakh against −₹35,000 every day. Giving every day its own best stops and target did not: it looked best on the days it was chosen on and lost more afterwards. So start with 'no trade' on the days that lost, change little else, and backtest it before saving.",
     },
     "tp-level": {
         label: "TP level",

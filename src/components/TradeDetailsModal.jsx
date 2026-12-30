@@ -14,6 +14,7 @@ import { Modal, Chip, ModeChip, Meter, Spinner, Placeholder, DataTable } from '.
 import { inr, premium, istDateTime, istTime, pnlTone } from './viz/tokens.js';
 import { pctOf, gateTone, marginText, verdictVsOutcome, flatten, holdText } from './tradeDetailsUtil.js';
 import { flagTone } from './singleleg/singleLegFormat.js';
+import { strategyLabel } from './singleleg/legstop/legStopFormat.js';
 
 const n = (v) => { if (v == null || v === '') return null; const x = Number(v); return Number.isFinite(x) ? x : null; };
 const num = (v, dp = 2) => (n(v) == null ? '—' : n(v).toFixed(dp));
@@ -104,7 +105,7 @@ export function TradeDetailsView({ data }) {
             <div className="flex flex-wrap items-center gap-2">
                 <span className="text-sm font-semibold text-fg">{t.symbol}</span>
                 {t.type && <Chip tone={t.type === 'CE' ? 'info' : 'warning'}>{t.type}</Chip>}
-                <Chip>{t.strategyName || t.strategy || '—'}</Chip>
+                <Chip>{strategyLabel(t.strategyName || t.strategy) || '—'}</Chip>
                 <ModeChip mode={data.view?.mode === 'LIVE' || t.isPaper === false ? 'LIVE' : 'PAPER'} />
                 <Chip tone={t.status === 'OPEN' ? 'live' : 'muted'}>{t.status || 'legacy'}</Chip>
             </div>

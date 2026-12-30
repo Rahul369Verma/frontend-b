@@ -15,8 +15,10 @@ export default defineConfig({
     globals: true,
     setupFiles: ['./src/test/setup.js'],
     // Pages are large and lazily import charting libraries; the default 5s is
-    // tight on a cold first render.
-    testTimeout: 20000,
+    // tight on a cold first render. A test that drives a whole page takes 4–6 s
+    // alone and five times that when every core runs tests with coverage on, so
+    // 20 s failed for the machine's sake. A test that hangs still fails here.
+    testTimeout: 60000,
     include: ['src/**/*.test.{js,jsx}'],
     // `npm run test:coverage` — what the tests actually run, file by file (coverage/index.html).
     // Every source file counts, including ones no test imports (they show as 0%).

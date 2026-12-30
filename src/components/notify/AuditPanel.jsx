@@ -7,7 +7,7 @@
  * notification above, and clears when a later run no longer finds it.
  * Backend: GET /api/audit/status, POST /api/audit/run (logic/services/auditScheduler.js).
  */
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import { ClipboardCheck, Play, ChevronDown, ChevronRight } from 'lucide-react';
 import { API_URL } from '../../config/api.js';
@@ -20,20 +20,20 @@ import { auditHeadline } from './notifyFormat.js';
 
 const BTN = 'inline-flex items-center gap-1 px-2 py-1 rounded border border-line-2 bg-card-2 text-2xs text-fg-3 hover:text-fg disabled:opacity-40';
 const SEV = { critical: { level: 'critical', label: 'Urgent' }, warn: { level: 'warning', label: 'Warning' }, info: { level: 'info', label: 'Info' } };
-const TRIGGER = { schedule: '19:30 schedule', manual: 'Run now' };
+const GIVE_UP_MS = 10 * 60e3;       // a run that never reports (the server restarted) must not hold the button for ever
 
 export default function AuditPanel({ id = 'nightly-audit' }) {
     const [data, setData] = useState(null);
     const [err, setErr] = useState(null);
     const [running, setRunning] = useState(false);
     const [show, setShow] = useState(null);   // 'findings' | 'runs' | null
-    const waitFor = useRef(null);
+    const waitFor = useRef(null);             // { before }: the run on record when Run now was pressed. A different one is the answer (no clock is compared)
     const load = useCallback(async () => {
         try {
             const r = await axios.get(`${API_URL}/audit/status`);
             setData(r.data); setErr(null);
             const last = r.data.last;
-            if (waitFor.current && !r.data.running && last && new Date(last.at).getTime() >= waitFor.current) {
+            if (waitFor.current && !r.data.running && last && last.at !== waitFor.current.before) {
                 waitFor.current = null; setRunning(false);
                 if (!last.ok) toast.error(`Audit failed: ${last.error}`);
                 else toast.success(`Audit done — ${auditHeadline(last)}`);
@@ -42,15 +42,21 @@ export default function AuditPanel({ id = 'nightly-audit' }) {
         } catch (e) { setErr(e?.response?.data?.error || e.message); }
     }, []);
     usePolling(load, running ? 4000 : 60000);
+    useEffect(() => {
+        if (!running) return undefined;
+        const t = setTimeout(() => { waitFor.current = null; setRunning(false); toast.info('The audit has not reported back. Its result appears here when it does.'); }, GIVE_UP_MS);
+        return () => clearTimeout(t);
+    }, [running]);
 
     const runNow = async () => {
         try {
-            waitFor.current = Date.now() - 2000;
+            waitFor.current = { before: data?.last?.at ?? null };
             setRunning(true);
             await axios.post(`${API_URL}/audit/run`);
         } catch (e) { waitFor.current = null; setRunning(false); toast.error(e?.response?.data?.error || e.message); }
     };
 
+    const why = (t) => ({ schedule: `${data?.at || '19:30'} schedule`, manual: 'Run now' }[t] || t || '—');
     const last = data?.last;
     const findings = last?.findings || [];
     const state = !last ? { level: 'info', text: 'Not run yet' }
@@ -64,7 +70,7 @@ export default function AuditPanel({ id = 'nightly-audit' }) {
         <div id={id} className="scroll-mt-4">
             <Panel icon={ClipboardCheck} title="Nightly audit" storageKey="fold:notifications|audit"
                 subtitle={`The server checks expiries, spreads, charges, open books, go-live and contracts every weekday at ${data?.at || '19:30'} IST`}
-                summary={last ? `${state.text} · ${istDateTime(last.at)}` : 'Not run yet'}
+                summary={!data ? null : data.enabled === false ? 'Off' : last ? `${state.text} · ${istDateTime(last.at)}` : 'Not run yet'}
                 right={data?.enabled !== false && (
                     <button type="button" className={BTN} onClick={runNow} disabled={running || data?.running}>
                         {running || data?.running ? <Spinner size="xs" label="Running…" /> : <><Play className="w-3 h-3" aria-hidden="true" />Run now</>}
@@ -78,13 +84,13 @@ export default function AuditPanel({ id = 'nightly-audit' }) {
                         <div className="flex items-start gap-2 flex-wrap">
                             <StatusBadge level={state.level}>{state.text}</StatusBadge>
                             <p className="text-xs text-fg-3 min-w-0 flex-1">
-                                {!last ? 'The first run is this evening; Run now checks immediately.'
+                                {!last ? `The first run is ${data.nextRunAt ? `on ${istDateTime(data.nextRunAt)}` : 'at the next weekday evening'}; Run now checks immediately.`
                                     : !last.ok ? `The last run failed: ${last.error}`
                                     : `${auditHeadline(last)}${last.broker ? '' : ' (broker checks skipped — not logged in at the time)'}.`}
                             </p>
                         </div>
                         <p className="text-3xs text-fg-5">
-                            {last ? `Last run ${istDateTime(last.at)} (${TRIGGER[last.trigger] || last.trigger}, ${Math.round((last.durationMs || 0) / 1000)} s)` : 'Never run'}
+                            {last ? `Last run ${istDateTime(last.at)} (${why(last.trigger)}, ${Math.round((last.durationMs || 0) / 1000)} s)` : 'Never run'}
                             {data.nextRunAt ? ` · next ${istDateTime(data.nextRunAt)}` : ''} · urgent findings and warnings are also raised as notifications above.
                         </p>
                         <div className="flex gap-1 flex-wrap">
@@ -115,7 +121,7 @@ export default function AuditPanel({ id = 'nightly-audit' }) {
                             <DataTable dense rows={data.history.map((h, i) => ({ ...h, _key: `${h.at}-${i}` }))}
                                 columns={[
                                     { key: 'at', header: 'When (IST)', render: (h) => istDateTime(h.at) },
-                                    { key: 'trigger', header: 'Why', render: (h) => TRIGGER[h.trigger] || h.trigger },
+                                    { key: 'trigger', header: 'Why', render: (h) => why(h.trigger) },
                                     { key: 'ok', header: 'Result', render: (h) => <StatusBadge level={h.ok ? 'good' : 'critical'}>{h.ok ? 'ran' : 'failed'}</StatusBadge> },
                                     { key: 'counts', header: 'Found', render: (h) => (h.ok ? auditHeadline(h) : h.error) },
                                 ]} />

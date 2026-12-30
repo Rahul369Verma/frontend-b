@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-    parseNote, estimateStageSizes, sizesForRequest, runSteps, runSummary, pctText, shownOverall,
+    parseNote, estimateStageSizes, sizesForRequest, structuresOf, roundOf, runSteps, runSummary, pctText, shownOverall,
     recordSample, speedOf, stalledFor, etaOf, formatDuration, formatSpeed, finishLabel,
 } from './runProgress.js';
 
@@ -54,6 +54,27 @@ describe('estimateStageSizes', () => {
         expect(estimateStageSizes({ budget: { survivors2: 10, sweepCap: 50, gridDensity: 3 } })[3]).toBe(500);
     });
 
+    it('a guided search tests a part, never more than there is', () => {
+        const plan = { parts: [0.25, 0.5, 1], signalFirst: 48, signalStep: 16, signalPatience: 3, gridFirst: 200, gridStep: 40, gridPatience: 3, gridMost: 2400 };
+        const of = (more) => estimateStageSizes({ budget, symbols: 1, strategies: 26, directional: 12, neutral: 10, intraday: 5, ...more });
+        const full = of({}), guided = of({ plan }), small = estimateStageSizes({ budget: { ...budget, signalSamples: 20, gridDensity: 1 }, strategies: 26, directional: 12, neutral: 10, plan });
+        // 26 draws for all, 25 more for the better half, 50 more for the better quarter
+        expect(guided[1]).toBe(Math.round(12 * 26 * (26 + 25 / 2 + 50 / 4) + 10));
+        expect(guided[2]).toBe(44 * (48 + 16 * 4));
+        expect(guided[3]).toBe(45 * (200 + 40 * 4));
+        for (const k of [1, 2, 3]) expect(guided[k]).toBeLessThan(full[k]);
+        expect(small[2]).toBe(44 * 20);
+        expect(small[3]).toBe(45 * 130);
+    });
+
+    it('a structure held over days is tested once per day window; the server’s own grids are used when it sends them', () => {
+        const of = (windows) => estimateStageSizes({ budget, symbols: 1, strategies: 26, directional: 12, neutral: 10, intraday: 5, windows })[1];
+        expect(of(3)).toBe(12 * 26 * 101 * 3 + 5 + 5 * 3);
+        const S = structuresOf([{ key: 'a', outlook: 'bullish' }, { key: 'b', outlook: 'neutral', intraday: true }], { density: 2, gridSizes: { a: [1, 100, 1000], b: [1, 300, 3000] } });
+        expect(S).toEqual({ directional: 1, neutral: 1, intraday: 1, grids: [200, 300], over: [] });
+        expect(estimateStageSizes({ budget: { ...budget, survivors2: 10 }, grids: S.grids })[3]).toBe(2500);
+    });
+
     it('derives sizes from a job request and the template list', () => {
         const templates = [{ outlook: 'bullish' }, { outlook: 'bearish-volatile' }, { outlook: 'neutral' }];
         const req = { symbols: ['A', 'B'], strategies: 5, templates: 'all', entry_style: 'both', budget: { explore: 1, champions: 4 } };
@@ -80,6 +101,20 @@ describe('runSteps', () => {
         const s3 = runSteps(job, SIZES, { totals: { '3|structure sweep': 9000 } }).steps[2];
         expect(s3).toMatchObject({ status: 'running', done: 9060, total: 9120 });
         expect(runSteps(job, SIZES).steps[2]).toMatchObject({ done: 157560, total: 157620 });
+    });
+
+    it('a step in rounds shows the round, against the usual number until it is passed', () => {
+        expect(roundOf('structure sweep, round 3:')).toEqual({ label: 'structure sweep', round: 3 });
+        expect(roundOf('structure sweep')).toEqual({ label: 'structure sweep', round: null });
+        const job = (note) => runningJob({ progress: { stage: 3, pct: 1, note } });
+        const step = (note, sizes = { 1: 10, 2: 10, 3: 1000, 4: 5 }) => runSteps(job(note), sizes).steps[2];
+        expect(step('structure sweep, round 2: 240/280')).toMatchObject({ round: 2, done: 240, total: 1000, status: 'running' });
+        expect(step('structure sweep, round 9: 1100/1200')).toMatchObject({ round: 9, done: 1100, total: 1200 });
+        // the speed is measured over the whole step, not started again each round
+        let t = recordSample(null, job('structure sweep, round 1: 100/200'), 0);
+        t = recordSample(t, job('structure sweep, round 2: 220/240'), 120000);
+        expect(speedOf(t)).toBeCloseTo(1, 5);
+        expect(t.totals['3|structure sweep']).toBe(240);
     });
 
     it('marks everything done and 100% when the run finished', () => {

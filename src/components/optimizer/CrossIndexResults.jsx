@@ -84,9 +84,10 @@ function ByIndex({ result, noise, onTestParams, onCopyParams }) {
   const indexes = result.indexes || [];
   const [ix, setIx] = React.useState(0);
   const cur = indexes[ix];
-  const [strategy, setStrategy] = React.useState(cur?.best_strategy || cur?.strategies?.[0]?.strategy || '');
+  // One pick per index: switching used to ask once for the last index's strategy before it asked for this one's best.
+  const [picked, setPicked] = React.useState({});
+  const strategy = picked[ix] ?? (cur?.best_strategy || cur?.strategies?.[0]?.strategy || '');
   const [cell, setCell] = React.useState({ loading: false, error: null, data: null });
-  React.useEffect(() => { setStrategy(cur?.best_strategy || cur?.strategies?.[0]?.strategy || ''); }, [ix]); // eslint-disable-line react-hooks/exhaustive-deps
   React.useEffect(() => {
     if (!cur || !strategy || !result.jobId) return undefined;
     let cancelled = false;
@@ -111,7 +112,7 @@ function ByIndex({ result, noise, onTestParams, onCopyParams }) {
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <label htmlFor="byindex-strategy" className="text-xs text-fg-4">Strategy</label>
-        <select id="byindex-strategy" value={strategy} onChange={e => setStrategy(e.target.value)} className="bg-slate-900 border border-line rounded p-1 text-fg text-xs">
+        <select id="byindex-strategy" value={strategy} onChange={e => setPicked(p => ({ ...p, [ix]: e.target.value }))} className="bg-slate-900 border border-line rounded p-1 text-fg text-xs">
           {cur.strategies.map(s => <option key={s.strategy} value={s.strategy}>{s.label} — {s.status === 'done' ? `${s.topCount} sets` : s.status.replace('_', ' ')}</option>)}
         </select>
         {cur.best_strategy && <span className="text-2xs text-fg-4"><Trophy className="inline w-3 h-3 text-warning" aria-hidden="true" /> best on {nameOf(cur.symbol)}: {cur.best_strategy_label}</span>}

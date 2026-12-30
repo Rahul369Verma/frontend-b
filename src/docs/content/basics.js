@@ -37,9 +37,9 @@ A strike close to the current spot is called **ATM** (at the money). A strike th
             title: 'Lots and quantity',
             md: `Options are traded in fixed bundles called **lots**. The **lot size** is set by the exchange (for example a certain number of NIFTY units per lot) and changes from time to time — the current values are on [Market Rules](market-rules).
 
-Profit is **premium change × quantity**. If you buy 1 lot of 75 units and the premium rises from ₹100 to ₹110, you made ₹10 × 75 = **₹750** before costs.
+Profit is **premium change × quantity**. If you buy 1 lot of 65 units and the premium rises from ₹100 to ₹110, you made ₹10 × 65 = **₹650** before costs.
 
-> **Note:** Many screens show prices **per unit** (marked "/u") and profits **in rupees** (₹). A move of ₹2 per unit on a 75-unit lot is ₹150.`,
+> **Note:** Many screens show prices **per unit** (marked "/u") and profits **in rupees** (₹). A move of ₹2 per unit on a 65-unit lot is ₹130.`,
         },
         {
             id: 'buy-vs-sell',

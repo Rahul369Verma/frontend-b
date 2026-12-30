@@ -43,7 +43,7 @@ export default defineConfig([
       'jsx-a11y/click-events-have-key-events': 'warn',
       'jsx-a11y/no-noninteractive-element-interactions': 'warn',
       'jsx-a11y/interactive-supports-focus': 'warn',
-      'jsx-a11y/label-has-associated-control': ['warn', { assert: 'either' }],
+      'jsx-a11y/label-has-associated-control': ['warn', { assert: 'either', controlComponents: ['WholeNumberInput', 'DecimalInput'] }],
       'jsx-a11y/no-autofocus': 'warn',
       'jsx-a11y/tabindex-no-positive': 'error',  // positive tabindex breaks tab order app-wide
 

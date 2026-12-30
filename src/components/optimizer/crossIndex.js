@@ -129,7 +129,7 @@ export function bannerSentence(result, k) {
 }
 
 // Keys that never travel from a result into a backtest (orchestration + run context set explicitly).
-export const MULTI_OMIT_KEYS = ['symbols', 'preset', 'budget', 'seed', 'cross_index', 'minSlU', 'optimizer_workers', 'optimizer_block', 'jobId', 'strategies', 'iterations', 'stop_on_match', 'isOptimizer', 'DISABLE_RANDOMIZATION', 'signal'];
+export const MULTI_OMIT_KEYS = ['symbols', 'preset', 'budget', 'seed', 'cross_index', 'minSlU', 'optimizer_workers', 'optimizer_block', 'compute', 'jobId', 'strategies', 'iterations', 'stop_on_match', 'isOptimizer', 'DISABLE_RANDOMIZATION', 'signal'];
 
 /**
  * A result's tuned params as Backtester settings for one index: the run's shared

@@ -97,12 +97,13 @@ export default function StopLossSweepPanel({ runParams, onApply }) {
     const run = async () => {
         if (!runParams) return;
         setSt({ status: 'running', key });
+        const answer = (a) => setSt((x) => (x.key === key ? { ...a, key } : x));   // a late answer never replaces a newer run's
         try {
             const r = await axios.post(`${API_URL}/engine/backtest/run`, { ...runParams, stop_sweep: true, stop_sweep_only: true });
-            if (r.data && r.data.error) setSt({ status: 'error', key, error: r.data.error });
-            else setSt({ status: 'done', key, sweep: r.data.stopSweep });
+            if (r.data && r.data.error) answer({ status: 'error', error: r.data.error });
+            else answer({ status: 'done', sweep: r.data?.stopSweep || { ok: false, reason: 'the server returned no sweep' } });
         } catch (e) {
-            setSt({ status: 'error', key, error: e?.response?.data?.error || e.message });
+            answer({ status: 'error', error: e?.response?.data?.error || e.message });
         }
     };
     // the result on screen can outlive the page's memory of its request (it is kept when you navigate away)
@@ -121,7 +122,7 @@ export default function StopLossSweepPanel({ runParams, onApply }) {
             {cur.status === 'error' && (
                 <p className="text-xs text-danger">Sweep failed: {cur.error} <button type="button" className="underline ml-1" onClick={run}>retry</button></p>
             )}
-            {cur.status === 'done' && cur.sweep && <SweepResult s={cur.sweep} onApply={onApply} />}
+            {cur.status === 'done' && <SweepResult s={cur.sweep} onApply={onApply} />}
         </div>
     );
 }

@@ -4,7 +4,7 @@
  * rows that open into deployments, a small-sample chip, and how trades travelled.
  */
 import React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, within, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
@@ -25,8 +25,9 @@ const DATA = {
     },
 };
 
+const net = vi.hoisted(() => ({ data: null }));
 vi.mock('axios', () => {
-    const get = vi.fn(() => Promise.resolve({ data: DATA }));
+    const get = vi.fn(() => Promise.resolve({ data: net.data || DATA }));
     const api = { get, post: vi.fn(), defaults: { headers: { common: {} } }, interceptors: { request: { use: vi.fn() }, response: { use: vi.fn() } } };
     api.create = vi.fn(() => api);
     return { default: api, ...api };
@@ -98,5 +99,51 @@ describe('LivePortfolio single-leg — deployments, round trips, day by day', ()
         expect(screen.getByText(/caps each chosen deployment's stop-loss from its next entry/)).toBeInTheDocument();
         const day = screen.getByRole('button', { name: /^Day by day$/ });
         expect(day).toHaveAttribute('aria-expanded', 'false');
+    });
+});
+
+describe('LivePortfolio single-leg — leg-stop buys', () => {
+    beforeEach(() => { localStorage.clear(); });
+    afterEach(() => { net.data = null; });
+    const KEY = 'leg_stop_buy_x12';
+    const withBuys = {
+        ...DATA,
+        summary: { ...DATA.summary, legStop: { PAPER: { n: 12, net: 1200 }, LIVE: { n: 3, net: -400 } } },
+        breakdowns: [
+            { label: 'Strategy', rows: [row(KEY, { children: [row('lk1', { deploymentId: 'lk1' })] })] },
+            { label: 'Deployment', rows: [row('lk1'), row('0123456789abcdef01234567')] },
+        ],
+        groups: {
+            strategy: [{ key: KEY, summary: { trades: 15, netPnl: 800 }, daily: [], symbols: ['NIFTY50'], exitReasons: [], deployments: ['lk1'] }],
+            deployment: [
+                { key: 'lk1', strategy: KEY, meta: { name: 'nifty → buy at 1.2×', strategyName: KEY, symbol: 'NSE:NIFTY50-INDEX', mode: 'PAPER', active: true }, summary: { trades: 12, netPnl: 1200 }, daily: [] },
+                { key: '0123456789abcdef01234567', strategy: KEY, meta: null, summary: { trades: 3, netPnl: -400 }, daily: [] },
+            ],
+        },
+    };
+
+    it('are named as a reader knows them, one is linked to its own page, and a deleted one is named by its trades', async () => {
+        net.data = withBuys;
+        renderPage();
+        const cards = await screen.findByTestId('deployment-cards');
+        expect(within(cards).getByText('nifty → buy at 1.2×')).toBeInTheDocument();
+        expect(within(cards).getByRole('link', { name: 'Open page' }).getAttribute('href')).toMatch(/^\/strategy\/NSE%3ANIFTY50-INDEX\?deploymentId=lk1/);
+        expect(within(cards).getByText('Leg-stop buy · 1.2× · deployment 234567')).toBeInTheDocument();
+        expect(screen.getByRole('article', { name: 'Leg-stop buy · 1.2× results' })).toBeInTheDocument();
+        expect(document.body.textContent).not.toMatch(/leg_stop_buy/);       // the key itself is printed nowhere
+    });
+
+    it('the page says how many are in its totals, PAPER and LIVE apart, and leads to their comparison', async () => {
+        net.data = withBuys;
+        renderPage();
+        const line = await screen.findByTestId('leg-stop-share');
+        expect(line.textContent).toBe('Leg-stop buys are in these figures: 12 PAPER (+₹1,200) and 3 LIVE (-₹400). Compare them with each other');
+        expect(within(line).getByRole('link').getAttribute('href')).toBe('/#leg-stop-compare');
+    });
+
+    it('a book without them says nothing about them', async () => {
+        renderPage();
+        await screen.findByTestId('deployment-cards');
+        expect(screen.queryByTestId('leg-stop-share')).toBe(null);
     });
 });

@@ -7,6 +7,7 @@
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, within, fireEvent } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { FollowByStrategyView } from './FollowByStrategy.jsx';
 import { verdictTone, holdText, bestTimeOf, howToProfit, followChip, roleText, buyState, sortStrategies } from './legStopFollowFormat.js';
 
@@ -168,6 +169,23 @@ describe('Results → Leg-stop follow', () => {
         expect(order).toEqual(['follow-how-stop', 'follow-how-x1.2']);
         expect(screen.getByTestId('follow-one-unpriced').textContent).toMatch(/rule v2/);
         expect(screen.getByTestId('follow-one-skipped').textContent).toMatch(/no time left to hold/);
+        expect(screen.queryByTestId('leg-stop-buys-line')).toBeNull();      // no links given: not allowed, or not read
+    });
+
+    it('one strategy → its leg-stop buys in the single-leg engine: the ones it has, and a new one with the trigger filled in (25-Dec-2026)', () => {
+        const data = { ...base, deployment: { deploymentId: 'A1', study: section }, follows: buys, followsTotal: 3 };
+        const mine = { id: 'own1', name: 'buys at the stop', sourceId: 'A1', trigger: 'stop', strategyName: 'leg_stop_buy_stop', symbol: 'NSE:NIFTY50-INDEX', mode: 'LIVE', isActive: false };
+        const page = (links, more = {}) => <MemoryRouter><FollowByStrategyView data={{ ...data, ...more }} one="A1" days={30} onDays={() => {}} links={links} /></MemoryRouter>;
+        const { rerender } = render(page(new Map()));
+        expect(screen.getByTestId('leg-stop-buys-line').textContent).toMatch(/can make these buys as a strategy of its own.* Make one$/);
+        expect(within(screen.getByTestId('follow-how-x1.2')).getByRole('link', { name: 'Make it a strategy' }).getAttribute('href')).toBe('/?legstop=A1&trigger=x1.2');
+        rerender(page(new Map([['A1', [mine]]])));
+        expect(screen.getByTestId('leg-stop-buys-line').textContent).toMatch(/buys at the stop \(LIVE, off\)\. Make another$/);
+        expect(within(screen.getByTestId('follow-how-stop')).getByRole('link', { name: 'buys at the stop' }).getAttribute('href')).toMatch(/^\/strategy\/NSE%3ANIFTY50-INDEX\?deploymentId=own1&/);
+        // a deleted strategy gives no signal any more, so nothing can follow it
+        rerender(page(new Map(), { rows: [{ ...rows[0], exists: false }, rows[1]] }));
+        expect(screen.queryByTestId('leg-stop-buys-line')).toBeNull();
+        expect(within(screen.getByTestId('follow-how-stop')).queryByRole('link')).toBeNull();
     });
 });
 

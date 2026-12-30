@@ -14,6 +14,8 @@ export default {
 - **Spot Price (Index)** — the index value itself (for example NIFTY 50). An index cannot be traded, so it carries no volume.
 - **Futures Price (Current Month)** — the near-month future, which tracks the index closely and does carry volume (useful for volume-based strategies).
 
+The default is **Futures**. A symbol can have its own source, which goes first; the page lists those.
+
 Options are always bought and sold as options; this only changes what the strategies *look at*.`,
         },
         {
@@ -26,7 +28,7 @@ Options are always bought and sold as options; this only changes what the strate
 - A halt you set yourself (the kill switch) does **not** lift by itself — you must resume it.
 - Set it to the most you are willing to lose in one day. Too small and one bad morning stops trading; too large and it protects nothing.
 - The loss it counts is the **single-option** deployments' loss, **PAPER trades included**. The halt it sets still blocks multi-leg entries, so many PAPER single-option strategies can stop LIVE multi-leg books from entering. On 13-Dec-2026, with 32 PAPER single-option deployments, it was raised to ₹1 crore (effectively off).
-- Setting it to 0 does **not** turn it off: the engine then uses ₹2,000. Use a very large number instead.
+- 0 is refused, because it would not turn the limit off (the engine would use ₹2,000). Use a very large number instead.
 
 **Max trades per day** caps new single-option entries per day, across all deployments, PAPER included. **0 = no cap.** Multi-leg deployments do not count toward it.
 
@@ -71,17 +73,17 @@ The secret key, PIN and TOTP key are **encrypted on the server** and are never s
         {
             id: 'angel',
             title: 'Angel One settings',
-            md: `An optional second broker connection (its **API Key**). It is used only as an alternative source of historical candles, for example when training models; every order goes through Fyers.`,
+            md: `An optional second source of **historical candles**, asked only when a backtest or a training picks Angel One. Every order goes through Fyers. The card says whether this server holds a login for it. The login itself is kept in the server's environment file, and there is no permanent connection to show.`,
         },
         {
             id: 'mcx',
             title: 'Commodities (MCX)',
-            md: `**Enable MCX Trading** allows the engine to trade commodity futures such as Gold, Silver and Crude Oil. MCX trades much longer hours than NSE (into the night), has different lot sizes and margins (see [Market Rules](market-rules)), and its contracts are named by expiry month.`,
+            md: `**Enable MCX Trading** allows single-option deployments on commodity futures such as Gold, Silver and Crude Oil to trade. It is **off** by default, and a deployment with its own mcx_enabled setting follows that one. After you turn it on, their live prices start streaming when the engine next starts. MCX trades much longer hours than NSE (into the night), has different lot sizes and margins (see [Market Rules](market-rules)), and its contracts are named by expiry month.`,
         },
         {
             id: 'ai-cookies',
             title: 'AI Web Cookies',
-            md: `The AI confirmation and review features talk to Claude and Gemini through their websites, using your logged-in session. Paste the cookie values from your browser (**Claude sessionKey** and **org_id**; Gemini **__Secure-1PSID**, **__Secure-1PSIDTS** and optionally **__Secure-1PSIDCC**) and press **Update cookies**. Cookies expire; when the AI starts failing, refresh them.
+            md: `The AI confirmation and review features talk to Claude and Gemini through their websites, using your logged-in session. Paste the cookie values from your browser (**Claude sessionKey** and **org_id**; Gemini **__Secure-1PSID**, **__Secure-1PSIDTS** and optionally **__Secure-1PSIDCC**) and press **Save Cookies**. Cookies expire; when the AI starts failing, refresh them.
 
 > **Warning:** These values are logins. Anyone who has them can use your AI accounts — never share them or paste them anywhere else.`,
         },

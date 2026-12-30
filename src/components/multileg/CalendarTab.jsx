@@ -15,6 +15,7 @@ import { API_URL } from '../../config/api.js';
 import { Panel, DataTable, Chip, ModeChip, Segmented, Spinner, StatusBadge } from '../viz/primitives';
 import { inr, istDayLabel, pnlTone, useChartTheme } from '../viz/tokens';
 import { loadDayTypeDims } from './dayTypeDims.js';
+import { daysWords } from './expiryDayFormat.js';
 import { monthWindow, monthLabel, monthsOf, shiftMonth, pnlOf, maxAbsPnl, dayTypeOf, GAP_STEP, SHAPE_GLYPH, expiryTag } from './calendarModel.js';
 
 const WEEK = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -214,7 +215,7 @@ function DayDetail({ row, plans, side, dims, labelsFor }) {
                             { key: 'index', header: 'Index', render: (x) => plans[x.i]?.index || '—' },
                             { key: 'on', header: 'Trades', render: (x) => (x.on ? 'yes' : 'no') },
                             { key: 'times', header: 'Times', render: (x) => (x.on ? <span className="tabular-nums">{x.entry} → {x.squareOff}</span> : '—') },
-                            { key: 'rule', header: 'Day rule', render: (x) => (x.rule === 'expiry' ? <StatusBadge level="info">expiry-day times</StatusBadge> : x.on ? 'every-day times' : '—') },
+                            { key: 'rule', header: 'Day rule', render: (x) => (x.settings ? <span><StatusBadge level="info">{daysWords(String(x.days))}</StatusBadge> <span className="text-fg-4">{x.settings}</span></span> : x.rule === 'expiry' ? <StatusBadge level="info">expiry-day times</StatusBadge> : x.on ? 'every-day times' : '—') },
                             { key: 'why', header: 'Why / note', render: (x) => <span className="text-fg-5">{x.why || x.note || ''}</span> },
                         ]}
                         rows={[...on, ...off].map((x) => ({ ...x, _key: x.i }))} />

@@ -28,6 +28,28 @@ Long runs can take hours; they keep their place if paused, and restart themselve
 - **Advanced** — iterations per strategy; filters a result must pass (**min trades**, **min win rate**, **max drawdown**, **min Sharpe**); **slippage** and **brokerage**; and **Test (held-out) %** — how much of the end of the period is kept back for the honest test.`,
         },
         {
+            id: 'computer-power',
+            title: 'Computer power: Standard or Nitro',
+            md: `How much of this computer a run may use. This page and the [Multi-Leg Auto tab](multi-leg#auto-tab) share it.
+
+| Mode | Workers |
+|---|---|
+| **Standard** | One for every CPU thread but one, at most 32. The number is fixed for the whole run. |
+| **Nitro** | Every CPU thread, without the ceiling of 32, and as many workers as free memory holds. |
+
+- **The results are the same.** The mode only decides how many tests run at once.
+- **Nitro on the Auto tab follows free memory.** When memory runs short a worker leaves, and it comes back when there is room, so the run slows down instead of being parked. The single-leg optimizer keeps the number it started with.
+- **How much faster it is depends on the computer.** On a laptop with 12 threads it is one worker more. On 32 threads and more, or where memory is the limit, it is much more.
+- **On a server that trades it is refused**, because the trading engines need a free thread and memory.
+- **It does not use the graphics card.** The optimizers run the same rules as live trading, on the processor; a version for the card would be a second copy of those rules. The card is used by the [AI Manager's Nitro engine](ai-manager#rl), and both can run at once.
+
+A pick counts for one run. **Always use … here** makes it this computer's own mode; the NITRO computer starts with Nitro (\`COMPUTE_PROFILE\` in \`stack.nitro.env\`). Under **This computer and Nitro's settings** you can set the threads, the memory that stays free, the memory a worker needs and the memory for finished work. Each says whether it is automatic or yours.
+
+**Memory for finished work** is for Multi-Leg Auto, in both modes. A worker keeps the signals, prices, entries and trades it has worked out, and the next tests that need the same ones read them. Automatic gives each worker 150 to 420 MB, by how much memory the computer has. Less makes a run slower; the results are the same. A change counts from the next start.
+
+A run shows its workers, why there are that many, and every change with its time. An Auto run can switch between the two while it goes on.`,
+        },
+        {
             id: 'data-check',
             title: 'Data check',
             md: `Before the run, each index's data is checked: days available, date range, how complete it is, and **flat bars** (candles where the price did not move — a sign of bad data). Indexes with poor data are **excluded from the count** rather than silently judged on bad prices.

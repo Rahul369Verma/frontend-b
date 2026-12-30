@@ -73,6 +73,8 @@ Margin is shown **Exact** when the broker supplied it, or **Est.** (estimated) w
             title: 'Limits (portfolio risk controls)',
             md: `Account-wide limits the engines check **before** opening a new position: for example the most short-volatility exposure, premium at risk, or a refusal to enter during a violent market. A helper can **suggest** values at about twice the current book's reading.
 
+Each limit says whether it is the **default** or **set by you**, with **back to** its default next to one you set. A limit you save applies from the next check and **stays in force after a restart**. Emptying a box switches that limit **off**.
+
 > **Note:** These are runaway guards — necessary, never sufficient. They stop the book from becoming extreme; they do not make a strategy good.`,
         },
     ],

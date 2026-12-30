@@ -7,6 +7,7 @@ import useRemWidth from '../../hooks/useRemWidth';
 import useCollapse from '../../hooks/useCollapse.js';
 import useLocalStorage from '../../hooks/useLocalStorage';
 import DocLink from '../DocLink.jsx';
+import WholeNumberInput from '../WholeNumberInput.jsx';
 
 /**
  * Deploy tab → Saved strategies.
@@ -404,7 +405,7 @@ export default function SavedStrategiesPanel({
                         <label className="flex items-center gap-1.5 text-2xs text-fg-4"
                             title="Lots for the next deployment. At most what one order can carry (the exchange freeze limit, e.g. 27 on NIFTY); more is refused with the reason. Change a running one with 📦 lots on its card.">
                             Deploy lots
-                            <input type="number" min={1} max={100} value={deployLots} onChange={e => onDeployLots(Math.min(100, Math.max(1, Math.floor(Number(e.target.value)) || 1)))}
+                            <WholeNumberInput max={100} value={deployLots} onChange={onDeployLots}
                                 className="w-16 h-8 bg-slate-800 border border-line rounded-md px-2 text-xs text-fg-2" />
                         </label>
                     </div>

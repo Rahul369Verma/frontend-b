@@ -618,6 +618,9 @@ export default function StrategyScorecard({ sc, params, nonce, templates = [], s
                         The trading engine is not running on this server, so the deployments are listed from the database: settings and totals as last saved, no live marks.
                     </p>
                 )}
+                {data?.capped > 0 && (
+                    <p role="note" className="mb-2 text-2xs text-warning">Only the newest {Number(data.capped).toLocaleString('en-IN')} round-trips of this window are read. Pick a shorter window to see older ones.</p>
+                )}
                 {err ? <div className="text-xs text-danger">Scorecard failed: {err}</div>
                     : !data ? <div className="text-xs text-fg-5">Loading…</div>
                     : !allRows.length ? <div className="text-xs text-fg-5">No deployments in this filter.</div>

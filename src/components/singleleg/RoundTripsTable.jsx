@@ -23,6 +23,7 @@ import { inr, istDateTime, istTime, premium } from '../viz/tokens.js';
 import useRemWidth from '../../hooks/useRemWidth.js';
 import SingleTradeJourney from './SingleTradeJourney.jsx';
 import { holdText, kindChip, gateChip, pnlCell, flagTone, shortIndex, shortContract } from './singleLegFormat.js';
+import { strategyLabel } from './legstop/legStopFormat.js';
 
 const BTN = 'px-2 py-0.5 rounded border border-line bg-slate-800 text-3xs text-fg-3 hover:text-fg disabled:opacity-40';
 const INPUT = 'h-8 bg-slate-800 border border-line rounded-md px-2 text-xs text-fg-2 placeholder:text-fg-5';
@@ -134,7 +135,7 @@ export default function RoundTripsTable({ filters = {}, history = false, depLabe
         </th>
     );
     const who = (r) => {
-        const s = r.view?.strategy || '—';
+        const s = strategyLabel(r.view?.strategy) || '—';
         return r.deploymentId ? depLabel(String(r.deploymentId), s) : s;
     };
 

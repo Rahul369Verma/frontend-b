@@ -2,6 +2,9 @@ import React, { useState, useEffect, useCallback } from 'react';
 import useStableCallback from '../hooks/useStableCallback.js';
 import keepIfSame from '../utils/keepIfSame.js';
 import DeploymentsPanel from '../components/DeploymentsPanel';
+import LegStopBuysPanel from '../components/singleleg/legstop/LegStopBuysPanel.jsx';
+import LegStopPosition, { LegStopName } from '../components/singleleg/legstop/LegStopPosition.jsx';
+import { LEG_STOP_BADGE, openTotals, strategyLabel } from '../components/singleleg/legstop/legStopFormat.js';
 import DirectionConfidencePanel from '../components/risk/DirectionConfidencePanel';
 import SellersVsBuyersPanel from '../components/market/SellersVsBuyersPanel';
 import AttentionStrip from '../components/notify/AttentionStrip.jsx';
@@ -12,7 +15,7 @@ import { StatRow, StatTile, PageHeader, Chip, ModeChip, Spinner, Panel } from '.
 import useCollapse from '../hooks/useCollapse.js';
 import DocLink from '../components/DocLink.jsx';
 import { Play, Square, Activity, DollarSign, TrendingUp, AlertTriangle, Shield, ShoppingCart, List, Database, ChevronDown, ChevronRight, LayoutDashboard } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { io } from 'socket.io-client';
 import { socketOptions } from '../utils/scope.js';
@@ -21,7 +24,7 @@ import { API_ORIGIN, API_URL } from '../config/api.js';
 import { useEscapeKey } from '../hooks/useEscapeKey.js';
 import { useConfirm } from '../components/confirmContext.js';
 import { toast } from '../components/toastStore.js';
-import { pnlTone } from '../components/viz/tokens.js';
+import { inr, istTime, premium, pnlTone } from '../components/viz/tokens.js';
 
 // API Base URL
 
@@ -84,21 +87,21 @@ const ActivityRows = React.memo(function ActivityRows({ events, onFilterTrade, o
             pnlOrConf = ev.ai_confidence != null ? `AI ${Math.round(ev.ai_confidence)}%` : '—';
             detail = (
                 <span className="text-fg-4 text-xs">
-                    @ ₹{ev.price?.toFixed?.(2) ?? ev.price} · qty {ev.quantity ?? '?'} · {ev.reason || '—'}
+                    @ {ev.price == null ? 'no price' : premium(ev.price)} · qty {ev.quantity ?? '?'} · {ev.reason || '—'}
                 </span>
             );
         } else if (ev.type === 'TRADE_EXIT') {
             typeBadge = <span className="px-1.5 py-0.5 rounded bg-blue-800/40 text-blue-200">💰 EXIT</span>;
-            const pnl = ev.pnl || 0;
+            const pnl = ev.pnl ?? null;   // null: the exit's result is not known, which is not ₹0
             rowTone = pnl > 0 ? 'hover:bg-emerald-950/30' : (pnl < 0 ? 'hover:bg-rose-950/30' : '');
             pnlOrConf = (
                 <span className={`font-mono font-bold ${pnl > 0 ? 'text-success' : pnl < 0 ? 'text-danger' : 'text-fg-3'}`}>
-                    {pnl > 0 ? '+' : ''}₹{Math.round(pnl).toLocaleString()}
+                    {pnl == null ? 'not known' : inr(pnl, { sign: true, dp: 0 })}
                 </span>
             );
             detail = (
                 <span className="text-fg-4 text-xs">
-                    {ev.entryPrice?.toFixed?.(2)} → {ev.exitPrice?.toFixed?.(2)} · {ev.reason || '—'}
+                    {ev.entryPrice == null ? '—' : premium(ev.entryPrice)} → {ev.exitPrice == null ? '—' : premium(ev.exitPrice)} · {ev.reason || '—'}
                 </span>
             );
         } else if (ev.type === 'AI_CONFIRM') {
@@ -174,7 +177,7 @@ const ActivityRows = React.memo(function ActivityRows({ events, onFilterTrade, o
                     )}
                 </td>
                 <td className="p-2 text-xs truncate max-w-[11.25rem]" title={ev.symbol || ''}>{ev.symbol || '—'}</td>
-                <td className="p-2 text-xs text-fg-4 truncate max-w-[8.75rem]" title={ev.strategyName || ''}>{ev.strategyName || '—'}</td>
+                <td className="p-2 text-xs text-fg-4 truncate max-w-[8.75rem]" title={ev.strategyName || ''}>{strategyLabel(ev.strategyName) || '—'}</td>
                 <td className="p-2 text-xs">{ev.side || '—'}</td>
                 <td className="p-2 text-right text-xs">{pnlOrConf}</td>
                 <td className="p-2">{detail}</td>
@@ -193,11 +196,16 @@ const ActivityRows = React.memo(function ActivityRows({ events, onFilterTrade, o
 
 export default function Dashboard() {
   const confirm = useConfirm();
-  const [status, setStatus] = useState({ is_running: false, mode: 'paper' });
+  const [status, setStatus] = useState(null);      // null: the server has not said it (yet, or not to this user)
   const [marketData, setMarketData] = useState(null);
-  const [pnl, setPnl] = useState({ daily_pnl: 0, trades_count: 0 });
+  const [pnl, setPnl] = useState(null);
+  // Whether what is on screen is live: the first read's failure, and since when the live connection is down.
+  const [loaded, setLoaded] = useState(false);
+  const [loadErr, setLoadErr] = useState(null);
+  const [downSince, setDownSince] = useState(null);
   const [positions, setPositions] = useState([]);
   const [optionChain, setOptionChain] = useState([]);
+  const [chainWait, setChainWait] = useState(null);   // why an opened chain is still empty, in the server's words
   // Per-symbol signal-check timeline (from /api/engine/dashboard).
   // Shape: { [symbol]: { current: {action, type, reason, ts, strategyName},
   //                       history: [...last 20 entries] } }
@@ -215,6 +223,7 @@ export default function Dashboard() {
   // Polled every 8s when the section is expanded; paused when collapsed to save bandwidth.
   const [activityEvents, setActivityEvents] = useState([]);
   const [activityLoading, setActivityLoading] = useState(false);
+  const [activityErr, setActivityErr] = useState(null);
   const [activityFilters, setActivityFilters] = useState({
     types: ['TRADE_ENTRY', 'TRADE_EXIT', 'AI_CONFIRM', 'AI_REJECT', 'AI_ERROR', 'ENTRY_SKIPPED', 'ENGINE_ERROR'],
     symbol: '',
@@ -248,20 +257,26 @@ export default function Dashboard() {
   // Signal Simulator state
   const [simModal, setSimModal] = useState({ isOpen: false, symbol: null, type: 'CE', loading: false, result: null, error: null });
 
-  const openSimulator = (symbol) => setSimModal({ isOpen: true, symbol, type: 'CE', loading: false, result: null, error: null });
-  const closeSimulator = () => setSimModal(s => ({ ...s, isOpen: false }));
+  // Each opening / question has its number: an answer that comes after the window moved on is dropped, so a slow CE preview
+  // can never replace the PE order the user is looking at.
+  const askNo = React.useRef({ preview: 0, sim: 0 });
+  const [placing, setPlacing] = useState(false);
+
+  const openSimulator = (symbol) => { askNo.current.sim++; setSimModal({ isOpen: true, symbol, type: 'CE', loading: false, result: null, error: null }); };
+  const closeSimulator = () => { askNo.current.sim++; setSimModal(s => ({ ...s, isOpen: false, loading: false })); };
   // Both inline modals close on Escape; `enabled` is the open state so the
   // listener is only attached while a modal is actually up.
   useEscapeKey(closeSimulator, simModal.isOpen);
   useEscapeKey(() => setActivityDetail(null), Boolean(activityDetail));
 
   const runSimulation = async () => {
+    const mine = ++askNo.current.sim;
     setSimModal(s => ({ ...s, loading: true, result: null, error: null }));
     try {
       const res = await axios.post(`${API_URL}/engine/test-signal`, { symbol: simModal.symbol, type: simModal.type });
-      setSimModal(s => ({ ...s, loading: false, result: res.data }));
+      if (mine === askNo.current.sim) setSimModal(s => ({ ...s, loading: false, result: res.data }));
     } catch (err) {
-      setSimModal(s => ({ ...s, loading: false, error: err.response?.data?.error || err.message }));
+      if (mine === askNo.current.sim) setSimModal(s => ({ ...s, loading: false, error: err.response?.data?.error || err.message }));
     }
   };
 
@@ -294,19 +309,22 @@ export default function Dashboard() {
       const data = response.data;
 
       if (data) {
-          setStatus(data.status || { is_running: false });
+          setStatus(data.status || null);
           setMarketData(data.marketData || null);
-          setPnl(data.pnl || { daily_pnl: 0, trades_count: 0 });
+          setPnl(data.pnl || null);
           setPositions(data.positions || []);
           setOptionChain(data.optionChain || []);
+          setChainWait(data.optionChainWait || null);
           setSignalStatus(data.signalStatus || {});
           // New Config Data
           setGlobalConfig(data.config?.globalSettings || {});
           setSymbolConfig(data.config?.symbolConfigs || {});
           setActiveConfig(data.config?.activeParams || {});
+          setLoaded(true); setLoadErr(null);
       }
     } catch (err) {
       console.error("Failed to fetch dashboard data", err);
+      setLoadErr(err.response?.data?.error || err.message);
     }
   };
 
@@ -333,6 +351,7 @@ export default function Dashboard() {
   // Socket Ref
   const socketRef = React.useRef(null);
   const [showChain, setShowChain] = useState(false);
+  const chainOpen = React.useRef(false);   // the socket's own handlers need it: a new connection must ask for the chain again
 
   useEffect(() => {
     // Initial Fetch
@@ -345,9 +364,16 @@ export default function Dashboard() {
     const socket = io(API_ORIGIN, socketOptions());   // the cookie + an admin's Mine/Everyone (utils/scope.js)
     socketRef.current = socket;
 
+    let wasDown = false;
     socket.on('connect', () => {
         console.log("✅ Connected to WebSocket");
+        setDownSince(null);
+        if (chainOpen.current) socket.emit('request_option_chain');   // the server forgets a connection's requests with it
+        if (wasDown) fetchData();                                     // what happened while it was away
+        wasDown = false;
     });
+    const down = () => { wasDown = true; setDownSince(prev => prev || Date.now()); };
+    socket.on('connect_error', down);
 
     socket.on('dashboard_update', (data) => {
         // console.log("🔄 Received Dashboard Update via Socket");
@@ -360,11 +386,13 @@ export default function Dashboard() {
         if (data && Array.isArray(data.positions)) {
             // keepIfSame: a snapshot every 2 s whose content usually did not change must
             // not re-render the page (it rebuilt every panel, every 2 s, all day).
-            setStatus(prev => keepIfSame(prev, data.status || { is_running: false }));
+            setLoaded(true); setLoadErr(null);
+            setStatus(prev => keepIfSame(prev, data.status || null));
             setMarketData(prev => keepIfSame(prev, data.marketData || null));
-            setPnl(prev => keepIfSame(prev, data.pnl || { daily_pnl: 0, trades_count: 0 }));
+            setPnl(prev => keepIfSame(prev, data.pnl || null));
             setPositions(prev => keepIfSame(prev, data.positions || []));
             setOptionChain(prev => keepIfSame(prev, data.optionChain || []));
+            setChainWait(data.optionChainWait || null);
             setSignalStatus(prev => keepIfSame(prev, data.signalStatus || {}));
             
             setGlobalConfig(prev => keepIfSame(prev, data.config?.globalSettings || {}));
@@ -417,6 +445,7 @@ export default function Dashboard() {
 
     socket.on('disconnect', () => {
         console.log("❌ Disconnected from WebSocket");
+        down();
     });
 
     return () => {
@@ -466,9 +495,9 @@ export default function Dashboard() {
         if (activityFilters.strategy) params.strategy = activityFilters.strategy;
         if (activityFilters.tradeId)  params.trade_id = activityFilters.tradeId.trim();
         const res = await axios.get(`${API_URL}/live-activity`, { params });
-        if (!cancelled) setActivityEvents(prev => keepIfSame(prev, res.data?.events || []));
+        if (!cancelled) { setActivityEvents(prev => keepIfSame(prev, res.data?.events || [])); setActivityErr(null); }
       } catch (err) {
-        if (!cancelled) console.warn('[Activity] fetch failed:', err.message);
+        if (!cancelled) setActivityErr(err.response?.data?.error || err.message);
       } finally {
         if (!cancelled && first) setActivityLoading(false);
         first = false;
@@ -483,12 +512,12 @@ export default function Dashboard() {
   const toggleOptionChain = () => {
       if (showChain) {
           // Stop
-          setShowChain(false);
+          setShowChain(false); chainOpen.current = false;
           setOptionChain([]); // Clear local
           socketRef.current?.emit('stop_option_chain');
       } else {
           // Start
-          setShowChain(true);
+          setShowChain(true); chainOpen.current = true;
           socketRef.current?.emit('request_option_chain');
       }
   };
@@ -500,6 +529,7 @@ export default function Dashboard() {
   // control comes back, it needs its own loading state.
 
   const openTradeModal = async (type, symbol) => {
+      const mine = ++askNo.current.preview;
       // 1. Open Modal with Loading State
       setPreviewModal({
           isOpen: true,
@@ -511,6 +541,7 @@ export default function Dashboard() {
       try {
           // 2. Fetch Preview Data from Backend
           const res = await axios.post(`${API_URL}/engine/preview-trade`, { type, symbol });
+          if (mine !== askNo.current.preview) return;   // closed, or another one was opened meanwhile
           const preview = res.data;
           
           setPreviewModal(prev => ({
@@ -527,15 +558,25 @@ export default function Dashboard() {
               }
           }));
       } catch (err) {
-          toast.error("Failed to Get Trade Preview: " + err.message);
+          if (mine !== askNo.current.preview) return;
+          toast.error("Failed to Get Trade Preview: " + (err.response?.data?.error || err.message));
           setPreviewModal(prev => ({ ...prev, isOpen: false }));
       }
   };
 
+  const closeTradeModal = () => { askNo.current.preview++; setPreviewModal(prev => ({ ...prev, isOpen: false })); };
+
   const executeTradeFromModal = async () => {
        const { params, data } = previewModal;
-       if (!await confirm("Confirm Execution?")) return;
+       const as = params.forcePaper || engineMode === 'PAPER' ? 'PAPER' : engineMode || 'unknown';
+       if (placing || !await confirm({
+           title: as === 'PAPER' ? 'Place this PAPER trade?' : 'Place this order?', danger: as !== 'PAPER',
+           body: `Buy ${params.quantity} of ${data.optionSymbol} at ${premium(params.price)}, stop ${params.sl} points, target ${params.tp} points.\n\n`
+               + (as === 'PAPER' ? 'It is simulated. No order is sent.' : as === 'LIVE' ? 'This is a REAL order at the broker.' : 'The engine\'s mode could not be read, so this may be a REAL order.'),
+           confirmLabel: as === 'PAPER' ? 'Place paper trade' : 'Place order',
+       })) return;
        
+       setPlacing(true);   // one click, one order: the button waits for the broker's answer
        try {
            // Pass explicit params from Modal Inputs
            const payload = {
@@ -549,12 +590,14 @@ export default function Dashboard() {
                mode: params.forcePaper ? 'PAPER' : undefined // Override Mode
            };
 
-           await axios.post(`${API_URL}/engine/manual-trade`, payload);
-           toast.success("✅ Trade Executed Successfully!");
-           setPreviewModal(prev => ({ ...prev, isOpen: false })); // Close
+           const res = await axios.post(`${API_URL}/engine/manual-trade`, payload);
+           toast.success(res.data?.message || "✅ Trade placed");   // names the mode it ran in, and whether it is filled yet
+           closeTradeModal();
            fetchData(); // Refresh Dashboard
        } catch (err) {
-           toast.error("❌ Execution Failed: " + err.message);
+           toast.error("❌ Not placed: " + (err.response?.data?.error || err.message));
+       } finally {
+           setPlacing(false);
        }
   };
 
@@ -581,22 +624,24 @@ export default function Dashboard() {
       // deploymentId, falling back to the (unique) option contract symbol.
       // We also send deploymentId to the server so it closes the exact
       // position the user clicked instead of the newest on that underlying.
-      const key = pos.deploymentId || pos.symbol;
+      // A leg-stop buy strategy can hold a call AND a put: its `slot` names the one option.
+      const key = pos.slot || pos.deploymentId || pos.symbol;
       const pnlStr = pos.pnl != null
-          ? ` (P&L ${pos.pnl >= 0 ? '+' : ''}₹${Math.round(pos.pnl).toLocaleString()})`
+          ? ` (P&L ${inr(pos.pnl, { sign: true, dp: 0 })})`
           : '';
-      if (!await confirm({ title: 'Close position', body: `Close ${pos.symbol}${pnlStr}?\n\nThis fires a market exit via the broker.`, danger: true, confirmLabel: 'Close position' })) return;
+      const how = pos.mode === 'LIVE' ? 'This fires a market exit via the broker.' : 'This is a PAPER trade: it is closed at the market price. No order is sent.';
+      if (!await confirm({ title: 'Close position', body: `Close ${pos.symbol}${pnlStr}?\n\n${how}`, danger: true, confirmLabel: 'Close position' })) return;
       setClosingSymbols(s => ({ ...s, [key]: true }));
       try {
           const res = await axios.post(`${API_URL}/engine/close-position`, {
-              deploymentId: pos.deploymentId || null,
+              deploymentId: pos.slot || pos.deploymentId || null,
               spotSymbol: pos.spotSymbol,
           });
           if (res.data?.success) {
               console.log(`✅ Closed ${pos.symbol}`, res.data);
               // Optimistically drop from local state — the next dashboard_update
               // will reflect the authoritative server state in <2s anyway.
-              setPositions(prev => prev.filter(p => (p.deploymentId || p.symbol) !== key));
+              setPositions(prev => prev.filter(p => (p.slot || p.deploymentId || p.symbol) !== key));
           } else {
               toast.error(`❌ Close failed: ${res.data?.message || 'Unknown error'}`);
           }
@@ -614,7 +659,7 @@ export default function Dashboard() {
   const handleForceCloseOrphan = async (pos) => {
       if (!pos?.trade_id) { toast.error('No trade_id on this position — cannot force-close.'); return; }
       const pnlStr = pos.pnl != null
-          ? ` (P&L ${pos.pnl >= 0 ? '+' : ''}₹${Math.round(pos.pnl).toLocaleString()})`
+          ? ` (P&L ${inr(pos.pnl, { sign: true, dp: 0 })})`
           : '';
       if (!await confirm(
           `Force-close orphan ${pos.symbol}${pnlStr}?\n\n` +
@@ -643,6 +688,10 @@ export default function Dashboard() {
   const stableOpenSimulator = useStableCallback(openSimulator);
   const stableOpenTradeModal = useStableCallback(openTradeModal);
 
+  // what a manual order runs as; null: the server has not said it, and then nothing here may promise a simulation
+  const engineMode = !status?.mode ? null : String(status.mode).toUpperCase() === 'LIVE' ? 'LIVE' : 'PAPER';
+  const ramShare = status?.system_metrics?.ram_total > 0 ? status.system_metrics.ram_used / status.system_metrics.ram_total : 0;
+
   return (
     <div className="p-6 space-y-6">
       {/* Header — one PageHeader for every page; the mode and the broker
@@ -653,30 +702,28 @@ export default function Dashboard() {
         title="Live Dashboard"
         badges={(
           <>
-            <ModeChip mode={(status.mode === 'LIVE' || status.mode === 'live') ? 'LIVE' : 'PAPER'} />
-            <Chip tone={status.fyers_connected ? 'good' : 'critical'} title="Broker session">
+            {engineMode && <ModeChip mode={engineMode} />}
+            {status && <Chip tone={status.fyers_connected ? 'good' : 'critical'} title="Broker session">
               {status.fyers_connected ? 'Fyers connected' : 'Fyers disconnected'}
-            </Chip>
+            </Chip>}
+            {downSince && <Chip tone="critical" title="Reconnecting on its own">Not live since {istTime(downSince)}</Chip>}
           </>
         )}
-        subtitle={status.active_strategy}
+        subtitle={status?.active_strategy}
         actions={(
           <>
 {/* Resource Monitor Widget */}
-          {status.system_metrics && (
+          {status?.system_metrics && (
               <div className="mt-2 flex items-center gap-4 text-xs font-mono bg-slate-800/50 p-2 rounded border border-line w-fit">
                   <div className="flex items-center gap-2">
                        <span className="text-fg-4">RAM:</span>
                        <div className="w-24 h-2 bg-slate-700 rounded-full overflow-hidden">
-                           <div 
-                                className={`h-full transition-all duration-500 ${
-                                    status.system_metrics.ram_used > 400 ? 'bg-red-500' : 
-                                    status.system_metrics.ram_used > 300 ? 'bg-yellow-500' : 'bg-green-500'
-                                }`} 
-                                style={{ width: `${Math.min(100, (status.system_metrics.ram_used / status.system_metrics.ram_total) * 100)}%` }}
+                           <div
+                                className={`h-full transition-all duration-500 ${ramShare > 0.85 ? 'bg-red-500' : ramShare > 0.7 ? 'bg-yellow-500' : 'bg-green-500'}`}
+                                style={{ width: `${Math.min(100, ramShare * 100)}%` }}
                            />
                        </div>
-                       <span className={`${status.system_metrics.ram_used > 300 ? 'text-warning' : 'text-fg-3'}`}>
+                       <span className={ramShare > 0.7 ? 'text-warning' : 'text-fg-3'} title={`of ${status.system_metrics.ram_total} MB this server may use`}>
                            {status.system_metrics.ram_used}MB
                         </span>
                   </div>
@@ -690,6 +737,17 @@ export default function Dashboard() {
           </>
         )}
       />
+
+      {/* Old or missing numbers must say so: a trader reads this page as "now" */}
+      {(loadErr || downSince) && (
+          <div role="alert" className="rounded-xl border border-danger/40 bg-danger/10 p-3 text-sm text-danger flex flex-wrap items-center gap-2">
+              <AlertTriangle className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+              {loadErr
+                  ? <span>The dashboard could not be read: {loadErr}.{loaded ? ' What you see is from before.' : ' Nothing below is known yet.'}</span>
+                  : <span>The live connection was lost at {istTime(downSince)}. Prices, P&amp;L and positions below are from then. It reconnects on its own; open positions are managed on the server.</span>}
+              <button type="button" onClick={fetchData} className="underline">Read again</button>
+          </div>
+      )}
 
       {/* What needs you right now (notifications) — nothing when all is clear */}
       <AttentionStrip />
@@ -712,7 +770,7 @@ export default function Dashboard() {
                           <>{sessionHealth.total_missing} missing</>
                       )}
                       {' '}across active strategies. These will fail at AI confirmation with auth errors.
-                      Open the Backtest page → re-paste the cookies → click Deploy to refresh.
+                      Paste fresh cookies once in <Link to="/settings?tab=cookies" className="underline">Settings → AI Web Cookies</Link>: every strategy reads them from there.
                   </p>
                   <div className="flex flex-wrap gap-1.5 mt-2">
                       {Object.values(sessionHealth.results || {}).flatMap(s => {
@@ -787,6 +845,10 @@ export default function Dashboard() {
               globalConfig={globalConfig}
           />
 
+          {/* Leg-stop buys — strategies that take their signals from a multi-leg one: the list, the comparison and the
+              LIVE switch of each. Apart from the deployments above, which read candles. */}
+          <LegStopBuysPanel />
+
           {/* Direction confidence (CE vs PE) — pure-maths side confidence + the gate's shadow scorecard. */}
           <DirectionConfidencePanel />
 
@@ -801,26 +863,26 @@ export default function Dashboard() {
           icon={TrendingUp}
           storageKey="dash:marketData"
           defaultOpen={true}
-          summary={marketData?.ltp ? `₹${marketData.ltp.toFixed(2)} · ${marketData?.trend || 'NEUTRAL'}` : null}
+          summary={marketData?.ltp > 0 ? `${premium(marketData.ltp)} · ${marketData?.trend || 'no trend read yet'}` : null}
       >
         <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
             <div className="p-4 bg-slate-800 rounded-lg">
                 <p className="text-fg-4 text-sm">Spot Price</p>
-                <p className="text-xl font-bold text-fg">₹{marketData?.ltp?.toFixed(2) || "0.00"}</p>
+                <p className="text-xl font-bold text-fg">{marketData?.ltp > 0 ? premium(marketData.ltp) : '—'}</p>
             </div>
             <div className="p-4 bg-slate-800 rounded-lg">
                 <p className="text-fg-4 text-sm">5m EMA Short</p>
-                <p className="text-xl font-bold text-blue-400">₹{marketData?.ema_short?.toFixed(2) || "0.00"}</p>
+                <p className="text-xl font-bold text-blue-400">{marketData?.ema_short > 0 ? premium(marketData.ema_short) : '—'}</p>
             </div>
             <div className="p-4 bg-slate-800 rounded-lg">
                 <p className="text-fg-4 text-sm">5m EMA Long</p>
-                <p className="text-xl font-bold text-purple-400">₹{marketData?.ema_long?.toFixed(2) || "0.00"}</p>
+                <p className="text-xl font-bold text-purple-400">{marketData?.ema_long > 0 ? premium(marketData.ema_long) : '—'}</p>
             </div>
             <div className="p-4 bg-slate-800 rounded-lg">
                 <p className="text-fg-4 text-sm">5m Trend</p>
                 <div className="flex items-baseline gap-2">
-                    <p className={`text-xl font-bold ${marketData?.trend === 'BULLISH' ? 'text-success' : 'text-danger'}`}>
-                        {marketData?.trend || "NEUTRAL"}
+                    <p className={`text-xl font-bold ${marketData?.trend === 'BULLISH' ? 'text-success' : marketData?.trend === 'BEARISH' ? 'text-danger' : 'text-fg-3'}`}>
+                        {marketData?.trend || '—'}
                     </p>
                     {(() => {
                         const spread = Number.isFinite(marketData?.ema_short) && Number.isFinite(marketData?.ema_long)
@@ -862,15 +924,17 @@ export default function Dashboard() {
           dominates because that's the number you actually trade against. */}
       <div className="bg-surface rounded-xl border border-line p-3 flex flex-wrap items-stretch divide-x divide-line">
           {(() => {
+              const known = pnl != null;
               const realized = pnl?.daily_pnl ?? 0;
               const unrealized = pnl?.unrealized_pnl ?? 0;
               const combined = pnl?.combined_pnl ?? (realized + unrealized);
+              const none = loaded ? 'shown to the account’s owner only' : 'not read yet';
               const maxLoss = status?.max_daily_loss || globalConfig?.max_daily_loss || 10000;
               const lossPctUsed = maxLoss > 0 ? Math.max(0, Math.min(100, (-Math.min(0, combined) / maxLoss) * 100)) : 0;
               const tradesToday = pnl?.trades_count ?? 0;
               const maxTrades = tradesCap(status?.strategy_params?.max_trades_per_day);
               const openPositions = pnl?.open_positions ?? positions.length ?? 0;
-              const fmt = n => `${n >= 0 ? '+' : ''}₹${Math.round(n).toLocaleString()}`;
+              const fmt = n => (known ? inr(n, { sign: true, dp: 0 }) : '—');
               const colorFor = n => n > 0 ? 'text-success' : n < 0 ? 'text-danger' : 'text-fg-3';
               return (
                   <>
@@ -883,17 +947,24 @@ export default function Dashboard() {
                               {fmt(combined)}
                           </div>
                           <div className="text-3xs text-fg-5 mt-0.5">
-                              <span className={colorFor(realized)}>Realized {fmt(realized)}</span>
-                              <span className="mx-1.5 text-fg-5">·</span>
-                              <span className={colorFor(unrealized)}>Open {fmt(unrealized)}</span>
+                              {known ? <>
+                                  <span className={colorFor(realized)}>Realized {fmt(realized)}</span>
+                                  <span className="mx-1.5 text-fg-5">·</span>
+                                  <span className={colorFor(unrealized)}>Open {fmt(unrealized)}</span>
+                              </> : none}
                           </div>
+                          {pnl?.leg_stop_paper?.open > 0 && (
+                              <div className="text-3xs text-fg-5" title="PAPER leg-stop buys are a test: they count toward no limit and no total of the account">
+                                  {pnl.leg_stop_paper.open} PAPER leg-stop buy{pnl.leg_stop_paper.open === 1 ? '' : 's'} open, {fmt(pnl.leg_stop_paper.unrealized || 0)}: not in this total
+                              </div>
+                          )}
                       </div>
                       <div className="flex-1 min-w-35 px-4 py-2 flex flex-col justify-center">
                           <div className="text-3xs uppercase tracking-wider text-fg-5 font-bold flex items-center gap-1.5">
                               <Activity className="w-3 h-3" /> Trades Today
                           </div>
                           <div className="text-2xl font-bold font-mono text-blue-300">
-                              {tradesToday}<span className="text-base text-fg-5 font-normal">{maxTrades ? ` / ${maxTrades}` : ' · no cap'}</span>
+                              {known ? tradesToday : '—'}<span className="text-base text-fg-5 font-normal">{!known ? '' : maxTrades ? ` / ${maxTrades}` : ' · no cap'}</span>
                           </div>
                           <div className="text-3xs text-fg-5 mt-0.5">
                               {openPositions > 0 ? `${openPositions} open now` : 'No open positions'}
@@ -904,7 +975,7 @@ export default function Dashboard() {
                               <AlertTriangle className="w-3 h-3" /> Daily Loss Used
                           </div>
                           <div className={`text-2xl font-bold font-mono ${lossPctUsed > 80 ? 'text-danger' : lossPctUsed > 50 ? 'text-warning' : 'text-fg-3'}`}>
-                              {lossPctUsed.toFixed(0)}<span className="text-base text-fg-5 font-normal">%</span>
+                              {known ? lossPctUsed.toFixed(0) : '—'}<span className="text-base text-fg-5 font-normal">{known ? '%' : ''}</span>
                           </div>
                           <div className="w-full h-1 bg-slate-800 rounded-full mt-1 overflow-hidden">
                               <div
@@ -913,7 +984,7 @@ export default function Dashboard() {
                               />
                           </div>
                           <div className="text-3xs text-fg-5 mt-0.5">
-                              of ₹{maxLoss.toLocaleString()} cap
+                              {known ? `of ${inr(maxLoss, { dp: 0 })} cap` : none}
                           </div>
                       </div>
                       <div className="flex-1 min-w-40 px-4 py-2 flex flex-col justify-center">
@@ -921,10 +992,10 @@ export default function Dashboard() {
                               <Shield className="w-3 h-3" /> Engine Status
                           </div>
                           <div className={`text-2xl font-bold ${status?.is_running ? 'text-success' : 'text-fg-5'}`}>
-                              {status?.is_running ? 'RUNNING' : 'STOPPED'}
+                              {!status ? '—' : status.is_running ? 'RUNNING' : 'STOPPED'}
                           </div>
-                          <div className="text-3xs text-fg-5 mt-0.5 truncate" title={status?.active_strategy || 'No strategies'}>
-                              {status?.active_strategy || 'No strategies'}
+                          <div className="text-3xs text-fg-5 mt-0.5 truncate" title={status?.active_strategy || undefined}>
+                              {status ? (status.active_strategy || 'No active strategies') : none}
                           </div>
                       </div>
                   </>
@@ -1006,17 +1077,25 @@ export default function Dashboard() {
         <CollapsibleCard icon={ShoppingCart} docs="dashboard#live-positions" storageKey="dash:positionsOpen"
           title={<>Live Positions{positions.length > 0 && <span className="ml-2 text-xs font-normal text-fg-5">{positions.length} open</span>}</>}
           right={positions.length > 0 && (() => {
-                  const totalPnl = positions.reduce((s, p) => s + (p.pnl || 0), 0);
+                  const { total: totalPnl, paper, n } = openTotals(positions);
                   return (
-                      <span className={`text-sm font-mono font-bold ${totalPnl > 0 ? 'text-success' : totalPnl < 0 ? 'text-danger' : 'text-fg-4'}`}>
-                          {totalPnl >= 0 ? '+' : ''}₹{Math.round(totalPnl).toLocaleString()} total
+                      <span className="inline-flex flex-wrap items-baseline justify-end gap-x-2">
+                          {n > 0 && <span className="text-2xs text-fg-5" title="PAPER leg-stop buys are a test: they are in no total of the account">{n} PAPER leg-stop buy{n === 1 ? '' : 's'} {inr(paper, { sign: true, dp: 0 })} apart</span>}
+                          {n < positions.length && (
+                              <span className={`text-sm font-mono font-bold ${totalPnl > 0 ? 'text-success' : totalPnl < 0 ? 'text-danger' : 'text-fg-4'}`}>
+                                  {inr(totalPnl, { sign: true, dp: 0 })} total
+                              </span>
+                          )}
                       </span>
                   );
               })()}>
           {positions.length > 0 ? (
               <div className="space-y-3">
                   {positions.map((pos, i) => {
-                      const isLong   = pos.type === 'CE' || pos.type === 'LONG' || pos.side === 1;
+                      // `type` is the view (CE up, PE down); `side` -1 means the option was SOLD, and then it is the other one
+                      const isUp     = pos.type ? ['CE', 'LONG', 'BUY'].includes(pos.type) : /CE$/.test(pos.symbol || '');
+                      const sold     = pos.side === -1;
+                      const held     = pos.optType || (/(CE|PE)$/.exec(pos.symbol || '') || [])[1] || pos.type || (isUp ? 'CE' : 'PE');
                       const pnl      = pos.pnl || 0;
                       const pnlPct   = pos.pnl_pct || 0;
                       const ltp      = pos.ltp || pos.entryPrice || 0;
@@ -1047,7 +1126,8 @@ export default function Dashboard() {
                           ai_spot_exits: { txt: '🎯 AI Spot Exits', cls: 'bg-cyan-800/40 text-cyan-200', desc: 'Engine watches index live; broker SL is wider safety net' },
                           ai_levels:     { txt: '🤖 AI Levels',     cls: 'bg-violet-800/40 text-violet-200', desc: 'Broker SL/TP placed at AI\'s spot levels via delta conversion' },
                           strategy:      { txt: '📐 Strategy',       cls: 'bg-slate-700/60 text-fg-3', desc: 'Strategy SL/TP — no AI override applied' },
-                      }[followMode] || { txt: followMode, cls: 'bg-slate-700/60 text-fg-3' };
+                          leg_stop:      LEG_STOP_BADGE,
+                      }[pos.leg_stop ? 'leg_stop' : followMode] || { txt: followMode, cls: 'bg-slate-700/60 text-fg-3' };
 
                       // A take-profit further away than several times the option's
                       // own premium is not a target, it is a corrupted level (seen
@@ -1060,15 +1140,15 @@ export default function Dashboard() {
                           && Math.abs(brokerTp - pos.entryPrice) > pos.entryPrice * 5;
 
                       // Progress bar — current option LTP between broker SL and broker TP
-                      const totalRange = Math.abs(brokerTp - brokerSl) || 1;
-                      const fromSl     = Math.abs(ltp - brokerSl);
-                      const progressPct = Math.max(0, Math.min(100, (fromSl / totalRange) * 100));
+                      // (needs both ends; signed, so a sold option runs from its stop above to its target below, and a
+                      // price past the stop is 0, not half way to the target)
+                      const span = hasSl && hasTp && brokerTp !== brokerSl ? brokerTp - brokerSl : null;
+                      const along = (px) => (span == null ? null : Math.max(0, Math.min(100, ((px - brokerSl) / span) * 100)));
+                      const progressPct = along(ltp);
                       const slDistPct = pos.entryPrice ? Math.abs(((ltp - brokerSl) / pos.entryPrice) * 100) : 0;
                       const tpDistPct = pos.entryPrice ? Math.abs(((brokerTp - ltp) / pos.entryPrice) * 100) : 0;
                       // Entry marker position on the progress bar
-                      const entryMarkerPct = pos.entryPrice && totalRange > 0
-                          ? Math.max(0, Math.min(100, (Math.abs(pos.entryPrice - brokerSl) / totalRange) * 100))
-                          : null;
+                      const entryMarkerPct = pos.entryPrice ? along(pos.entryPrice) : null;
 
                       // Time held — human-readable: "1h 5m" / "12m 34s" / "47s"
                       const hs = pos.holding_seconds || 0;
@@ -1117,8 +1197,9 @@ export default function Dashboard() {
                               {/* ── Row 1: badges + symbol + live P&L ── */}
                               <div className="flex items-center justify-between gap-2 mb-2">
                                   <div className="flex items-center gap-2 min-w-0 flex-wrap">
-                                      <span className={`px-1.5 py-0.5 rounded text-3xs font-bold ${isLong ? 'bg-emerald-800/40 text-success' : 'bg-rose-800/40 text-danger'}`}>
-                                          {pos.type || (isLong ? 'CE' : 'PE')}
+                                      <span className={`px-1.5 py-0.5 rounded text-3xs font-bold ${isUp ? 'bg-emerald-800/40 text-success' : 'bg-rose-800/40 text-danger'}`}
+                                          title={`${sold ? 'Sold' : 'Bought'} ${held}: earns when the index goes ${isUp ? 'up' : 'down'}`}>
+                                          {sold ? `SOLD ${held}` : held}
                                       </span>
                                       <span className="font-mono text-sm text-fg truncate" title={pos.symbol}>
                                           {pos.symbol}
@@ -1136,9 +1217,9 @@ export default function Dashboard() {
                                               {pos.mode}
                                           </span>
                                       )}
-                                      {pos.strategyName && (
+                                      {pos.leg_stop ? <LegStopName pos={pos} /> : pos.strategyName && (
                                           <span className="text-3xs px-1.5 py-0.5 rounded bg-slate-800 text-fg-4 font-mono" title="Strategy that produced this signal">
-                                              {pos.strategyName}
+                                              {strategyLabel(pos.strategyName)}
                                           </span>
                                       )}
                                       <span className={`text-3xs px-1.5 py-0.5 rounded ${followLabel.cls}`} title={followLabel.desc}>
@@ -1147,7 +1228,7 @@ export default function Dashboard() {
                                   </div>
                                   <div className="text-right">
                                       <div className={`font-mono font-bold text-lg ${pnl > 0 ? 'text-success' : pnl < 0 ? 'text-danger' : 'text-fg-3'}`}>
-                                          {pnl >= 0 ? '+' : ''}₹{Math.round(pnl).toLocaleString()}
+                                          {inr(pnl, { sign: true, dp: 0 })}
                                       </div>
                                       <div className="text-3xs text-fg-5 font-mono">
                                           {pnlPct >= 0 ? '+' : ''}{pnlPct.toFixed(2)}% · qty {pos.quantity || 0}
@@ -1188,8 +1269,9 @@ export default function Dashboard() {
                                   </div>
                               </div>
 
-                              {/* ── Row 3: Broker SL/TP (option-premium levels at broker) ── */}
-                              <div className="text-2xs mb-2">
+                              {/* ── Row 3: Broker SL/TP (option-premium levels at broker) — a leg-stop buy says how and
+                                  by when it sells instead (one nothing holds keeps the "unprotected" row) ── */}
+                              {pos.leg_stop && !isOrphan ? <LegStopPosition pos={pos} /> : <div className="text-2xs mb-2">
                                   <div className="flex justify-between items-center mb-1">
                                       <span className="text-fg-5 text-4xs uppercase tracking-wider flex items-center gap-1">
                                           <span className="text-warning">🛡</span> Broker SL/TP (option premium)
@@ -1220,8 +1302,8 @@ export default function Dashboard() {
                                   </div>
                                   <div className="h-1.5 bg-slate-800 rounded-full overflow-hidden relative">
                                       <div
-                                          className={`h-full ${unprotected ? 'bg-transparent' : progressPct > 50 ? 'bg-emerald-500' : 'bg-rose-500'}`}
-                                          style={{ width: unprotected ? '0%' : `${progressPct}%` }}
+                                          className={`h-full ${progressPct == null ? 'bg-transparent' : progressPct > 50 ? 'bg-emerald-500' : 'bg-rose-500'}`}
+                                          style={{ width: `${progressPct ?? 0}%` }}
                                       />
                                       {/* Entry tick. Ink, not a surface: it has to stay readable on top of
                                           BOTH the track and the emerald/rose fill, so it belongs on the fg
@@ -1237,7 +1319,7 @@ export default function Dashboard() {
                                           />
                                       )}
                                   </div>
-                              </div>
+                              </div>}
 
                               {/* ── Row 4: Spot SL/TP (index-level, shown if AI gave them) ── */}
                               {(spotSl != null || spotTp != null) && (
@@ -1320,9 +1402,9 @@ export default function Dashboard() {
                                           {bookedLots > 0 && (
                                               <span
                                                   className={`font-mono ${pnlTone(bookedNet)}`}
-                                                  title={partials.map(x => `${x.lots} lot(s) @ ₹${x.exitPrice} → net ₹${Math.round(x.net_pnl || 0)}`).join('\n')}
+                                                  title={partials.map(x => `${x.lots} lot(s) @ ₹${x.exitPrice} → net ${x.net_pnl == null ? 'not known' : inr(x.net_pnl, { sign: true, dp: 0 })}`).join('\n')}
                                               >
-                                                  ✂️ {bookedLots} lot{bookedLots === 1 ? '' : 's'} booked (₹{Math.round(bookedNet)})
+                                                  ✂️ {bookedLots} lot{bookedLots === 1 ? '' : 's'} booked ({inr(bookedNet, { sign: true, dp: 0 })})
                                               </span>
                                           )}
                                           {extraHold > 0 && (
@@ -1350,7 +1432,7 @@ export default function Dashboard() {
                                   strategy has ai_inflight_review_enabled. */}
                               {pos.inflight_review_enabled && (() => {
                                   const reviews = Array.isArray(pos.inflight_reviews) ? pos.inflight_reviews : [];
-                                  const key = pos.spotSymbol || pos.symbol;
+                                  const key = pos.slot || pos.deploymentId || pos.symbol;   // two positions on one index fold apart
                                   const expanded = !!reviewsExpanded[key];
                                   const intervalMin = pos.inflight_review_interval_min || 15;
                                   const lastReview = reviews[0]; // newest-first from server
@@ -1456,7 +1538,7 @@ export default function Dashboard() {
                                                                   {heldMin != null && <span>held {heldMin}m</span>}
                                                                   {pnlVal != null && (
                                                                       <span className={pnlVal > 0 ? 'text-success' : pnlVal < 0 ? 'text-danger' : 'text-fg-5'}>
-                                                                          P&L ₹{Math.round(pnlVal)}
+                                                                          P&L {inr(pnlVal, { sign: true, dp: 0 })}
                                                                       </span>
                                                                   )}
                                                                   {r.current_spot != null && (
@@ -1506,7 +1588,7 @@ export default function Dashboard() {
                                   // Must match the key used in handleClosePosition (deploymentId
                                   // first, then the unique option symbol) — spotSymbol is not
                                   // unique across two deployments on the same underlying.
-                                  const lockKey = isOrphan ? `orphan:${pos.trade_id}` : (pos.deploymentId || pos.symbol);
+                                  const lockKey = isOrphan ? `orphan:${pos.trade_id}` : (pos.slot || pos.deploymentId || pos.symbol);
                                   const isClosing = !!closingSymbols[lockKey];
                                   if (isOrphan) {
                                       return (
@@ -1543,7 +1625,7 @@ export default function Dashboard() {
                                                       // Same tint-not-solid case as the orphan button above.
                                                       : 'bg-rose-800/40 hover:bg-rose-800/70 text-danger hover:text-fg border border-rose-700/60'
                                               }`}
-                                              title="Fire a market exit for this position via the broker"
+                                              title={pos.mode === 'LIVE' ? 'Fire a market exit for this position via the broker' : 'Close this paper trade at the market price (no order is sent)'}
                                           >
                                               {isClosing ? '⏳ Closing…' : '🛑 Close Position'}
                                           </button>
@@ -1605,22 +1687,24 @@ export default function Dashboard() {
                         <tbody>
                             {(() => {
                                 // Group by Strike
-                                const grouped = {};
+                                const grouped = {}, px = (o) => (o?.ltp > 0 ? premium(o.ltp) : '—');
                                 optionChain.forEach(opt => {
                                     if (!grouped[opt.strike]) grouped[opt.strike] = { CE: null, PE: null };
                                     grouped[opt.strike][opt.type] = opt;
                                 });
                                 
-                                return Object.keys(grouped).sort((a, b) => a - b).map((strike) => {
+                                const strikes = Object.keys(grouped).sort((a, b) => a - b);
+                                const atm = marketData?.ltp > 0 ? strikes.reduce((a, b) => (Math.abs(b - marketData.ltp) < Math.abs(a - marketData.ltp) ? b : a)) : null;
+                                return strikes.map((strike) => {
                                     const ce = grouped[strike].CE;
                                     const pe = grouped[strike].PE;
-                                    const isAtm = marketData?.ltp && Math.abs(marketData.ltp - strike) < 100; // Highlight ATM roughly
+                                    const isAtm = strike === atm;
 
                                     return (
                                         <tr key={strike} className={`border-b border-line-0 hover:bg-slate-700/30 transition-colors ${isAtm ? 'bg-blue-500/5' : ''}`}>
                                             {/* CE Data */}
                                             <td className={`p-2 font-mono font-medium ${ce ? 'text-success' : 'text-fg-5'}`}>
-                                                {ce ? `₹${ce.ltp.toFixed(2)}` : '-'}
+                                                {px(ce)}
                                             </td>
                                             <td className="p-2 text-3xs text-fg-5 truncate max-w-[6.25rem]" title={ce?.tradingsymbol}>
                                                 {ce?.tradingsymbol || '-'}
@@ -1636,7 +1720,7 @@ export default function Dashboard() {
                                                 {pe?.tradingsymbol || '-'}
                                             </td>
                                             <td className={`p-2 font-mono font-medium ${pe ? 'text-danger' : 'text-fg-5'}`}>
-                                                {pe ? `₹${pe.ltp.toFixed(2)}` : '-'}
+                                                {px(pe)}
                                             </td>
                                         </tr>
                                     );
@@ -1648,7 +1732,7 @@ export default function Dashboard() {
               ) : (
                 <div className="flex flex-col items-center justify-center h-48 text-fg-5 bg-slate-900/30 rounded-lg animate-pulse border border-line-0/50">
                     <Spinner size="lg" showLabel={false} className="mb-3" />
-                    <p className="text-sm font-medium">Connecting to Real-Time Feed...</p>
+                    <p className="text-sm font-medium">{chainWait || 'Asking the server for the option prices…'}</p>
                 </div>
               )
           ) : (
@@ -1821,10 +1905,19 @@ export default function Dashboard() {
                               midnight `line-0` is pinned to that same card hex for pixel fidelity,
                               so it would stay invisible. `line` is the standard hairline role. */}
                           <tbody className="divide-y divide-line">
-                              {activityEvents.length === 0 && !activityLoading && (
+                              {activityErr && (
+                                  <tr>
+                                      <td colSpan={9} className="p-2 text-center text-danger text-xs" role="alert">
+                                          The feed could not be read: {activityErr}. {activityEvents.length > 0 ? 'The rows below are from before. ' : ''}Asked again every 8 seconds.
+                                      </td>
+                                  </tr>
+                              )}
+                              {activityEvents.length === 0 && !activityLoading && !activityErr && (
                                   <tr>
                                       <td colSpan={9} className="p-6 text-center text-fg-5 italic">
-                                          No activity in the selected window.
+                                          {!activityFilters.types.length ? 'Every kind is switched off above.'
+                                              : activityFilters.symbol || activityFilters.strategy ? 'Nothing matches. The symbol and the strategy are matched as written in full, for example NSE:NIFTY50-INDEX and inside_bar.'
+                                                  : activityFilters.tradeId ? 'No event belongs to that trade ID.' : 'Nothing has happened yet.'}
                                       </td>
                                   </tr>
                               )}
@@ -1972,16 +2065,16 @@ export default function Dashboard() {
                       
                       <div className="flex items-center gap-3">
                           {/* MODE BADGE */}
-                          {(status.mode === 'LIVE' || status.mode === 'live') ? (
+                          {engineMode !== 'PAPER' ? (
                               <span className="px-2 py-0.5 rounded text-3xs font-bold bg-red-600 text-white animate-pulse border border-red-400 shadow-lg shadow-red-500/20">
-                                  🔴 LIVE EXECUTION
+                                  {engineMode ? '🔴 LIVE EXECUTION' : '⚠️ MODE NOT KNOWN: MAY BE LIVE'}
                               </span>
                           ) : (
                               <span className="px-2 py-0.5 rounded text-3xs font-bold bg-blue-500/20 text-blue-300 border border-blue-500/40">
                                   📝 SIMULATION
                               </span>
                           )}
-                          <button onClick={() => setPreviewModal(prev => ({ ...prev, isOpen: false }))} className="text-fg-4 hover:text-fg">✕</button>
+                          <button onClick={closeTradeModal} aria-label="Close" className="text-fg-4 hover:text-fg">✕</button>
                       </div>
                   </div>
 
@@ -2057,7 +2150,7 @@ export default function Dashboard() {
                               </div>
                               
                               {/* Force Paper Toggle - Allow testing in Live Mode */}
-                              {(status.mode === 'LIVE' || status.mode === 'live') && (
+                              {engineMode !== 'PAPER' && (
                                   <div className="bg-blue-500/10 border border-blue-500/30 p-3 rounded-lg flex justify-between items-center">
                                       <div>
                                           <div className="text-sm font-bold text-blue-300">Force Paper Trade</div>
@@ -2085,21 +2178,21 @@ export default function Dashboard() {
                   {/* Footer */}
                   <div className="p-4 border-t border-line bg-slate-800/50 flex gap-3">
                       <button 
-                          onClick={() => setPreviewModal(prev => ({ ...prev, isOpen: false }))}
+                          onClick={closeTradeModal}
                           className="flex-1 py-3 rounded-lg font-bold text-fg-4 hover:bg-slate-700 transition-colors"
                       >
                           Cancel
                       </button>
                       <button 
                           onClick={executeTradeFromModal}
-                          disabled={previewModal.loading}
-                          className={`flex-1 py-3 rounded-lg font-bold text-white shadow-lg transition-transform active:scale-95 ${
+                          disabled={previewModal.loading || placing}
+                          className={`flex-1 py-3 disabled:opacity-50 rounded-lg font-bold text-white shadow-lg transition-transform active:scale-95 ${
                               previewModal.params.type === 'CE' 
                               ? 'bg-green-600 hover:bg-green-500 shadow-green-900/20' 
                               : 'bg-red-600 hover:bg-red-500 shadow-red-900/20'
                           }`}
                       >
-                          ⚡ Execute Order
+                          {placing ? '⏳ Placing…' : '⚡ Execute Order'}
                       </button>
                   </div>
               </div>
@@ -2127,7 +2220,7 @@ export default function Dashboard() {
                 {['CE', 'PE'].map(t => (
                   <button key={t}
                     className={`px-4 py-1.5 transition-colors ${simModal.type === t ? (t === 'CE' ? 'bg-green-800/60 text-success' : 'bg-red-800/60 text-danger') : 'text-fg-4 hover:text-fg'}`}
-                    onClick={() => setSimModal(s => ({ ...s, type: t, result: null, error: null }))}
+                    onClick={() => { askNo.current.sim++; setSimModal(s => ({ ...s, type: t, loading: false, result: null, error: null })); }}
                   >{t}</button>
                 ))}
               </div>

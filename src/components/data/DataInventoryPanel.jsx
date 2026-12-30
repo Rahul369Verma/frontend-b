@@ -5,6 +5,8 @@
  *   sessions · how much is stored · size · how long it is kept — per instrument on demand —
  *   and the broker plan it is fetched under (Fyers Standard against Prime, with production's
  *   limit replies per day).
+ * 25-Dec-2026: the coverage timeline first (which prices, how fine, from when; CoverageTimeline.jsx), then each group's
+ * table as a section that folds. A folded section says what it holds and what could not be measured.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import axios from 'axios';
@@ -14,6 +16,7 @@ import { Card } from '../viz/primitives.jsx';
 import { istDateTime, istDayLabel, num } from '../viz/tokens.js';
 import { bytes, when } from './inventoryFormat.js';
 import useRemWidth from '../../hooks/useRemWidth.js';
+import CoverageTimeline from './CoverageTimeline.jsx';
 import FyersDownloadAccounts from './FyersDownloadAccounts.jsx';
 import ResearchHistoryPanel from './ResearchHistoryPanel.jsx';
 
@@ -88,7 +91,7 @@ function GroupTable({ rows }) {
                             <td className="py-2 px-2 text-fg-3 whitespace-nowrap">{d.stored ? <>{when(d.first)}<br />→ {when(d.last)}</> : 'not stored'}</td>
                             <td className="py-2 px-2 text-right tabular-nums text-fg-3">{d.sessions ?? '—'}</td>
                             <td className="py-2 px-2 text-right tabular-nums text-fg-3 whitespace-nowrap">{d.stored ? stored(d) : '—'}</td>
-                            <td className="py-2 px-2 text-right tabular-nums text-fg-3 whitespace-nowrap">{bytes(d.sizeBytes)}</td>
+                            <td className={`py-2 px-2 text-right tabular-nums text-fg-3 ${d.sizeNote ? 'text-2xs' : 'whitespace-nowrap'}`}>{d.sizeNote || bytes(d.sizeBytes)}</td>
                             <td className="py-2 pl-2 text-fg-4 text-2xs">{d.retention}</td>
                         </tr>
                     ))}
@@ -110,7 +113,7 @@ function GroupCards({ rows }) {
                         <dt className="text-fg-5">Covers</dt><dd className="text-fg-3">{d.covers}</dd>
                         <dt className="text-fg-5">From → to</dt><dd className="text-fg-3">{d.stored ? `${when(d.first)} → ${when(d.last)}` : 'not stored'}</dd>
                         {d.sessions != null && <><dt className="text-fg-5">Sessions</dt><dd className="text-fg-3">{d.sessions}</dd></>}
-                        {d.stored && <><dt className="text-fg-5">Stored</dt><dd className="text-fg-3">{stored(d)} · {bytes(d.sizeBytes)}</dd></>}
+                        {d.stored && <><dt className="text-fg-5">Stored</dt><dd className="text-fg-3">{stored(d)} · {d.sizeNote || bytes(d.sizeBytes)}</dd></>}
                         <dt className="text-fg-5">Kept</dt><dd className="text-fg-3">{d.retention}</dd>
                     </dl>
                 </div>
@@ -119,13 +122,24 @@ function GroupCards({ rows }) {
     );
 }
 
+/** What a folded group holds: how many datasets, their size, and anything that could not be measured. */
+function groupSummary(g) {
+    const have = g.datasets.filter((d) => d.stored && !d.absent && !d.error);
+    const failed = g.datasets.filter((d) => d.error).length, none = g.datasets.filter((d) => d.stored && d.absent).length;
+    const size = have.reduce((n, d) => n + (d.sizeBytes || 0), 0);
+    return [
+        have.length ? `${have.length} dataset${have.length === 1 ? '' : 's'}${size ? `, ${bytes(size)}` : ''}` : none || failed ? null : `${g.datasets.length} source${g.datasets.length === 1 ? '' : 's'}, nothing stored`,
+        none ? `${have.length ? `${none} ` : 'nothing '}${g.key === 'files' || !have.length ? 'saved here yet' : 'not saved yet'}` : null,
+        failed ? `${failed} could not be measured` : null,
+    ].filter(Boolean).join('; ');
+}
+
 function FyersPlan({ fyers, wide }) {
     if (!fyers) return null;
     const u = fyers.usage || {};
     const days = (u.limitDays || []).filter((d) => d.limited > 0);
     return (
-        <section className="mt-5" data-testid="inventory-fyers">
-            <h3 className="text-sm font-semibold text-fg-2">Broker plan: Fyers {fyers.current} (and what Prime changes)</h3>
+        <section data-testid="inventory-fyers">
             <p className="text-2xs text-fg-5 mb-2">Fyers&apos; published limits as of {istDayLabel(fyers.asOf)}. Facts, not settings: the request budget on this server is configured separately.</p>
             <div className="overflow-x-auto">
                 <table className="w-full text-xs">
@@ -184,6 +198,11 @@ function FyersPlan({ fyers, wide }) {
     );
 }
 
+const planSummary = (f) => {
+    const n = ((f.usage && f.usage.limitDays) || []).filter((x) => x.limited > 0).length;
+    return n ? `Fyers refused requests at a limit on ${n} of the last 14 days` : 'No limit reply from Fyers in the last 14 days';
+};
+
 export default function DataInventoryPanel() {
     const ref = useRef(null);
     const rem = useRemWidth(ref);
@@ -216,14 +235,22 @@ export default function DataInventoryPanel() {
                         {d.researchSource && (
                             <p className="text-2xs text-fg-5 mb-3">Recorded data read from: {d.researchSource.source}. This server: {d.server}.</p>
                         )}
-                        {d.groups.map((g) => (
-                            <section key={g.key} className="mb-5">
-                                <h3 className="text-sm font-semibold text-fg-2">{g.title}</h3>
-                                <p className="text-2xs text-fg-5 mb-1.5">{g.note}</p>
-                                {wide ? <GroupTable rows={g.datasets} /> : <GroupCards rows={g.datasets} />}
-                            </section>
-                        ))}
-                        <FyersPlan fyers={d.fyers} wide={wide} />
+                        <CoverageTimeline data={d} wide={wide} />
+                        <div className="space-y-2 mb-5">
+                            {/* with the timeline above, the tables start folded; an older server sends no timeline and they stay open */}
+                            {d.groups.map((g) => (
+                                <Card key={g.key} title={g.title} storageKey={`inventory-group-${g.key}${d.timeline ? '' : '-open'}`} defaultOpen={!d.timeline} summary={groupSummary(g)}>
+                                    <p className="text-2xs text-fg-5 mb-1.5 max-w-prose">{g.note}</p>
+                                    {wide ? <GroupTable rows={g.datasets} /> : <GroupCards rows={g.datasets} />}
+                                </Card>
+                            ))}
+                            {d.fyers && (
+                                <Card title={`Broker plan: Fyers ${d.fyers.current}, and what Prime changes`} storageKey={`inventory-plan${d.timeline ? '' : '-open'}`} defaultOpen={!d.timeline}
+                                    summary={planSummary(d.fyers)}>
+                                    <FyersPlan fyers={d.fyers} wide={wide} />
+                                </Card>
+                            )}
+                        </div>
                         <FyersDownloadAccounts wide={wide} />
                         <ResearchHistoryPanel />
                     </>

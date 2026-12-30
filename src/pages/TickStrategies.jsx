@@ -36,6 +36,13 @@ function buildFuturesSymbol(indexKey, expiryDateStr) {
 // /api/tick-strategies + socket event 'tick_strategy_event'.
 
 
+/** What the server said, its details included ("param validation failed" alone names no setting). */
+const errText = (err) => {
+    const d = err?.response?.data;
+    const more = Array.isArray(d?.details) ? d.details.join('; ') : '';
+    return d?.error ? (more ? `${d.error}: ${more}` : d.error) : (err?.message || String(err));
+};
+
 export default function TickStrategies() {
     const confirm = useConfirm();
     const [strategies, setStrategies] = useState([]);
@@ -60,7 +67,8 @@ export default function TickStrategies() {
         presetId: '',
     });
     const [editingId, setEditingId] = useState(null);
-    const [error, setError] = useState(null);
+    const [error, setError] = useState(null);           // the form's own
+    const [loadError, setLoadError] = useState(null);   // the page could not be read
     const [loading, setLoading] = useState(false);
 
     // Expiry list for the currently-selected index. Loaded lazily when the
@@ -95,9 +103,10 @@ export default function TickStrategies() {
             setTypes(typesRes.data.types || {});
             setTrades(tradesRes.data.trades || []);
             setTradesTotal(tradesRes.data.total || 0);
+            setLoadError(null);
         } catch (err) {
             console.error('Failed to load tick strategies', err);
-            setError(err.response?.data?.error || err.message);
+            setLoadError(errText(err));
         }
     };
 
@@ -138,7 +147,7 @@ export default function TickStrategies() {
         // override (indexSymbol left as-is so the dropdown won't reset state).
         let indexSymbol = strategy.symbol;
         let dataSource = 'SPOT';
-        let futuresExpiry = '';
+        const futuresExpiry = '';
         if (!INSTRUMENT_CONFIG[strategy.symbol]) {
             const futMatch = /([A-Z]+):([A-Z0-9]+?)(\d{2})([A-Z]{3})FUT$/.exec(strategy.symbol || '');
             if (futMatch) {
@@ -150,8 +159,8 @@ export default function TickStrategies() {
                 if (matched) {
                     indexSymbol = matched[0];
                     dataSource = 'FUT';
-                    // We can't recover the exact expiry date from yy+MMM alone
-                    // without ambiguity — leave blank and let the user re-pick.
+                    // The exact date is not in the symbol: the list below picks the expiry that
+                    // IS this contract, or leaves it blank (never another month in its place).
                 }
             }
         }
@@ -162,6 +171,7 @@ export default function TickStrategies() {
             dataSource,
             futuresExpiry,
             symbol: strategy.symbol,
+            savedSymbol: strategy.symbol, savedIndex: indexSymbol,
             params: { ...(types[strategy.strategyType]?.defaults || {}), ...(strategy.params || {}) },
             // Editing always starts in "custom" preset — we don't try to reverse-
             // match an existing strategy's params back to a preset id.
@@ -188,9 +198,13 @@ export default function TickStrategies() {
                 setExpiryDates(list);
                 // If we don't have an expiry picked yet, default to the nearest
                 // future one — matches Backtest's default.
+                // A strategy being EDITED keeps its own contract: the nearest expiry here used to
+                // move it to another month without a word.
                 setForm(f => {
                     if (f.futuresExpiry) return f;
-                    const next = list.find(e => !e.isPast) || list[0];
+                    const own = f.savedSymbol && f.indexSymbol === f.savedIndex;
+                    const next = own ? list.find(e => buildFuturesSymbol(f.indexSymbol, e.date) === f.savedSymbol)
+                        : list.find(e => !e.isPast) || list[0];
                     return next ? { ...f, futuresExpiry: next.date } : f;
                 });
             })
@@ -277,7 +291,7 @@ export default function TickStrategies() {
             await fetchRecordings();
         } catch (err) {
             setRecordings(prev);
-            toast.error('Stop failed: ' + (err.response?.data?.error || err.message));
+            toast.error('Stop failed: ' + errText(err));
             fetchRecordings();
         }
     };
@@ -291,7 +305,7 @@ export default function TickStrategies() {
             await fetchRecordings();
         } catch (err) {
             setRecordings(prev);
-            toast.error('Delete failed: ' + (err.response?.data?.error || err.message));
+            toast.error('Delete failed: ' + errText(err));
             fetchRecordings();
         }
     };
@@ -313,24 +327,27 @@ export default function TickStrategies() {
         }
         setLoading(true);
         try {
-            // Coerce numeric param strings to numbers so the strategy class
-            // doesn't compare strings against thresholds.
+            // What was typed is text: a setting whose default is a number is sent as one ("2.50" too).
+            const defaults = types[form.strategyType]?.defaults || {};
             const params = {};
             for (const [k, v] of Object.entries(form.params)) {
                 if (v === '' || v === null) continue;
                 const num = Number(v);
-                params[k] = Number.isFinite(num) && String(num) === String(v).trim() ? num : v;
+                if (typeof defaults[k] === 'number' && !Number.isFinite(num)) throw new Error(`${k.replace(/_/g, ' ')}: "${v}" is not a number`);
+                params[k] = typeof defaults[k] === 'number' ? num
+                    : typeof defaults[k] === 'boolean' ? String(v).trim().toLowerCase() === 'true' : v;
             }
+            const sent = { ...form }; delete sent.savedSymbol; delete sent.savedIndex;   // the form's own notes stay here
             if (editingId) {
-                await axios.put(`${API_URL}/tick-strategies/${editingId}`, { ...form, params });
+                await axios.put(`${API_URL}/tick-strategies/${editingId}`, { ...sent, params });
             } else {
-                await axios.post(`${API_URL}/tick-strategies`, { ...form, params, isActive: false });
+                await axios.post(`${API_URL}/tick-strategies`, { ...sent, params, isActive: false });
             }
             setCreateOpen(false);
             setEditingId(null);
             await fetchAll();
         } catch (err) {
-            setError(err.response?.data?.error || err.message);
+            setError(errText(err));
         } finally {
             setLoading(false);
         }
@@ -354,7 +371,7 @@ export default function TickStrategies() {
         } catch (err) {
             // Roll back the optimistic update.
             setStrategies(curr => curr.map(x => x._id === s._id ? { ...x, isActive: prev } : x));
-            toast.error('Toggle failed: ' + (err.response?.data?.error || err.message));
+            toast.error('Toggle failed: ' + errText(err));
             // Re-sync from server in case our snapshot has drifted.
             fetchAll();
         }
@@ -372,7 +389,7 @@ export default function TickStrategies() {
             await fetchAll();
         } catch (err) {
             setStrategies(prev);
-            toast.error('Delete failed: ' + (err.response?.data?.error || err.message));
+            toast.error('Delete failed: ' + errText(err));
             fetchAll();
         }
     };
@@ -387,14 +404,14 @@ export default function TickStrategies() {
         try {
             await axios.post(`${API_URL}/tick-strategies/halt`, { reason, actor: 'operator' });
             await fetchAll();
-        } catch (err) { toast.error('Halt failed: ' + (err.response?.data?.error || err.message)); }
+        } catch (err) { toast.error('Halt failed: ' + errText(err)); }
     };
     const handleResume = async () => {
         if (!await confirm('Resume tick engine? New entries will be permitted again.')) return;
         try {
             await axios.post(`${API_URL}/tick-strategies/resume`, { actor: 'operator' });
             await fetchAll();
-        } catch (err) { toast.error('Resume failed: ' + (err.response?.data?.error || err.message)); }
+        } catch (err) { toast.error('Resume failed: ' + errText(err)); }
     };
     const handleKillAll = async () => {
         const openCount = snapshot?.totals?.openPositions || 0;
@@ -405,7 +422,7 @@ export default function TickStrategies() {
             const res = await axios.post(`${API_URL}/tick-strategies/kill-all`, { reason, actor: 'operator' });
             toast.info(`Closed ${res.data.closed} position(s). Engine is halted.`);
             await fetchAll();
-        } catch (err) { toast.error('Kill-all failed: ' + (err.response?.data?.error || err.message)); }
+        } catch (err) { toast.error('Kill-all failed: ' + errText(err)); }
     };
 
     // ── PERMANENT power switch ──────────────────────────────────────────────
@@ -441,7 +458,7 @@ export default function TickStrategies() {
             }
             await fetchAll();
         } catch (err) {
-            toast.error(`${enabled ? 'Resume' : 'Pause'} failed: ` + (err.response?.data?.error || err.message));
+            toast.error(`${enabled ? 'Resume' : 'Pause'} failed: ` + errText(err));
         } finally { setPowerBusy(false); }
     };
 
@@ -636,6 +653,12 @@ export default function TickStrategies() {
                 );
             })()}
 
+            {loadError && (
+                <div role="alert" className="text-sm text-danger bg-red-500/10 border border-red-500/30 rounded p-3">
+                    The tick strategies could not be read ({loadError}){strategies.length ? ': what is shown is from the last time.' : '.'} <button type="button" onClick={fetchAll} className="underline">Try again</button>
+                </div>
+            )}
+
             {/* Totals strip — includes today's aggregate net P&L vs the loss limit
                 (the number the auto-halt fires on; per-strategy cards only show
                 their own slice, so this is the figure that explains a halt). */}
@@ -666,7 +689,7 @@ export default function TickStrategies() {
             {/* Strategies list */}
             <div className="bg-surface p-6 rounded-xl border border-line">
                 <h2 className="text-lg font-bold text-fg mb-4 flex items-center gap-2">Deployed Strategies <DocLink to="tick-strategies#strategies" /></h2>
-                {merged.length === 0 ? (
+                {merged.length === 0 ? loadError ? null : (
                     <div className="text-fg-5 text-sm italic text-center py-8">
                         No tick strategies yet. Click <span className="text-warning font-semibold">New Tick Strategy</span> to deploy one — e.g. a Large Order Detector on NIFTY futures to catch institutional fills.
                     </div>
@@ -980,8 +1003,9 @@ export default function TickStrategies() {
                             <div className="grid grid-cols-2 gap-3">
                                 {Object.entries(form.params).map(([key, val]) => (
                                     <div key={key}>
-                                        <label className="text-3xs uppercase tracking-wider text-fg-5">{key.replace(/_/g, ' ')}</label>
+                                        <label htmlFor={`tick-param-${key}`} className="text-3xs uppercase tracking-wider text-fg-5">{key.replace(/_/g, ' ')}</label>
                                         <input
+                                            id={`tick-param-${key}`}
                                             type="text"
                                             value={val}
                                             onChange={e => setForm(f => ({
@@ -1068,7 +1092,7 @@ function StatBox({ label, value, icon, color, subtext, valueClass = 'text-fg' })
 function StrategyCard({ strategy: s, typeMeta, engineMarketOpen, onToggle, onEdit, onDelete }) {
     const rt = s.runtime;
     const open = rt?.openPosition;
-    const stats = rt?.stats || { totalTrades: 0, wins: 0, totalPnl: 0 };
+    const stats = rt?.stats || { totalTrades: 0, wins: 0, totalPoints: 0 };      // today's; totalPnl is in rupees, the points have their own field
     const winRate = stats.totalTrades > 0 ? (stats.wins / stats.totalTrades) * 100 : null;
 
     // Stream-health dot + label. Falls back to the legacy 🟢/⏸ behavior when
@@ -1168,8 +1192,8 @@ function StrategyCard({ strategy: s, typeMeta, engineMarketOpen, onToggle, onEdi
                     />
                     <Stat
                         label="P&L pts"
-                        value={(stats.totalPnl >= 0 ? '+' : '') + stats.totalPnl.toFixed(2)}
-                        color={pnlTone(stats.totalPnl)}
+                        value={Number.isFinite(stats.totalPoints) ? (stats.totalPoints >= 0 ? '+' : '') + stats.totalPoints.toFixed(2) : '—'}
+                        color={pnlTone(stats.totalPoints || 0)}
                     />
                     <Stat
                         label="Net ₹ (est)"
@@ -1281,9 +1305,10 @@ function FormField({ label, children }) {
     // when the child is an element that does not already carry one, so a caller
     // that manages its own id keeps it.
     const id = useId();
-    const control = React.isValidElement(children) && !children.props.id
-        ? React.cloneElement(children, { id })
-        : children;
+    // the first control of the field, also when a hint follows it (an array: its label pointed at nothing)
+    const all = React.Children.toArray(children);
+    const at = all.findIndex((c) => React.isValidElement(c) && ['input', 'select', 'textarea'].includes(c.type));
+    const control = all.map((c, i) => (i === at && !c.props.id ? React.cloneElement(c, { id }) : c));
     return (
         <div>
             <label htmlFor={id} className="block text-xs uppercase tracking-wider text-fg-4 mb-1.5">{label}</label>
@@ -1543,7 +1568,7 @@ function RecordingForm({ onClose, onSubmit }) {
                 autoStopMinutes: autoStopMinutes === '' ? null : Number(autoStopMinutes),
             });
         } catch (err) {
-            setError(err.response?.data?.error || err.message);
+            setError(errText(err));
         } finally {
             setLoading(false);
         }
@@ -1720,8 +1745,9 @@ function SamplePreviewModal({ recording, onClose }) {
     const [limit, setLimit] = useState(100);
     const [symbolFilter, setSymbolFilter] = useState('');
 
+    const recordingId = recording?._id;   // its first ticks never change: a new tick count is no reason to read them again
     useEffect(() => {
-        if (!recording) return;
+        if (!recordingId) return;
         let cancelled = false;
         const fetchSample = async () => {
             setLoading(true);
@@ -1730,17 +1756,17 @@ function SamplePreviewModal({ recording, onClose }) {
                 const params = new URLSearchParams();
                 params.set('limit', String(limit));
                 if (symbolFilter) params.set('symbol', symbolFilter);
-                const r = await axios.get(`${API_URL}/tick-recordings/${recording._id}/sample?${params.toString()}`);
+                const r = await axios.get(`${API_URL}/tick-recordings/${recordingId}/sample?${params.toString()}`);
                 if (!cancelled) setTicks(r.data.ticks || []);
             } catch (err) {
-                if (!cancelled) setError(err.response?.data?.error || err.message);
+                if (!cancelled) setError(errText(err));
             } finally {
                 if (!cancelled) setLoading(false);
             }
         };
         fetchSample();
         return () => { cancelled = true; };
-    }, [recording, limit, symbolFilter]);
+    }, [recordingId, limit, symbolFilter]);
 
     if (!recording) return null;
     const symbols = Array.isArray(recording.symbols) ? recording.symbols : [];
@@ -1846,6 +1872,8 @@ function ReplayModal({ recording, types, onClose }) {
     // hard-closing the modal (which would still leave the server crunching
     // on the cursor for up to 5 minutes).
     const [abortCtl, setAbortCtl] = useState(null);
+    // Closing the window ends its replay too; the server stops when nobody is waiting any more.
+    useEffect(() => () => abortCtl?.abort(), [abortCtl]);
 
     // Tick the elapsed counter once per second while a replay is running.
     useEffect(() => {
@@ -1944,7 +1972,7 @@ function ReplayModal({ recording, types, onClose }) {
             if (axios.isCancel?.(err) || err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError') {
                 setError('Replay cancelled.');
             } else {
-                setError(err.response?.data?.error || err.message);
+                setError(errText(err));
             }
         } finally {
             setRunning(false);
@@ -2033,13 +2061,14 @@ function ReplayModal({ recording, types, onClose }) {
                                     const isNumeric = typeof defVal === 'number';
                                     return (
                                         <div key={key}>
-                                            <label className="text-3xs uppercase tracking-wider text-fg-5 flex items-center gap-1.5">
+                                            <label htmlFor={`replay-param-${key}`} className="text-3xs uppercase tracking-wider text-fg-5 flex items-center gap-1.5">
                                                 <span>{key.replace(/_/g, ' ')}</span>
                                                 <span className="text-4xs normal-case text-fg-5 font-mono">
                                                     {isNumeric ? 'number' : (typeof defVal === 'boolean' ? 'bool' : 'text')}
                                                 </span>
                                             </label>
                                             <input
+                                                id={`replay-param-${key}`}
                                                 type={isNumeric ? 'number' : 'text'}
                                                 step="any"
                                                 value={val}
@@ -2073,7 +2102,7 @@ function ReplayModal({ recording, types, onClose }) {
                         <div className="text-fg-3 text-sm bg-slate-800/50 border border-line rounded p-3 flex items-center justify-between gap-3">
                             <div>
                                 Running replay — elapsed <span className="font-mono text-warning">{elapsedSec}s</span>.
-                                Don't close this modal. Server timeout 5min.
+                                Closing this window stops it. At most 5 minutes.
                             </div>
                             <button
                                 type="button"
@@ -2177,6 +2206,7 @@ function ReplayResults({ result, expandedRun, onExpandRun }) {
             )}
 
             {(() => {
+                if (expandedRun === -1) return null;   // hidden
                 const run = runs.find(r => r.runIndex === expandedRun) || runs[0];
                 if (!run) return <div className="text-fg-5 italic text-sm">No runs.</div>;
                 return <ReplayRunDetail run={run} isOptimizer={isOptimizer} />;

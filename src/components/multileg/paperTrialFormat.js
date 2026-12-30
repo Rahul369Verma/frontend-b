@@ -5,11 +5,12 @@
  * trialPlan) and /api/multileg/optimize/:jobId/…/expiry-check(s) (backend logic/multileg/autoExpiryCheck.js).
  */
 import { inr } from '../viz/tokens';
+import { planWords } from './dayplan/dayPlanModel.js';
 
 /** Not trialled on a twin: size, name and signal settings have their own paths. */
 const NOT_TRIAL = new Set(['lots', 'name', 'signal_params']);
-/** The expiry-day times: not set = off (backend dayRules). */
-const DAY_RULE = new Set(['expiry_entry_time', 'expiry_square_off']);
+/** The settings by day: not set = off (backend dayRules). */
+const DAY_RULE = new Set(['expiry_entry_time', 'expiry_square_off', 'dte_plan']);
 
 /** The settings a trial puts on the twin, from the LIVE edit's dry run (its `changes`): settings only. */
 export function trialSetFromChanges(changes = []) {
@@ -21,9 +22,10 @@ export function trialSetFromChanges(changes = []) {
 /** The changes of that dry run a trial leaves out (lots, name, signal settings), by key. */
 export const notTrialled = (changes = []) => (changes || []).filter((c) => c && NOT_TRIAL.has(c.key)).map((c) => c.key);
 
-/** One value in words: not set → 'off' for the expiry-day times, 'not set' otherwise. */
+/** One value in words: not set → 'off' for the settings by day, 'not set' otherwise. */
 export function trialValue(key, v) {
     if (v == null || v === '') return DAY_RULE.has(key) ? 'off' : 'not set';
+    if (key === 'dte_plan') return planWords(v) ? `(${planWords(v)})` : 'off';
     return typeof v === 'object' ? JSON.stringify(v) : String(v);
 }
 

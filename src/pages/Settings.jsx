@@ -9,6 +9,8 @@ import DocLink from '../components/DocLink.jsx';
 import BrokerAccounts from '../components/settings/BrokerAccounts.jsx';
 import MyAccount from '../components/settings/MyAccount.jsx';
 import UsersPanel from '../components/settings/UsersPanel.jsx';
+import { GeneralSettings, McxSetting, AngelStatus } from '../components/settings/AccountSettings.jsx';
+import { useAccountSettings } from '../components/settings/useAccountSettings.js';
 import { useAuthMaybe } from '../context/authState.js';
 
 const ADMIN_TABS = ['api', 'cookies', 'notifications', 'account', 'users'];
@@ -24,18 +26,14 @@ export default function Settings() {
     if (!isAdmin) return 'account';
     return ADMIN_TABS.includes(want) ? want : 'api';
   });
-  const [config, setConfig] = useState(null);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState(null);
+  const account = useAccountSettings(isAdmin, setMessage);
 
   useEffect(() => {
     if (!isAdmin) return;
     const authCode = searchParams.get('auth_code');
-    if (authCode) {
-      handleAuthCallback(authCode);
-    } else {
-      fetchConfig();
-    }
+    if (authCode) handleAuthCallback(authCode);
   }, [searchParams, isAdmin]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleAuthCallback = async (code) => {
@@ -46,30 +44,9 @@ export default function Settings() {
       setMessage({ type: 'success', text: 'Fyers Login Successful!' });
       // Remove auth_code from URL without reloading
       setSearchParams({});
-      fetchConfig();
     } catch (err) {
       console.error("Auth Error", err);
       setMessage({ type: 'error', text: 'Fyers Login Failed: ' + (err.response?.data?.error || err.message) });
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const fetchConfig = async () => {
-    setLoading(true);
-    try {
-      // In a real app, we'd fetch this from backend. 
-      // For now, we'll mock or fetch status.
-      const res = await axios.get(`${API_URL}/engine/status`);
-      const data = res.data;
-      // Flatten strategy_params for easier access
-      if (data.strategy_params) {
-        Object.assign(data, data.strategy_params);
-      }
-      setConfig(data);
-    } catch (err) {
-      console.error("Failed to fetch config", err);
-      setMessage({ type: 'error', text: 'Failed to load settings. Backend might be down.' });
     } finally {
       setLoading(false);
     }
@@ -81,8 +58,8 @@ export default function Settings() {
     try {
       await axios.post(`${API_URL}/notifications/test`);
       setMessage({ type: 'success', text: 'Test notification sent!' });
-    } catch {
-      setMessage({ type: 'error', text: 'Failed to send notification.' });
+    } catch (err) {
+      setMessage({ type: 'error', text: 'The test notification was not sent: ' + (err.response?.data?.error || err.message) });
     } finally {
       setLoading(false);
     }
@@ -93,6 +70,7 @@ export default function Settings() {
   // Replaces the per-strategy copies that used to live in SymbolConfig.params.
   // Browser never receives raw saved values back — only metadata (set/last4/updatedAt).
   const [cookieMeta, setCookieMeta] = useState(null);
+  const [cookieErr, setCookieErr] = useState(null);
   const [cookieDraft, setCookieDraft] = useState({
     claude_web_session_key: '',
     claude_web_org_id: '',
@@ -106,12 +84,13 @@ export default function Settings() {
     try {
       const r = await axios.get(`${API_URL}/settings/ai-cookies`);
       setCookieMeta(r.data);
+      setCookieErr(null);
     } catch (err) {
-      console.error('Failed to fetch cookie metadata', err);
+      setCookieErr(err.response?.data?.error || err.message);
     }
   };
 
-  useEffect(() => { if (isAdmin) fetchCookieMeta(); }, [isAdmin]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (isAdmin) fetchCookieMeta(); }, [isAdmin]);
 
   const handleSaveCookies = async () => {
     // Only send fields the user actually filled in this session — empty = "leave alone".
@@ -178,84 +157,7 @@ export default function Settings() {
                    General Configuration
                    <DocLink to="settings#data-source" />
                 </h2>
-                <div className="p-4 bg-slate-900/50 rounded-lg border border-line flex items-center justify-between">
-                     <div>
-                        <h3 className="text-fg font-medium">Live Data Source <DocLink to="settings#data-source" /></h3>
-                        <p className="text-sm text-fg-4">Select the price source for analysis (Spot vs Futures).</p>
-                     </div>
-                     <select 
-                        value={config?.dataSource || 'SPOT'}
-                        onChange={async (e) => {
-                             try {
-                                 const newVal = e.target.value;
-                                 await axios.post(`${API_URL}/settings`, { dataSource: newVal }); // Ensure /settings endpoint handles partial updates
-                                 setConfig(prev => ({ ...prev, dataSource: newVal }));
-                                 setMessage({ type: 'success', text: `Data Source set to ${newVal}` });
-                             } catch {
-                                 setMessage({ type: 'error', text: 'Failed to update Data Source' });
-                             }
-                        }}
-                        className="bg-slate-800 text-fg border border-line-2 rounded px-3 py-2 focus:outline-none focus:border-primary"
-                     >
-                        <option value="SPOT">Spot Price (Index)</option>
-                        <option value="FUTURES">Futures Price (Current Month)</option>
-                     </select>
-                </div>
-                <div className="p-4 bg-slate-900/50 rounded-lg border border-line flex items-center justify-between">
-                     <div>
-                        <h3 className="text-fg font-medium">Max Daily Loss (₹) <DocLink to="settings#risk-limits" /></h3>
-                        <p className="text-sm text-fg-4">Circuit breaker: blocks new entries when daily loss hits this limit.</p>
-                     </div>
-                     <div className="flex items-center gap-2">
-                        <span className="text-fg-4 text-sm">₹</span>
-                        <input
-                           type="number"
-                           min="0"
-                           step="100"
-                           value={config?.max_daily_loss ?? 2000}
-                           onChange={(e) => setConfig(prev => ({ ...prev, max_daily_loss: Number(e.target.value) }))}
-                           onBlur={async (e) => {
-                              try {
-                                 const newVal = Number(e.target.value);
-                                 await axios.post(`${API_URL}/settings`, { max_daily_loss: newVal });
-                                 setMessage({ type: 'success', text: `Max Daily Loss set to ₹${newVal}` });
-                              } catch {
-                                 setMessage({ type: 'error', text: 'Failed to update Max Daily Loss' });
-                              }
-                           }}
-                           className="w-28 bg-slate-800 text-fg border border-line-2 rounded px-3 py-2 focus:outline-none focus:border-primary text-right"
-                        />
-                     </div>
-                </div>
-                <div className="p-4 bg-slate-900/50 rounded-lg border border-line flex items-center justify-between">
-                     <div>
-                        <h3 className="text-fg font-medium">Max trades per day <DocLink to="settings#risk-limits" /></h3>
-                        <p className="text-sm text-fg-4">New single-leg entries allowed per day across all deployments, PAPER included. 0 = no cap.</p>
-                     </div>
-                     <input
-                        type="number"
-                        min="0"
-                        step="1"
-                        value={config?.max_trades_per_day ?? 0}
-                        onChange={(e) => setConfig(prev => ({ ...prev, max_trades_per_day: Math.max(0, Math.floor(Number(e.target.value) || 0)) }))}
-                        onBlur={async (e) => {
-                           const newVal = Math.max(0, Math.floor(Number(e.target.value) || 0));
-                           try {
-                              const r = await axios.post(`${API_URL}/settings`, { max_trades_per_day: newVal });
-                              // Show what the server SAVED: a server without the field in its schema drops it silently.
-                              const saved = Number(r.data?.settings?.max_trades_per_day ?? NaN);
-                              if (saved !== newVal) {
-                                 setMessage({ type: 'error', text: `The server did not save Max trades per day (it still has ${Number.isFinite(saved) ? saved : 'nothing'}). Update the backend.` });
-                                 return;
-                              }
-                              setMessage({ type: 'success', text: newVal > 0 ? `Max trades per day set to ${newVal}` : 'Max trades per day: no cap' });
-                           } catch {
-                              setMessage({ type: 'error', text: 'Failed to update Max trades per day' });
-                           }
-                        }}
-                        className="w-28 bg-slate-800 text-fg border border-line-2 rounded px-3 py-2 focus:outline-none focus:border-primary text-right"
-                     />
-                </div>
+                <GeneralSettings a={account} />
               </div>
 
               <hr className="border-line" />
@@ -272,20 +174,7 @@ export default function Settings() {
                   Angel One Settings
                   <DocLink to="settings#angel" />
                 </h2>
-                <div className="grid gap-4 p-4 bg-slate-900/50 rounded-lg border border-line">
-                   <div>
-                    <label className="block text-sm font-medium text-fg-4 mb-1">API Key</label>
-                    <div className="font-mono text-fg bg-slate-800 p-2 rounded border border-line">
-                      MbQS****
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 mt-2">
-                    <div className={`w-3 h-3 rounded-full ${config?.angel_connected ? 'bg-green-500' : 'bg-red-500'}`}></div>
-                    <span className="text-sm text-fg-3">
-                      {config?.angel_connected ? 'Connected' : 'Disconnected'}
-                    </span>
-                  </div>
-                </div>
+                <AngelStatus a={account} />
               </div>
 
               <hr className="border-line" />
@@ -297,40 +186,7 @@ export default function Settings() {
                   Commodities (MCX)
                   <DocLink to="settings#mcx" />
                 </h2>
-                <div className="p-4 bg-slate-900/50 rounded-lg border border-line flex items-center justify-between">
-                  <div>
-                    <h3 className="text-fg font-medium">Enable MCX Trading</h3>
-                    <p className="text-sm text-fg-4">Allow the bot to trade Gold, Silver, and Crude Oil Futures.</p>
-                  </div>
-                  
-                  <button 
-                    onClick={async () => {
-                      try {
-                        const newValue = !config?.mcx_enabled;
-                        await axios.post(`${API_URL}/settings`, { mcx_enabled: newValue }); // Fixed endpoint
-                        setConfig(prev => ({ ...prev, mcx_enabled: newValue }));
-                        setMessage({ type: 'success', text: `MCX Trading ${newValue ? 'Enabled' : 'Disabled'}` });
-                      } catch (err) {
-                        console.error("MCX Toggle Error:", err);
-                        setMessage({ type: 'error', text: 'Failed to update setting' });
-                      }
-                    }}
-                    className={`relative w-14 h-7 rounded-full transition-colors duration-200 ease-in-out focus:outline-none ${
-                      config?.mcx_enabled ? 'bg-green-500' : 'bg-slate-700'
-                    }`}
-                  >
-                    {/* The knob stays white (knobs are white in light UIs too) but needs the
-                        gray-300 hairline that the app's <input peer> switches carry: without it
-                        the face is only 1.3-1.8:1 against the off-track on the light themes.
-                        With it, the ring does the delineating there (4.4-6.3:1) and the face
-                        does it on the dark themes (7.5-10.4:1). */}
-                    <span
-                      className={`block w-5 h-5 bg-white border border-gray-300 rounded-full shadow transform transition-transform duration-200 ease-in-out ${
-                        config?.mcx_enabled ? 'translate-x-8' : 'translate-x-1'
-                      }`}
-                    />
-                  </button>
-                </div>
+                <McxSetting a={account} />
               </div>
             </div>
           )}
@@ -351,7 +207,9 @@ export default function Settings() {
               </div>
 
               {/* Current state summary */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {cookieErr && <div className="text-sm text-danger" role="alert">Which cookies are saved could not be read: {cookieErr} <button type="button" onClick={fetchCookieMeta} className="underline ml-1">Try again</button></div>}
+              {!cookieMeta && !cookieErr && <div className="text-sm text-fg-5">Reading which cookies are saved…</div>}
+              {cookieMeta && <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {[
                   { key: 'claude_web_session_key', label: 'Claude sessionKey', vendor: 'claude' },
                   { key: 'claude_web_org_id',      label: 'Claude org_id',     vendor: 'claude' },
@@ -376,7 +234,7 @@ export default function Settings() {
                     </div>
                   );
                 })}
-              </div>
+              </div>}
               {cookieMeta?.updatedAt && (
                 <div className="text-xs text-fg-5">
                   Last updated: {istDateTime(cookieMeta.updatedAt)}

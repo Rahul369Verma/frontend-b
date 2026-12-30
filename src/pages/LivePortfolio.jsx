@@ -63,6 +63,7 @@ import RoundTripsTable from '../components/singleleg/RoundTripsTable.jsx';
 import SingleLegDayByDay from '../components/singleleg/SingleLegDayByDay.jsx';
 import ApplySingleStopDialog from '../components/singleleg/ApplySingleStopDialog.jsx';
 import TradeDetailsModal from '../components/TradeDetailsModal';
+import { strategyLabel } from '../components/singleleg/legstop/legStopFormat.js';
 import { API_URL } from '../config/api.js';
 import { ROUTES, strategyDetailHref } from '../config/routes.js';
 
@@ -70,6 +71,13 @@ import { ROUTES, strategyDetailHref } from '../config/routes.js';
 const dayTip = (r) => [r.date, r.trades != null ? `${r.trades} trade(s)` : null].filter(Boolean).join(' · ');
 
 // ── formatting ───────────────────────────────────────────────────────────────
+
+/** A deployment as a reader knows it: its name, else its strategy and index. One that is gone is named by its trades. */
+const depTitle = (d, id) => {
+    const m = d?.meta;
+    if (m) return m.name || `${strategyLabel(m.strategyName) || 'strategy'} · ${String(m.symbol || '').replace(/^(NSE|BSE):/, '').replace(/-INDEX$/, '')}`;
+    return d?.strategy ? `${strategyLabel(d.strategy)} · deployment ${String(id).slice(-6).toUpperCase()}` : String(id);
+};
 
 /** Finite number or null. The gate every render below passes through. */
 const n = (v) => {
@@ -80,6 +88,13 @@ const n = (v) => {
 const int = (v) => (n(v) == null ? '—' : Math.round(n(v)).toLocaleString('en-IN'));
 const pct = (v, d = 0) => (n(v) == null ? '—' : `${n(v).toFixed(d)}%`);
 const dec = (v, d = 2) => (n(v) == null ? '—' : n(v).toFixed(d));
+/** Profit factor as every page shows it: ∞ with wins and no loss, a dash when there is nothing to divide. */
+const profitFactor = (s) => {
+    const v = n(s?.profitFactor);
+    if (v != null) return { v, text: dec(v, 2), tone: v >= 1 ? 'positive' : 'negative', hint: 'Gross wins ÷ gross losses' };
+    if ((n(s?.netPnl) ?? 0) > 0) return { v: Infinity, text: '∞', tone: 'positive', hint: 'No losing trades in this window' };
+    return { v: null, text: '—', tone: 'neutral', hint: 'No winning and no losing trades in this window' };
+};
 const toneOf = (v) => ((n(v) ?? 0) > 0 ? 'positive' : (n(v) ?? 0) < 0 ? 'negative' : 'neutral');
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -222,20 +237,20 @@ function StrategyCard({ g, color, selected, expanded, onToggleSelect, onToggleEx
     const deps = (g?.deployments || []).map((id) => depById.get(String(id))).filter(Boolean);
     const activeCount = deps.filter((d) => d?.meta?.active).length;
     const modes = [...new Set(deps.map((d) => d?.meta?.mode).filter(Boolean))];
-    const pf = n(s.profitFactor);
+    const pf = profitFactor(s);
 
     return (
         <article
             className={`bg-surface border rounded-lg p-3 flex flex-col gap-2.5 min-w-0 transition-shadow ${bleeding ? 'border-red-500/50' : 'border-line/60'} ${expanded ? 'ring-1 ring-primary/60' : ''}`}
             style={{ borderLeft: `3px solid ${color}` }}
-            aria-label={`${g.key} results`}
+            aria-label={`${strategyLabel(g.key)} results`}
         >
             <header className="flex items-start justify-between gap-2 min-w-0">
                 <div className="min-w-0">
                     {/* the name opens the card's Details panel — a card is clickable, not only its buttons */}
                     <h3 className="text-sm font-semibold text-fg truncate">
                         <button type="button" onClick={onToggleExpand} aria-expanded={expanded} className="truncate max-w-full text-left hover:text-primary-ink hover:underline"
-                            title={`${g.key} — ${expanded ? 'hide' : 'show'} its daily P&L, exit reasons and deployments`}>{g.key}</button>
+                            title={`${strategyLabel(g.key)} — ${expanded ? 'hide' : 'show'} its daily P&L, exit reasons and deployments`}>{strategyLabel(g.key)}</button>
                     </h3>
                     <div className="flex flex-wrap items-center gap-1 mt-1">
                         {(g.symbols || []).map((sym) => <Chip key={sym} title="Underlying">{sym}</Chip>)}
@@ -275,8 +290,8 @@ function StrategyCard({ g, color, selected, expanded, onToggleSelect, onToggleEx
                 </div>
                 <div className="min-w-0">
                     <div className="text-3xs uppercase tracking-wide text-fg-5">Profit factor</div>
-                    <span className="text-sm tabular-nums text-fg-3" title={pf == null ? 'No losing trades in this window' : 'Gross wins ÷ gross losses'}>
-                        {pf == null ? '—' : dec(pf, 2)}
+                    <span className="text-sm tabular-nums text-fg-3" title={pf.hint}>
+                        {pf.text}
                     </span>
                 </div>
             </div>
@@ -284,7 +299,7 @@ function StrategyCard({ g, color, selected, expanded, onToggleSelect, onToggleEx
             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-line-0 pt-2">
                 <div className="flex items-center gap-3">
                     <FormChip label="7d" v={s.net7d} title="Net over the last 7 calendar days" />
-                    <FormChip label="30d" v={s.net30d} title="Net over the last 30 calendar days" />
+                    <FormChip label="30d" v={s.net30d} title={s.net30d == null ? 'This window is shorter than 30 days' : 'Net over the last 30 calendar days'} />
                 </div>
                 <span className="text-3xs text-fg-5" title="Most recent closed trade">last {istStamp(s.lastTradeAt)}</span>
             </div>
@@ -308,7 +323,7 @@ function StrategyCard({ g, color, selected, expanded, onToggleSelect, onToggleEx
                             title="Open this strategy's detail page (trades, charts, AI review)">
                             Open page
                         </Link>
-                        <NewTabLink href={href} label={g.key} />
+                        <NewTabLink href={href} label={strategyLabel(g.key)} />
                     </span>
                 ) : (
                     <span className="ml-auto text-3xs text-fg-5" title="No deployment with a symbol runs this strategy, so there is no detail route to open">no detail page</span>
@@ -336,12 +351,12 @@ function DeploymentCards({ deployments, selected, onSelect, linkForDeployment })
                 const s = d.summary || {};
                 const m = d.meta || {};
                 const id = String(d.key);
-                const on = selected === id;
                 const net = n(s.netPnl) ?? 0;
                 const trades = n(s.trades) ?? 0;
-                const label = m.name || (id === 'no deployment (symbol-config mode)' ? 'No deployment (symbol-config mode)' : `${m.strategyName || 'strategy'} · ${String(m.symbol || '').replace(/^(NSE|BSE):/, '').replace(/-INDEX$/, '')}`);
+                const label = id === 'no deployment (symbol-config mode)' ? 'No deployment (symbol-config mode)' : depTitle(d, id);
                 const href = linkForDeployment(d);
                 const filterId = id === 'no deployment (symbol-config mode)' ? 'none' : id;
+                const on = selected === filterId;
                 return (
                     <article key={id} className={`rounded-lg border p-3 flex flex-col gap-2 min-w-0 transition-shadow ${on ? 'border-primary ring-1 ring-primary/60 bg-primary/5' : net < 0 ? 'border-red-500/40' : 'border-line/60'} bg-surface`}>
                         <button type="button" onClick={() => onSelect(on ? null : filterId)} aria-pressed={on}
@@ -349,9 +364,10 @@ function DeploymentCards({ deployments, selected, onSelect, linkForDeployment })
                             title={on ? 'Showing only this deployment — click to show all again' : 'Show only this deployment on this page: its trades, breakdowns, day by day and stop analysis'}>
                             <div className="flex items-start justify-between gap-2 min-w-0">
                                 <div className="min-w-0">
-                                    <h3 className="text-sm font-semibold text-fg truncate" title={label}>{label}</h3>
+                                    {/* up to three lines: leg-stop buys of one strategy differ only at the end of their names */}
+                                    <h3 className="text-sm font-semibold text-fg line-clamp-3 break-words" title={label}>{label}</h3>
                                     <div className="flex flex-wrap items-center gap-1 mt-1">
-                                        {m.strategyName && <Chip title="Strategy">{m.strategyName}</Chip>}
+                                        {m.strategyName && <Chip title="Strategy">{strategyLabel(m.strategyName)}</Chip>}
                                         {(d.symbols || []).map((sym) => <Chip key={sym} title="Underlying">{sym}</Chip>)}
                                         {m.mode && <Chip tone={String(m.mode).toUpperCase() === 'LIVE' ? 'live' : 'paper'}>{String(m.mode).toUpperCase()}</Chip>}
                                         {m.timeframe && <Chip title="Candle timeframe">{m.timeframe}m</Chip>}
@@ -401,7 +417,7 @@ function DeploymentFilter({ dep, setDep, cards, depName }) {
         <div className="flex flex-wrap items-center gap-2" data-testid="deployment-filter">
             <label className="flex items-center gap-1.5 text-2xs text-fg-4">Deployment
                 <select value={dep || 'all'} onChange={(e) => setDep(e.target.value === 'all' ? null : e.target.value)}
-                    className="h-8 max-w-[22rem] bg-slate-800 border border-line rounded-md px-2 text-xs text-fg-2" aria-label="Show one deployment">
+                    className="h-8 max-w-[22rem] bg-slate-800 border border-line rounded-md px-2 py-0 text-xs text-fg-2" aria-label="Show one deployment">
                     <option value="all">All deployments</option>
                     {opts.map((o) => <option key={o.id} value={o.id}>{o.label}{o.n != null ? ` (${o.n})` : ''}</option>)}
                 </select>
@@ -452,11 +468,11 @@ function OpenNowSingle({ open, depById, linkForDeployment }) {
                                     {rows.map((r, i) => {
                                         const d = r.deploymentId ? depById.get(String(r.deploymentId)) : null;
                                         const href = d ? linkForDeployment(d) : null;
-                                        const label = d?.meta?.name || r.strategyName || '—';
+                                        const label = d?.meta?.name || strategyLabel(r.strategyName) || '—';
                                         return (
                                             <tr key={`${r.symbol}-${i}`} className="border-t border-line-0">
                                                 <td className="py-1 pr-3">{href ? <><Link to={href} className="text-primary-ink hover:underline">{label}</Link><NewTabLink href={href} label={label} className="ml-0.5 align-middle" /></> : label}</td>
-                                                <td className="pr-3 text-fg-4">{String(r.symbol || '—').replace(/^(NSE|BSE):/, '')} · {r.type || '—'}</td>
+                                                <td className="pr-3 text-fg-4">{String(r.symbol || '—').replace(/^(NSE|BSE):/, '')} · {r.sold ? 'SOLD ' : ''}{r.optType || r.type || '—'}</td>
                                                 <td className="pr-3 text-fg-4 whitespace-nowrap">{istStamp(r.entryTime)}</td>
                                                 <td className="pr-3 text-right tabular-nums text-fg-4">{r.entryPrice == null ? '—' : `₹${r.entryPrice}`} → {r.ltp == null ? '—' : `₹${r.ltp}`}</td>
                                                 <td className="text-right">{r.mtm == null ? <span className="text-warning">no quote</span> : <Money v={r.mtm} bold />}</td>
@@ -496,11 +512,23 @@ function CostLine({ costs }) {
     );
 }
 
+/** Leg-stop buys are strategies like the others, so they are in every figure here: how many, and how much of it was real money, is said. */
+function LegStopLine({ share }) {
+    if (!share) return null;
+    const part = (m) => (share[m]?.n ? `${int(share[m].n)} ${m} (${inr(share[m].net, { sign: true })})` : null);
+    return (
+        <p className="text-2xs text-fg-4" data-testid="leg-stop-share">
+            Leg-stop buys are in these figures: {[part('PAPER'), part('LIVE')].filter(Boolean).join(' and ')}. <Link to={ROUTES.legStopCompare} className="text-primary-ink hover:underline">Compare them with each other</Link>
+        </p>
+    );
+}
+
 // ── expanded strategy panel ──────────────────────────────────────────────────
 
 function StrategyPanel({ g, color, depById, linkForDeployment, onClose }) {
     const ct = useChartTheme();
     const s = g?.summary || {};
+    const pf = profitFactor(s);
     const rows = useMemo(() => (Array.isArray(g?.daily) ? g.daily : []).map((d) => {
         const v = n(d?.net) ?? 0;
         return { date: d?.date, label: shortDate(d?.date), net: v, up: v >= 0 ? v : null, down: v < 0 ? v : null,
@@ -532,7 +560,7 @@ function StrategyPanel({ g, color, depById, linkForDeployment, onClose }) {
 
     return (
         <Card docs="live-portfolio#strategies"
-            title={<span className="inline-flex items-center gap-2"><span className="inline-block w-2.5 h-2.5 rounded-sm" style={{ backgroundColor: color }} aria-hidden="true" />{g.key}</span>}
+            title={<span className="inline-flex items-center gap-2"><span className="inline-block w-2.5 h-2.5 rounded-sm" style={{ backgroundColor: color }} aria-hidden="true" />{strategyLabel(g.key)}</span>}
             subtitle="This strategy alone, over the selected window. Same arithmetic as the header, same window."
             right={(
                 <button type="button" onClick={onClose} className="inline-flex items-center gap-1 text-2xs text-fg-5 hover:text-fg px-1.5 py-0.5 rounded border border-line-2" title="Collapse">
@@ -545,8 +573,7 @@ function StrategyPanel({ g, color, depById, linkForDeployment, onClose }) {
                     <StatTile label="Net" value={inr(s.netPnl)} tone={toneOf(s.netPnl)} hint={`${int(s.trades)} trades · ${int(s.tradingDays)} days`} />
                     <StatTile label="Per trade" value={inr(s.perTrade)} tone={toneOf(s.perTrade)} hint="Total ÷ trades" />
                     <StatTile label="Win rate" value={pct(s.winRate)} hint={`Avg win ${inr(s.avgWin)} · avg loss ${inr(s.avgLoss)}`} />
-                    <StatTile label="Profit factor" value={n(s.profitFactor) == null ? '—' : dec(s.profitFactor, 2)}
-                        tone={n(s.profitFactor) == null ? 'neutral' : n(s.profitFactor) >= 1 ? 'positive' : 'negative'} hint="Gross wins ÷ gross losses" />
+                    <StatTile label="Profit factor" value={pf.text} tone={pf.tone} hint={pf.hint} />
                     <StatTile label="Max drawdown" value={inr(s.maxDrawdown)} tone={(n(s.maxDrawdown) ?? 0) < 0 ? 'negative' : 'neutral'} hint="Deepest fall from its own peak" />
                     <StatTile label="Best / worst" value={`${inr(s.bestTrade, { compact: true })} / ${inr(s.worstTrade, { compact: true })}`} hint="Single-trade extremes" />
                 </StatRow>
@@ -654,9 +681,11 @@ export default function LivePortfolio() {
         if (days !== 'all') params.days = days;
         axios.get(`${API_URL}/analytics/live-portfolio`, { params })
             .then((r) => { if (!dead && Array.isArray(r.data?.groups?.deployment)) setCardsRes({ key: cardsKey, list: r.data.groups.deployment }); })
-            .catch(() => { /* the filtered answer's own list is shown instead */ });
+            // the filtered answer's own list is shown instead, and the page says so
+            .catch((e) => { if (!dead) setCardsRes({ key: cardsKey, list: [], err: e?.response?.data?.error || e.message }); });
         return () => { dead = true; };
     }, [dep, cardsKey, cardsRes.key, days]);
+    const cardsErr = cardsRes.key === cardsKey ? cardsRes.err || null : null;
 
     // Template names for the multi-leg view's Structure breakdown. Fetched only
     // once that view is opened; a failure leaves slugs, never a broken page.
@@ -685,8 +714,7 @@ export default function LivePortfolio() {
     const depById = useMemo(() => new Map([...deploymentCards, ...deployments].map((d) => [String(d.key), d])), [deploymentCards, deployments]);
     const depName = useCallback((id) => {
         if (id === 'none') return 'No deployment (symbol-config mode)';
-        const m = depById.get(String(id))?.meta;
-        return m ? (m.name || `${m.strategyName || 'strategy'} · ${String(m.symbol || '').replace(/^(NSE|BSE):/, '').replace(/-INDEX$/, '')}`) : String(id);
+        return depTitle(depById.get(String(id)), id);
     }, [depById]);
 
     // Card ↔ line colour: the strategy's index in the ranked list, so the same
@@ -786,10 +814,9 @@ export default function LivePortfolio() {
     const rowLabel = useCallback((row) => {
         const key = String(row?.key ?? '');
         if (!key) return '—';
-        if (!isDeploymentTab) return key;
-        const m = depById.get(key)?.meta;
-        return m ? (m.name || `${m.strategyName || 'strategy'} · ${String(m.symbol || '').replace(/^(NSE|BSE):/, '').replace(/-INDEX$/, '')}`) : key;
-    }, [depById, isDeploymentTab]);
+        if (isStrategyTab) return strategyLabel(key);
+        return isDeploymentTab ? depTitle(depById.get(key), key) : key;
+    }, [depById, isDeploymentTab, isStrategyTab]);
 
     // ── drill-down: a breakdown row opened into the deployments in it ────────
     // Keyed to the request, so a new window closes every row instead of showing
@@ -801,10 +828,7 @@ export default function LivePortfolio() {
         if (ids.has(id)) ids.delete(id); else ids.add(id);
         return { reqKey, ids: [...ids] };
     }), [reqKey]);
-    const depLabel = useCallback((id) => {
-        const m = depById.get(String(id))?.meta;
-        return m ? (m.name || `${m.strategyName || 'strategy'} · ${String(m.symbol || '').replace(/^(NSE|BSE):/, '').replace(/-INDEX$/, '')}`) : String(id);
-    }, [depById]);
+    const depLabel = useCallback((id) => depTitle(depById.get(String(id)), id), [depById]);
 
     const columns = useMemo(() => COLS.map((c) => ({
         key: c.k,
@@ -885,7 +909,7 @@ export default function LivePortfolio() {
     
     const axisTick = { fontSize: ct.type['5xs'], fill: ct.text.secondary };
     const calendarDays = days === 'all' ? null : (Number(days) || null);
-    const pf = n(summary?.profitFactor);
+    const pf = profitFactor(summary);
     const expandedGroup = expanded ? strategyByKey.get(expanded) : null;
     const viewMeta = VIEWS.find((v) => v.id === view) || VIEWS[0];
 
@@ -961,20 +985,21 @@ export default function LivePortfolio() {
 
                     {/* ── 1 · Combined summary ───────────────────────────── */}
                     <StatRow cols={5}>
-                        <StatTile label="Net P&L" hero value={inr(summary.netPnl)} tone={toneOf(summary.netPnl)} hint={`${int(summary.trades)} closed trades · ${int(summary.tradingDays)} trading days`} />
+                        <StatTile label="Net P&L" hero value={inr(summary.netPnl)} tone={toneOf(summary.netPnl)} hint={`${int(summary.trades)} closed trades · ${int(summary.tradingDays)} trading days${n(data?.capped) ? ` · only the newest ${int(data.capped)} are read` : ''}`} />
                         <StatTile label="Per trade" value={inr(summary.perTrade)} tone={toneOf(summary.perTrade)} hint="Total ÷ trades — scratches included" />
                         <StatTile label="Win rate" value={pct(summary.winRate)} hint={`Avg win ${inr(summary.avgWin)} · avg loss ${inr(summary.avgLoss)}`} />
-                        <StatTile label="Profit factor" value={pf == null ? '—' : dec(pf, 2)} tone={pf == null ? 'neutral' : pf >= 1 ? 'positive' : 'negative'}
-                            hint={pf == null ? 'No losing trades in this window' : 'Gross wins ÷ gross losses'} />
+                        <StatTile label="Profit factor" value={pf.text} tone={pf.tone} hint={pf.hint} />
                         <StatTile label="Max drawdown" value={inr(summary.maxDrawdown)} tone={(n(summary.maxDrawdown) ?? 0) < 0 ? 'negative' : 'neutral'}
                             hint={`Best day ${inr(summary.bestDay)} · worst day ${inr(summary.worstDay)}`} />
                     </StatRow>
                     <CostLine costs={summary.costs} />
+                    <LegStopLine share={summary.legStop} />
 
                     {/* ── 1b · Deployments — click one to filter the page ─── */}
                     <Card docs="live-portfolio#strategies" title="Deployments"
                         subtitle="One card per deployment, ranked by net. Click a card to see only its results on this page — trades, breakdowns, day by day and the stop analysis."
                         right={<span>{int(deploymentCards.length)} deployment{deploymentCards.length === 1 ? '' : 's'}{dep ? ' · 1 selected' : ''}</span>}>
+                        {cardsErr && dep && <p role="alert" className="text-2xs text-warning mb-2">The other deployments could not be read ({String(cardsErr)}). Only the selected one is listed; Refresh to try again.</p>}
                         <DeploymentCards deployments={deploymentCards} selected={dep} onSelect={setDep} linkForDeployment={linkForDeployment} />
                     </Card>
 
@@ -1043,7 +1068,7 @@ export default function LivePortfolio() {
                                         <ReferenceLine y={0} stroke={ct.axis} ifOverflow="extendDomain" />
                                         <Line type="monotone" name="Combined" dataKey="Combined" stroke={ct.mark.equity} strokeWidth={2.5} dot={false} isAnimationActive={false} />
                                         {strategies.filter((g) => selectedKeys.includes(g.key)).map((g) => (
-                                            <Line key={g.key} type="monotone" name={g.key} dataKey={g.key} stroke={colorOf(g.key)} strokeWidth={1.5} dot={false} isAnimationActive={false} />
+                                            <Line key={g.key} type="monotone" name={strategyLabel(g.key)} dataKey={g.key} stroke={colorOf(g.key)} strokeWidth={1.5} dot={false} isAnimationActive={false} />
                                         ))}
                                     </ComposedChart>
                                 </ZoomableChart>
@@ -1117,7 +1142,7 @@ export default function LivePortfolio() {
                     {/* ── 9 · Every round trip ───────────────────────────── */}
                     <Card docs="live-portfolio#round-trips" title={`Round trips${dep ? ` — ${depName(dep)}` : ''}`}
                         subtitle="Every closed trade in this window. Open a row for its minute-by-minute path with India VIX, and to replay it with no stop (held to its target or the time exit).">
-                        <RoundTripsTable filters={{ deploymentId: dep || 'all', days }} depLabel={(id, s) => `${depName(id)}${s && !depName(id).includes(s) ? ` · ${s}` : ''}`} onDetails={setDetailId}
+                        <RoundTripsTable filters={{ deploymentId: dep || 'all', days }} depLabel={(id, s) => { const name = depName(id); return !s || name.includes(s) || (depById.get(id)?.meta?.name && /^Leg-stop buy/.test(s)) ? name : `${name} · ${s}`; }} onDetails={setDetailId}
                             emptyText={`No closed trade${days !== 'all' ? ` in the last ${days} days` : ''}.`} />
                     </Card>
 

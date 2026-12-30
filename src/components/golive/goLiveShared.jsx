@@ -13,11 +13,12 @@ import { GOLIVE, errText, OVERRIDE_PHRASE, gateBadge } from './goLiveApi.js';
 const GROUP_LABEL = {
     venue: 'Broker connection',
     drill: 'Broker drill (real order path)',
+    link: 'The multi-leg strategy it follows',
     evidence: 'Evidence the strategy makes money',
     risk: 'Risk limits',
     system: 'System health',
 };
-const GROUP_ORDER = ['venue', 'drill', 'evidence', 'risk', 'system'];
+const GROUP_ORDER = ['venue', 'drill', 'link', 'evidence', 'risk', 'system'];
 const LEVEL_CHIP = {
     hard: { tone: 'critical', text: 'must pass', title: 'Cannot be overridden — the order path is unproven or broken' },
     soft: { tone: 'warning', text: 'evidence', title: 'Can be overridden with a written reason, recorded with the promotion' },

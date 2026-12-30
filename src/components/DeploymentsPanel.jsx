@@ -37,6 +37,7 @@ import { useEscapeKey } from '../hooks/useEscapeKey.js';
 import { useConfirm } from './confirmContext.js';
 import { toast } from './toastStore.js';
 import DeltaInstrumentPicker from './delta/DeltaInstrumentPicker';
+import WholeNumberInput from './WholeNumberInput.jsx';
 import DeltaParams from './delta/DeltaParams';
 import { isDeltaSymbol } from './delta/deltaFormat.js';
 import { Segmented } from './viz/primitives';
@@ -45,6 +46,7 @@ import { GOLIVE } from './golive/goLiveApi.js';
 import DocLink from './DocLink.jsx';
 import useCollapse from '../hooks/useCollapse.js';
 import VersionHistory from './VersionHistory.jsx';
+import { leftOutWords, splitDeployments } from './singleleg/legstop/legStopFormat.js';
 
 
 // Fallback list — used only if /api/strategies/registry doesn't respond
@@ -180,11 +182,15 @@ function DeploymentsPanel({ onTest, onSim, onManualTrade, sessionHealth, globalC
     // aggregation for all cards (badges next to each Results button).
     // { [deploymentId]: { d7: {pnl,trades,wins}, d30: {...} } }
     const [pnlSummary, setPnlSummary] = useState({});
+    const [linkedCount, setLinkedCount] = useState(0);
     const fetchAll = React.useCallback(async () => {
         setLoading(true); setError(null);
         try {
             const res = await axios.get(`${API_URL}/deployments`);
-            setDeployments(Array.isArray(res.data) ? res.data : []);
+            // (leg-stop buys take their signals from a multi-leg strategy: they have a panel of their own)
+            const { own, linked } = splitDeployments(res.data);
+            setDeployments(own);
+            setLinkedCount(linked);
         } catch (err) {
             setError(err.response?.data?.error || err.message);
         } finally {
@@ -244,8 +250,8 @@ function DeploymentsPanel({ onTest, onSim, onManualTrade, sessionHealth, globalC
             return res;
         } catch (err) {
             const msg = err.response?.data?.error || err.message;
-            toast.error(`${label} failed: ${msg}`);
-            throw err;
+            toast.error(`${label} failed: ${msg}`);   // said here; nobody is waiting for the error itself
+            return null;
         }
     }
 
@@ -443,6 +449,7 @@ function DeploymentsPanel({ onTest, onSim, onManualTrade, sessionHealth, globalC
                 </div>
             )}
 
+            {linkedCount > 0 && <p className="mb-3 text-2xs text-fg-5">{leftOutWords(linkedCount, 'listed apart, under “Leg-stop buys” below')}.</p>}
             {counts.all === 0 && !loading && (
                 <div className="text-center py-8 text-fg-5 text-sm bg-slate-900/40 rounded border border-dashed border-line">
                     No deployments yet. Click <b>+ Add Deployment</b> to wire up a strategy on a symbol.
@@ -570,6 +577,7 @@ function PnlBadge({ label, stats }) {
  */
 function LotsControl({ lots, lotSize, isLive, disabled, onSetLots }) {
     const [pending, setPending] = useState(null);
+    if (pending != null && pending === lots) setPending(null);   // saved: a later change from elsewhere is not an edit of ours
     const shown = pending == null ? lots : pending;
     const dirty = pending != null && pending !== lots;
     const bump = (delta) => setPending(Math.max(1, Math.min(500, shown + delta)));
@@ -1250,8 +1258,8 @@ function CreateDeployment({ defaults, strategies, savedConfigs, onClose, onCreat
                         <div className="space-y-2">
                             <DeltaInstrumentPicker id="deploy-delta-symbol" value={symbol} onChange={(sym) => setSymbol(sym)} />
                             <label htmlFor="deploy-delta-contracts" className="block text-xs text-fg-4">Contracts per entry
-                                <input id="deploy-delta-contracts" type="number" min="1" step="1" className="mt-0.5 w-full bg-slate-900 border border-line rounded px-2 py-1 text-fg"
-                                    value={deltaParams.lots} onChange={(e) => setDeltaParams({ ...deltaParams, lots: Math.max(1, parseInt(e.target.value, 10) || 1) })} />
+                                <WholeNumberInput id="deploy-delta-contracts" className="mt-0.5 w-full bg-slate-900 border border-line rounded px-2 py-1 text-fg"
+                                    value={deltaParams.lots} onChange={(lots) => setDeltaParams({ ...deltaParams, lots })} />
                             </label>
                             <DeltaParams symbol={symbol} params={deltaParams} onChange={setDeltaParams} showBacktestFields={false} idPrefix="deploy-delta" />
                         </div>
@@ -1259,13 +1267,15 @@ function CreateDeployment({ defaults, strategies, savedConfigs, onClose, onCreat
                     <label className="block">
                         <span className="text-xs text-fg-4">Symbol</span>
                         <select className="mt-0.5 w-full bg-slate-900 border border-line rounded px-2 py-1 text-fg" value={symbol} onChange={(e) => setSymbol(e.target.value)}>
-                            {KNOWN_SYMBOLS.map(s => <option key={s} value={s}>{s}</option>)}
+                            {/* a saved config may name another symbol: shown as it is, never as the first of the list */}
+                            {(KNOWN_SYMBOLS.includes(symbol) ? KNOWN_SYMBOLS : [symbol, ...KNOWN_SYMBOLS]).map(s => <option key={s} value={s}>{s}</option>)}
                         </select>
                     </label>
                     )}
                     <label className="block">
                         <span className="text-xs text-fg-4">Strategy</span>
                         <select className="mt-0.5 w-full bg-slate-900 border border-line rounded px-2 py-1 text-fg" value={strategyName} onChange={(e) => setStrategyName(e.target.value)}>
+                            {!stratList.some(s => (s?.id || s) === strategyName) && <option value={strategyName}>{strategyName} (not in this version)</option>}
                             {stratList.map(s => {
                                 const id = s?.id || s;
                                 const label = s?.label || s;
@@ -1276,7 +1286,7 @@ function CreateDeployment({ defaults, strategies, savedConfigs, onClose, onCreat
                     <label className="block">
                         <span className="text-xs text-fg-4">Resolution (minutes)</span>
                         <select className="mt-0.5 w-full bg-slate-900 border border-line rounded px-2 py-1 text-fg" value={resolution} onChange={(e) => setResolution(e.target.value)}>
-                            {RESOLUTIONS.map(r => <option key={r} value={r}>{r}m</option>)}
+                            {(RESOLUTIONS.includes(resolution) ? RESOLUTIONS : [resolution, ...RESOLUTIONS]).map(r => <option key={r} value={r}>{r}m</option>)}
                         </select>
                     </label>
                     <label className="block">

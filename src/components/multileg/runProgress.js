@@ -24,33 +24,92 @@ export function parseNote(note) {
     return { label: m[1].trim(), done: Math.min(done, total), total };
 }
 
-export function estimateStageSizes({ budget = {}, symbols = 1, strategies = 12, directional = 0, neutral = 0, entryStyle = 'both' } = {}) {
+/**
+ * About how many tests each step has. `windows` = how many day windows (a structure held over days is tested once in each,
+ * an `intraday` one answers them all); `grids` = the sweep's combinations per structure, when the server gave them;
+ * `plan` = the guided search's numbers (the server's planNumbers), null = every combination.
+ */
+export function estimateStageSizes({ budget = {}, symbols = 1, strategies = 12, directional = 0, neutral = 0, intraday = 0, entryStyle = 'both', windows = 1, grids = null, plan = null } = {}) {
     const sym = Math.max(1, Number(symbols) || 1);
+    const w = Math.max(1, Number(windows) || 1);
     const signalOnly = entryStyle === 'signal-only';
-    const signalPairings = sym * strategies * (signalOnly ? directional + neutral : directional);
-    const clockPairings = signalOnly ? 0 : sym * neutral;
-    const grid = budget.gridDensity >= 3 ? 3500 : budget.gridDensity === 2 ? 700 : 130;
+    const neutralLanes = intraday + (neutral - intraday) * w;
+    const signalPairings = sym * strategies * (signalOnly ? directional * w + neutralLanes : directional * w);
+    const clockPairings = signalOnly ? 0 : sym * neutralLanes;
+    const usual = budget.gridDensity >= 3 ? 3500 : budget.gridDensity === 2 ? 700 : 130;
+    const cap = (n) => Math.min(Number(budget.sweepCap ?? n), n);
+    const grid = grids?.length ? grids.reduce((a, n) => a + (plan ? n : cap(n)), 0) / grids.length : cap(usual);
+    const draws = 1 + (Number(budget.explore) || 0);
+    const survivors1 = Number(budget.survivors1) || 0;
+    const samples = Number(budget.signalSamples) || 0;
+    const survivors2 = Number(budget.survivors2) || 0;
+    if (!plan) {
+        return { 1: signalPairings * draws + clockPairings, 2: survivors1 * samples, 3: Math.round(survivors2 * grid), 4: Number(budget.champions) || 3 };
+    }
+    // each cut of the broad race goes on with half of the strategies before it; a survivor stops a few rounds after its best
+    const parts = plan.parts.map((x) => Math.ceil(draws * x));
+    const raced = parts.reduce((a, n, k) => a + (n - (k ? parts[k - 1] : 0)) / 2 ** k, 0);
+    const rounds = (most, first, step, patience) => Math.min(most, first + step * (patience + 1));
     return {
-        1: signalPairings * (1 + (Number(budget.explore) || 0)) + clockPairings,
-        2: (Number(budget.survivors1) || 0) * (Number(budget.signalSamples) || 0),
-        3: (Number(budget.survivors2) || 0) * Math.min(Number(budget.sweepCap ?? grid), grid),
+        1: Math.round(signalPairings * raced + clockPairings),
+        2: survivors1 * rounds(samples, plan.signalFirst, plan.signalStep, plan.signalPatience),
+        3: Math.round(survivors2 * rounds(Math.min(grid, plan.gridMost), plan.gridFirst, plan.gridStep * (w > 1 ? 2 : 1), plan.gridPatience)),
         4: Number(budget.champions) || 3,
     };
 }
 
-export function sizesForRequest(req, templates = [], fallbackBudget = {}) {
+const isDirectional = (t) => /^bull|^bear/.test(String(t.outlook));
+
+/**
+ * One structure in the sweep: { key, name, size (all its combinations), tested, left }. Over the `limit` the server gives up
+ * its IV-percentile gate, then the signal-exit switch, until it fits (backend jointOptimizer.js, step 3): `left` names them,
+ * null = it is still too big and not tuned at all.
+ */
+function sweptOf(t, { d, onSignal, gridSizes, noGate, limit }) {
+    const lanes = onSignal ? 2 : 1;   // entered on a signal: also swept with the signal's own exit on and off
+    const size = (gridSizes[t.key]?.[d] || 0) * lanes, bare = noGate?.[t.key]?.[d] || size / lanes, left = [];
+    let n = size;
+    if (n > limit && bare * lanes < n) { n = bare * lanes; left.push('min_ivp'); }
+    if (n > limit && onSignal) { n = bare; left.push('use_signal_exit'); }
+    return { key: t.key, name: t.name || t.key, size, tested: n > limit ? 0 : n, left: n > limit ? null : left };
+}
+
+/**
+ * The structures of a run for the estimate; `gridSizes` = { structure: [combinations at density 1, 2, 3] } from the server,
+ * `noGate` the same without the IV-percentile gate. With a `limit` also `over`: those with more than it, the biggest first.
+ */
+export function structuresOf(pool, { density = 1, entryStyle = 'both', gridSizes = null, noGate = null, limit = null } = {}) {
+    const directional = pool.filter(isDirectional).length;
+    const d = Math.max(1, Math.min(3, Number(density) || 1)) - 1;
+    const swept = gridSizes ? pool.map((t) => sweptOf(t, { d, onSignal: entryStyle === 'signal-only' || isDirectional(t), gridSizes, noGate, limit: limit || Infinity })).filter((x) => x.size) : null;
+    return {
+        directional, neutral: pool.length - directional,
+        intraday: pool.filter((t) => !isDirectional(t) && t.intraday).length,
+        grids: swept && swept.map((x) => x.tested),
+        over: (swept || []).filter((x) => x.size > (limit || Infinity)).sort((a, b) => b.size - a.size),
+    };
+}
+
+export function sizesForRequest(req, templates = [], fallbackBudget = {}, gridSizes = null) {
     const request = req || {};
+    const budget = { ...fallbackBudget, ...(request.budget || {}) };
     const byOutlook = typeof request.templates === 'string' && request.templates !== 'all';
     const pool = byOutlook ? templates.filter(t => String(t.outlook).startsWith(request.templates)) : templates;
-    const directional = pool.filter(t => /^bull|^bear/.test(String(t.outlook))).length;
     return estimateStageSizes({
-        budget: { ...fallbackBudget, ...(request.budget || {}) },
+        budget,
         symbols: (request.symbols || []).length,
         strategies: Number(request.strategies) || 12,
-        directional,
-        neutral: pool.length - directional,
+        ...structuresOf(pool, { density: budget.gridDensity, entryStyle: request.entry_style, gridSizes }),
         entryStyle: request.entry_style,
+        windows: (request.day_windows || []).length || 1,
+        plan: request.search_plan || null,
     });
+}
+
+/** A guided step runs in rounds: "structure sweep, round 3:" → { label: "structure sweep", round: 3 }. */
+export function roundOf(label) {
+    const m = /^(.*), round (\d+):?$/.exec(String(label || ''));
+    return m ? { label: m[1], round: Number(m[2]) } : { label: String(label || ''), round: null };
 }
 
 export function runSteps(job, sizes = {}, track = null) {
@@ -77,6 +136,11 @@ export function runSteps(job, sizes = {}, track = null) {
             const sweep = Number(track?.totals?.['3|structure sweep']) || estimate;
             done = sweep + note.done;
             total = sweep + note.total;
+        } else if (note && roundOf(note.label).round) {
+            // the rounds to come are not known yet: at least what is asked so far, at first the usual number
+            done = note.done;
+            total = Math.max(note.total, estimate);
+            return { ...step, status: live ? 'running' : 'stopped', done, total, frac: total ? done / total : 0, round: roundOf(note.label).round };
         } else if (note) {
             done = note.done;
             total = note.total;
@@ -120,7 +184,7 @@ export function recordSample(track, job, at, sizes = null) {
     const running = job?.status === 'running';
     const peak = running && sizes ? Math.max(Number(base.peak) || 0, runSteps(job, sizes, base).overall) : Number(base.peak) || 0;
     if (!running || !note || stage === 0) return { ...base, peak, at };
-    const key = `${stage}|${note.label}`;
+    const key = `${stage}|${roundOf(note.label).label}`;
     const sameSegment = base.key === key && base.samples.length && note.done >= base.samples[base.samples.length - 1][1];
     let samples = sameSegment ? base.samples : [];
     const origin = sameSegment && base.origin ? base.origin : [at, note.done];

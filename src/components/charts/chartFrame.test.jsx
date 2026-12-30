@@ -4,12 +4,13 @@
  * the navigator, full screen and the CSV export.
  */
 import React from 'react';
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, renderHook, act, within } from '@testing-library/react';
 import { LineChart, Line, XAxis, YAxis } from 'recharts';
 import ZoomableChart from './ZoomableChart.jsx';
 import { useChartZoom, clampWindow, zoomWindow, panWindow, indexOf } from './useChartZoom.jsx';
-import { zoomDomain, panDomain, pxToValue, fracAcross, rowsToCsv, fileStem, numericDomain } from './chartFrameMath.js';
+import { zoomDomain, panDomain, pxToValue, fracAcross, rowsToCsv, fileStem, numericDomain, niceTicks, chartToPng } from './chartFrameMath.js';
+import { toast } from '../toastStore.js';
 
 const rows = Array.from({ length: 20 }, (_, i) => ({ i, v: i * 10, label: `d${i}` }));
 
@@ -118,4 +119,46 @@ describe('ZoomableChart', () => {
         expect(lines[0]).toBe('i,v,label');
         expect(lines.length).toBe(1 + 12);
     });
+
+    it('leaves the browser its own keys: Ctrl+F, Ctrl+0, Ctrl and +', () => {
+        render(<Chart />); const frame = screen.getByTestId('chart-frame');
+        for (const [key, more] of [['f', { ctrlKey: true }], ['+', { metaKey: true }], ['0', { ctrlKey: true }], ['ArrowLeft', { altKey: true }]]) expect(fireEvent.keyDown(frame, { key, ...more })).toBe(true);   // not prevented
+        expect(screen.queryByRole('dialog')).toBeNull(); expect(screen.getByText('20 pts')).toBeInTheDocument();
+    });
+
+    it('Ctrl + wheel zooms at the cursor, a plain wheel is the page’s, and a double click goes back', () => {
+        render(<Chart />); const frame = screen.getByTestId('chart-frame'); expect(fireEvent.wheel(frame, { deltaY: 100 })).toBe(true); expect(screen.getByText('20 pts')).toBeInTheDocument();
+        expect(fireEvent.wheel(frame, { deltaY: -100, ctrlKey: true })).toBe(false); expect(screen.getByText('16/20')).toBeInTheDocument(); expect(fireEvent.wheel(frame, { deltaX: 30, deltaY: 1 })).toBe(false); expect(fireEvent.wheel(frame, { deltaY: 0, ctrlKey: true })).toBe(true);
+        fireEvent.doubleClick(frame); expect(screen.getByText('20 pts')).toBeInTheDocument();
+    });
+
+    it('the hand pans a zoomed chart by dragging', () => {
+        render(<Chart />); const frame = screen.getByTestId('chart-frame'); fireEvent.keyDown(frame, { key: '+' }); const at = () => Number(screen.getByRole('slider', { name: 'Visible part of the chart' }).getAttribute('aria-valuenow')); const before = at();
+        Object.defineProperty(frame, 'clientWidth', { value: 400 }); fireEvent.pointerDown(frame, { button: 0, shiftKey: true, clientX: 200, clientY: 50 }); fireEvent.pointerMove(frame, { clientX: 100, clientY: 50 }); fireEvent.pointerUp(frame); expect(at()).toBeGreaterThan(before); const now = at(); fireEvent.pointerMove(frame, { clientX: 0, clientY: 0 }); expect(at()).toBe(now);
+    });
+
+    it('an image of the chart: a failure is said, never silent', async () => {
+        const said = vi.spyOn(toast, 'error').mockImplementation(() => {}); render(<Chart />); fireEvent.click(screen.getByRole('button', { name: /Download PNG|image/i })); await vi.waitFor(() => expect(said).toHaveBeenCalledWith(expect.stringContaining('Could not save the chart image')));
+    });
+});
+
+describe('the picture', () => {
+    const root = () => { const el = document.createElement('div'); el.innerHTML = '<svg class="recharts-surface"></svg><ul><li class="recharts-legend-item"><svg><path fill="#f00"></path></svg> value </li><li class="recharts-legend-item"><svg><path fill="none" stroke="#0f0"></path></svg> other</li><li class="recharts-legend-item">bare</li></ul>'; return el; };
+    const canvas = (blob) => { const calls = []; const g = new Proxy({}, { get: (t, k) => (k in t ? t[k] : (...a) => calls.push([k, ...a])), set: (t, k, v) => { t[k] = v; calls.push([k, v]); return true; } }); vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(g); vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((done) => done(blob)); return calls; };
+    const image = (ok) => vi.stubGlobal('Image', class { set src(v) { this.url = v; queueMicrotask(() => (ok ? this.onload() : this.onerror())); } });
+    afterEach(() => vi.unstubAllGlobals());
+    it('is the chart on the page colour with its legend in the lines’ colours', async () => {
+        image(true); const calls = canvas(new Blob(['x'])); expect(await chartToPng(root(), { background: '#123456' })).toBeInstanceOf(Blob); expect(calls).toContainEqual(['fillStyle', '#123456']); expect(calls.filter(([k]) => k === 'fillText').map(([, t]) => t)).toEqual(['value', 'other', 'bare']); for (const c of ['#f00', '#0f0', '#888']) expect(calls).toContainEqual(['fillStyle', c]);
+    });
+    it('and says which step failed', async () => {
+        await expect(chartToPng(document.createElement('div'))).rejects.toThrow('no chart to export'); image(false); canvas(null); await expect(chartToPng(root())).rejects.toThrow('could not be drawn'); image(true); await expect(chartToPng(root())).rejects.toThrow('PNG encoding failed');
+    });
+});
+
+describe('ticks of a zoomed axis', () => {
+    it('numbers by 1, 2 or 5; time by whole minutes and hours on India’s clock', () => {
+        expect(niceTicks([-1.47, 3.9])).toEqual([-1, 0, 1, 2, 3]); expect(niceTicks([0, 1000])).toEqual([0, 200, 400, 600, 800, 1000]); expect(niceTicks(null)).toBeUndefined(); expect(niceTicks([5, 5])).toEqual([5]);
+        const hm = (t) => new Date(t + 5.5 * 3600e3).toISOString().slice(11, 16), day = (h) => Date.parse(`2026-12-30T${h}:00Z`); expect(niceTicks([day('03:45'), day('10:15')], { time: true }).map(hm)).toEqual(['10:00', '12:00', '14:00']); expect(niceTicks([day('04:03'), day('04:23')], { time: true }).map(hm)).toEqual(['09:35', '09:40', '09:45', '09:50']);
+    });
+    it('cells of a CSV: dates, blanks and nested values', () => { expect(rowsToCsv([{ d: new Date('2026-12-30T00:00:00Z'), b: null, n: 1 }, null, { d: 'x', n: { y: 1 } }])).toBe('d,b,n\n2026-12-30T00:00:00.000Z,,1\nx,,'); expect(rowsToCsv(null)).toBe(''); expect(zoomDomain(null, 2)).toBeNull(); expect(panDomain(null, 1)).toBeNull(); expect(pxToValue(1, 0, 0, [0, 1])).toBeNull(); expect(fracAcross(1, 0, 0)).toBe(0.5); });
 });

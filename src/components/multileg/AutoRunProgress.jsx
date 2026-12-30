@@ -40,8 +40,9 @@ function stepDetail(step, eta, idleMs) {
     if (step.status === 'done') return 'done';
     if (step.status === 'stopped') return `stopped at ${pct}`;
     if (step.status === 'running') {
-        if (idleMs) return `${pct} · no progress`;
-        return eta ? `${pct} · ${formatDuration(secs)} left` : `${pct} · estimating…`;
+        const at = step.round ? `round ${step.round} · ${pct}` : pct;
+        if (idleMs) return `${at} · no progress`;
+        return eta ? `${at} · ${formatDuration(secs)} left` : `${at} · estimating…`;
     }
     if (!eta) return 'waiting';
     return secs < 60 ? '<1 min' : `~${formatDuration(secs)}`;

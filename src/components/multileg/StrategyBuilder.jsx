@@ -10,6 +10,7 @@ import {
 } from './builderFormat';
 import { API_URL } from '../../config/api.js';
 import DocLink from '../DocLink.jsx';
+import WholeNumberInput from '../WholeNumberInput.jsx';
 import { Panel } from '../viz/primitives';
 
 /**
@@ -110,7 +111,9 @@ export default function StrategyBuilder() {
     const [count, setCount] = useState(12);              // strikes each side of ATM in the ladder
 
     // chain (strike picker)
-    const [chain, setChain] = useState(null);
+    // kept with the symbol it was asked for: another index's strikes and expiry must never seed this one's legs
+    const [chainOf, setChainOf] = useState({ symbol: null, data: null });
+    const chain = chainOf.symbol === symbol ? chainOf.data : null;
     const [chainErr, setChainErr] = useState(null);
     const [chainLoading, setChainLoading] = useState(false);
     const [chainView, setChainView] = useState('ltp');   // ltp | oi | greeks
@@ -149,6 +152,7 @@ export default function StrategyBuilder() {
 
     // templates + save
     const [templates, setTemplates] = useState([]);
+    const [listErr, setListErr] = useState({ templates: null, deployments: null });
     // live/paper deployments, so an existing position can be pulled apart here
     const [deployments, setDeployments] = useState([]);
     const [depKey, setDepKey] = useState('');
@@ -160,6 +164,8 @@ export default function StrategyBuilder() {
 
     const abortRef = useRef(null);
     const seqRef = useRef(0);
+    const chainSeq = useRef(0);           // only the last chain asked for is shown
+    const seedWaiting = useRef(null);     // { template, name, params }: a template to place once this symbol's chain is here
     const atmRowRef = useRef(null);
 
     // Anchor for the what-if spot slider. It must NOT come from the analyze
@@ -182,32 +188,42 @@ export default function StrategyBuilder() {
     // ── templates (once) ─────────────────────────────────────────────────────
     useEffect(() => {
         let dead = false;
+        const why = (e) => e.response?.data?.error || e.message;
         axios.get(`${API_URL}/multileg/deployments`)
-            .then(r => setDeployments(Array.isArray(r.data?.deployments) ? r.data.deployments : []))
-            .catch(() => setDeployments([]));
+            .then(r => { if (!dead) setDeployments(Array.isArray(r.data?.deployments) ? r.data.deployments : []); })
+            .catch(e => { if (!dead) setListErr(x => ({ ...x, deployments: why(e) })); });
         axios.get(`${API_URL}/multileg/templates`)
             .then(r => { if (!dead) setTemplates(Array.isArray(r.data) ? r.data : []); })
-            .catch(() => { if (!dead) setTemplates([]); });
+            .catch(e => { if (!dead) setListErr(x => ({ ...x, templates: why(e) })); });
         return () => { dead = true; };
     }, []);
 
     // ── chain (symbol / expiry / depth) ──────────────────────────────────────
     const loadChain = useCallback(() => {
-        let dead = false;
+        const mine = ++chainSeq.current;
         setChainLoading(true); setChainErr(null);
         const params = { symbol, count };
         if (expiry) params.expiry = expiry;
         axios.get(`${API_URL}/multileg/builder/chain`, { params })
-            .then(r => { if (!dead) { setChain(r.data || null); setChainErr(null); } })
-            .catch(e => {
-                if (dead) return;
-                setChain(null);
-                setChainErr(e.response?.data?.error || e.message || 'chain unavailable');
+            .then(r => {
+                if (mine !== chainSeq.current) return;
+                setChainOf({ symbol, data: r.data || null });
+                const w = seedWaiting.current;
+                seedWaiting.current = null;
+                if (w && r.data) placeTemplate(w.template, r.data, expiry, w.params);
             })
-            .finally(() => { if (!dead) setChainLoading(false); });
-        return () => { dead = true; };
+            .catch(e => {
+                if (mine !== chainSeq.current) return;
+                const msg = e.response?.data?.error || e.message || 'chain unavailable';
+                setChainOf({ symbol, data: null });
+                setChainErr(msg);
+                const w = seedWaiting.current;
+                seedWaiting.current = null;
+                if (w) setDepNote(`${w.name}'s template could not be placed: the ${shortSym(symbol)} chain is unavailable (${msg}).`);
+            })
+            .finally(() => { if (mine === chainSeq.current) setChainLoading(false); });
     }, [symbol, expiry, count]);
-    useEffect(() => loadChain(), [loadChain]);
+    useEffect(() => { loadChain(); return () => { chainSeq.current += 1; }; }, [loadChain]);
 
     // Park the ladder on ATM rather than at the top — the strikes anyone cares
     // about are the middle ones. Re-run on a view switch too: the three views
@@ -241,6 +257,7 @@ export default function StrategyBuilder() {
     const changeSymbol = (v) => {
         setSymbol(v); setExpiry(''); setLegs([]); setActiveLegId(null); setRatioMult(1);
         setResp(null); setErr(null); setTplKey(''); setSaveState(null);
+        setDepKey(''); setDepNote(null); seedWaiting.current = null;
     };
 
     // ── request body (memoised, and serialised as the effect key) ────────────
@@ -333,13 +350,13 @@ export default function StrategyBuilder() {
     });
     const reverseAll = () => setLegs(ls => ls.map(l => ({ ...l, action: l.action === 'BUY' ? 'SELL' : 'BUY' })));
     const addLeg = (over = {}) => setLegs(ls => (ls.length >= MAX_LEGS ? ls : [...ls, newLeg({
-        strike: chain?.atm ?? '', expiry: chain?.expiry || expiry || '', ...over,
+        strike: chain?.atm ?? '', expiry: expiry || chain?.expiry || '', ...over,
     })]));
     const syncExpiries = () => {
-        const e = chain?.expiry || expiry;
+        const e = expiry || chain?.expiry;
         if (e) setLegs(ls => ls.map(l => ({ ...l, expiry: e })));
     };
-    const clearLegs = () => { setLegs([]); setActiveLegId(null); setTplKey(''); setRatioMult(1); };
+    const clearLegs = () => { setLegs([]); setActiveLegId(null); setTplKey(''); setRatioMult(1); seedWaiting.current = null; };
 
     // ── STRUCTURE ADJUSTERS ──────────────────────────────────────────────────
     // Every one of these moves strikes by the CHAIN's own step, so a structure
@@ -428,13 +445,16 @@ export default function StrategyBuilder() {
         setDepKey(key);
         setSaveState(null);
         setDepNote(null);
+        setTplKey('');
+        seedWaiting.current = null;
         setRatioMult(1);                 // the loaded ratios become the new baseline
         if (!key) return;
         const d = deployments.find(x => String(x._id) === key);
         if (!d) return;
 
         // switching underlying invalidates strikes AND the step, so follow it
-        if (d.symbol && d.symbol !== symbol) { setSymbol(d.symbol); setExpiry(''); }
+        const moved = d.symbol && d.symbol !== symbol;
+        if (moved) { setSymbol(d.symbol); setExpiry(''); setLegs([]); setActiveLegId(null); setResp(null); setErr(null); }
 
         const pos = d.position || {};
         const live = [...(pos.legs || []), ...(pos.closedLegs || [])]
@@ -450,15 +470,23 @@ export default function StrategyBuilder() {
                 premium: num(l.entryPrice) > 0 ? String(l.entryPrice) : '',
             })));
             setActiveLegId(null);
+            const openLots = num(pos.lots) || num(d.lots) || 1;
+            setLots(openLots);           // the rupees shown are this position's, not one lot's
             const closed = (pos.closedLegs || []).length;
-            setDepNote(`Loaded the OPEN position at its entry fills${closed ? ` — includes ${closed} leg(s) already closed` : ''}. Clear a premium to re-price it live.`);
+            setDepNote(`Loaded the OPEN position (${openLots} lot${openLots === 1 ? '' : 's'}) at its entry fills${closed ? ` — includes ${closed} leg(s) already closed` : ''}. Clear a premium to re-price it live.`);
             return;
         }
 
         // nothing open — resolve the recipe at today's ATM
         if (d.template && d.template !== 'custom') {
-            seedTemplate(d.template);
-            setDepNote(`${d.name} is ${pos.state || 'IDLE'} — no live position to copy, so its template was resolved at today's ATM.`);
+            const t = templates.find(x => x.key === d.template);
+            if (!t) { setDepNote(`${d.name}'s template “${d.template}” is not in the template list, so there is nothing to place.`); return; }
+            setTplKey(d.template);
+            setLots(num(d.lots) || 1);
+            setDepNote(`${d.name} is ${pos.state || 'IDLE'} — no live position to copy, so its strikes are placed around today's ATM by its own settings.${t.strikeMode === 'zone' || (d.params?.strike_mode || t.defaults?.strike_mode) === 'zone' ? ' It chooses its strikes with the zone finder at entry, so the ones it opens can differ from these.' : ''}`);
+            // the strikes are measured from THIS index's ATM: wait for its chain when it is not here yet
+            if (moved || !chain) seedWaiting.current = { template: t, name: d.name, params: d.params };
+            else placeTemplate(t, chain, expiry, d.params);
         } else if (Array.isArray(d.legs) && d.legs.length) {
             setLegs(d.legs.slice(0, MAX_LEGS).map(l => newLeg({
                 type: l.type, action: l.action, strike: num(l.strike),
@@ -480,7 +508,8 @@ export default function StrategyBuilder() {
         setTplKey('');
         setSaveState(null);
         setRatioMult(1);
-        const near = expiryIso || chain?.expiry || expiry || '';
+        seedWaiting.current = null;
+        const near = expiryIso || expiry || chain?.expiry || '';
         setLegs(picked.slice(0, MAX_LEGS).map(l => newLeg({ type: l.type, action: l.action, strike: l.strike, ratio: Math.max(1, num(l.ratio) || 1), expiry: near, premium: '' })));
         setActiveLegId(null);
     };
@@ -488,33 +517,43 @@ export default function StrategyBuilder() {
     const seedTemplate = (key) => {
         setTplKey(key);
         setSaveState(null);
-        setRatioMult(1);            // template ratios are the new baseline
+        seedWaiting.current = null;
         const t = templates.find(x => x.key === key);
-        if (!t || !Array.isArray(t.legs) || !chain) return;
-        const atm = num(chain.atm), stepv = num(chain.step);
-        if (!(atm > 0) || !(stepv > 0)) return;
-        const near = chain.expiry || expiry || '';
+        if (t && chain) placeTemplate(t, chain, expiry);
+    };
+    /** A template's legs on a chain's strikes. `params`: a deployment's own choices, read as live reads them
+     *  (engine/multileg/entry.js _resolveLegs): offset_<type>_<action>, strike_step, expiry_type. */
+    function placeTemplate(t, onChain, wantExpiry, params = {}) {
+        const stepv = num(params?.strike_step) || num(onChain?.step), at = num(onChain?.spot);
+        const atm = num(params?.strike_step) && at > 0 ? Math.round(at / stepv) * stepv : num(onChain?.atm);
+        if (!Array.isArray(t?.legs) || !(atm > 0) || !(stepv > 0)) return;
+        const offsetOf = (l) => num(params?.[`offset_${l.type}_${l.action}`.toLowerCase()]) ?? num(l.offset) ?? 0;
+        setRatioMult(1);            // template ratios are the new baseline
+        const all = Array.isArray(onChain.expiries) ? onChain.expiries : [];
+        const monthly = String(params?.expiry_type || '').toUpperCase() === 'MONTHLY';
+        const near = wantExpiry || (monthly && all.find(e => e.flag === 'M')?.iso) || onChain.expiry || '';
         // Backend convention (logic/multileg/templates.js legStrike): offset is
         // in strike STEPS *toward OTM* — CE offsets go UP, PE offsets go DOWN.
         // Reading '+2' as 'two steps above' for both sides would mirror every
         // put leg onto the wrong side of the money.
+        const listed = all.filter(e => !monthly || e.flag === 'M').map(e => e.iso);
         const seeded = t.legs.slice(0, MAX_LEGS).map(l => newLeg({
             type: l.type, action: l.action,
-            strike: atm + (l.type === 'CE' ? 1 : -1) * (num(l.offset) || 0) * stepv,
+            strike: atm + (l.type === 'CE' ? 1 : -1) * offsetOf(l) * stepv,
             ratio: Math.max(1, num(l.ratio) || 1),
-            // FAR legs (calendars) need a later expiry than the chain gives us.
-            // There is no expiry-list endpoint, so a +7d placeholder is seeded
-            // and flagged — an editable guess beats a silently wrong date.
-            expiry: l.expiry === 'FAR' && near ? addDays(near, 7) : near,
+            // FAR legs (calendars): the next listed expiry after the near one. Without the broker's list
+            // a +7d placeholder is seeded and flagged — an editable guess beats a silently wrong date.
+            expiry: l.expiry === 'FAR' && near ? (listed.find(e => e > near) || addDays(near, 7)) : near,
             premium: '',
         }));
         setLegs(seeded);
         setActiveLegId(null);
-    };
+    }
     const seededFar = useMemo(() => {
         const t = templates.find(x => x.key === tplKey);
         return !!t?.legs?.some(l => l.expiry === 'FAR');
     }, [templates, tplKey]);
+    const farGuessed = seededFar && !(chain?.expiries || []).some(e => e.iso > (expiry || chain?.expiry || ''));
 
     // ── derived analysis ─────────────────────────────────────────────────────
     const an = resp?.analysis || null;
@@ -590,6 +629,7 @@ export default function StrategyBuilder() {
     // Only a FINITE max profit gives a percentage any meaning: an unbounded
     // best case would divide by null and read as a comfortingly small number.
     const chargesRupees = num(resp?.charges?.roundTripRupees);
+    const chargeParts = resp?.charges?.parts || null, chargeRates = resp?.charges?.ratesPct || null;
     const bestCase = an?.unboundedProfit ? null : num(an?.maxProfitRupees);
     const chargePctOfBest = (chargesRupees != null && bestCase != null && bestCase > 0)
         ? (chargesRupees / bestCase) * 100 : null;
@@ -663,8 +703,7 @@ export default function StrategyBuilder() {
                         <ExpiryPick value={expiry} onChange={setExpiry} chain={chain} className={inputCls} />
                     </label>
                     <label className="text-fg-4">Lots
-                        <input type="number" min={1} value={lots}
-                            onChange={e => setLots(Math.max(1, num(e.target.value) || 1))} className={inputCls} />
+                        <WholeNumberInput value={lots} onChange={setLots} className={inputCls} />
                     </label>
                     <label className="text-fg-4" title="Spot used for pricing. Blank = the live broker quote.">Spot override
                         <input type="number" value={spotOverride} placeholder={spot != null ? `live ${fmt(spot)}` : 'live'}
@@ -743,6 +782,7 @@ export default function StrategyBuilder() {
                     </select>
                     {tplKey && <button onClick={clearLegs} className="text-3xs text-fg-5 hover:text-fg-3">clear legs</button>}
                     {!chain && <span className="text-3xs text-fg-5">needs the chain (for ATM + strike step)</span>}
+                    {listErr.templates && <span className="text-3xs text-danger">templates could not be read: {listErr.templates}</span>}
                 </div>
 
                 {/* Pull an existing deployment apart. LIVE first and marked —
@@ -762,9 +802,10 @@ export default function StrategyBuilder() {
                                     {rows.map(d => {
                                         const st = d.position?.state || 'IDLE';
                                         const open = ['OPEN', 'ENTERING', 'EXITING'].includes(st);
+                                        const here = SYMBOLS.some(x => x.v === d.symbol);   // the builder prices index options only
                                         return (
-                                            <option key={d._id} value={String(d._id)}>
-                                                {bookMode === 'LIVE' ? '💰 ' : ''}{d.name} · {open ? `${st} now` : st}
+                                            <option key={d._id} value={String(d._id)} disabled={!here}>
+                                                {bookMode === 'LIVE' ? '💰 ' : ''}{d.name} · {open ? `${st} now` : st}{here ? '' : ` · ${shortSym(d.symbol)} is not priced here`}
                                             </option>
                                         );
                                     })}
@@ -776,13 +817,15 @@ export default function StrategyBuilder() {
                         <button onClick={() => { setDepKey(''); setDepNote(null); clearLegs(); }}
                             className="text-3xs text-fg-5 hover:text-fg-3">clear</button>
                     )}
-                    {!deployments.length && <span className="text-3xs text-fg-5">no deployments found</span>}
+                    {!deployments.length && (listErr.deployments
+                        ? <span className="text-3xs text-danger">deployments could not be read: {listErr.deployments}</span>
+                        : <span className="text-3xs text-fg-5">no deployments found</span>)}
                 </div>
                 {depNote && <div className="text-3xs text-sky-300/80 mt-1">{depNote}</div>}
                 <div className="text-3xs text-fg-5 mt-1">
                     Template offsets are relative to ATM in strike steps, toward OTM. They are resolved to absolute strikes here — edit anything afterwards; the structure is no longer template-bound.
                 </div>
-                {seededFar && (
+                {farGuessed && (
                     <div className="text-3xs text-warning mt-1">⚠ This template has a FAR-expiry leg. A +7-day placeholder was seeded — set the real far expiry on that leg before trusting the numbers.</div>
                 )}
             </div>
@@ -905,8 +948,7 @@ export default function StrategyBuilder() {
                                             <button onClick={(e) => { e.stopPropagation(); bumpStrike(l.id, 1); }}
                                                 className="hit-target text-2xs w-5 py-0.5 rounded border border-line-2 text-fg-4 hover:text-fg"
                                                 title={`One strike step UP (+${fmt(step)} pts) — this leg only`}>+</button>
-                                            <input type="number" min={1} value={l.ratio}
-                                                onChange={e => patchLeg(l.id, { ratio: Math.max(1, num(e.target.value) || 1) })}
+                                            <WholeNumberInput value={l.ratio} onChange={ratio => patchLeg(l.id, { ratio })}
                                                 className={`${cellCls} w-12`} title="Ratio — lots of THIS leg per lot of the structure" />
                                             <ExpiryPick value={l.expiry} chain={chain}
                                                 onChange={v => patchLeg(l.id, { expiry: v, premium: '' })}
@@ -1122,8 +1164,10 @@ export default function StrategyBuilder() {
                         {chargesOpen && (
                             <div className="text-3xs text-fg-4 rounded-b-lg border border-t-0 border-line-0 bg-slate-900/40 p-2.5 space-y-1">
                                 <div>
-                                    This is an <span className="text-fg-2">estimate of the FULL round trip</span> — opening AND closing all {fmt(validLegs.length)} leg(s), i.e. {fmt(validLegs.length * 2)} orders — costed at the current rate card:
-                                    ₹20 brokerage per order, 0.0625% STT on the sell side, ~0.035% exchange fee, 18% GST on brokerage + exchange fee, SEBI turnover fee and stamp duty.
+                                    This is an <span className="text-fg-2">estimate of the FULL round trip</span> — opening AND closing all {fmt(validLegs.length)} leg(s), i.e. {fmt(validLegs.length * 2)} orders — costed at the rates in force today{chargeParts ? ':' : '.'}
+                                    {chargeParts && (
+                                        <span> brokerage {rup(chargeParts.brokerage)} · STT {rup(chargeParts.stt, 2)} ({fmt(chargeRates?.stt, 4)}% of what is sold) · exchange fee {rup(chargeParts.exchange_charges, 2)} ({fmt(chargeRates?.exchange, 5)}%) · GST {rup(chargeParts.gst, 2)} ({fmt(chargeRates?.gst)}% of brokerage and fees) · SEBI fee {rup(chargeParts.sebi, 2)} · stamp duty {rup(chargeParts.stamp_duty, 2)}.</span>
+                                    )}
                                 </div>
                                 <div>
                                     Half of it (the entry side) is spent the moment the structure is opened and cannot be avoided by holding on. Every other number on this page is GROSS, so this is the money standing between them and what you actually keep.

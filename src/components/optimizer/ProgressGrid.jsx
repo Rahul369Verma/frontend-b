@@ -17,14 +17,15 @@ const CELL_TONE = {
 
 // Live view of a multi-index run: which step, overall progress + ETA, and a
 // strategy × index grid of how far each cell is (with its best robust score so far).
-export default function ProgressGrid({ progress = {}, cells = null, symbols = [], strategies = [], labelFor = (s) => s, etaLabel, onStop, stopping, onPause, pausing, resumedFrom, kDefault }) {
+export default function ProgressGrid({ progress = {}, cells = null, symbols = [], strategies = [], labelFor = (s) => s, etaLabel, onStop, stopping, onPause, pausing, resumedFrom, kDefault, workers = null }) {
+  const noun = symbols.length && symbols.every(s => String(s).startsWith('MCX:')) ? 'commodities' : 'indexes';
   const pct = Math.round(((progress.current || 0) / (progress.total || 1)) * 100);
   const stepIdx = Math.max(0, STEPS.findIndex(s => s.key === progress.step));
   const stepText = {
     loading: progress.symbol ? `Loading data — ${nameOf(progress.symbol)} (${progress.symbolIndex || 1} of ${progress.totalSymbols || symbols.length})` : 'Loading data',
-    screening: `Screening ${strategies.length} strateg${strategies.length === 1 ? 'y' : 'ies'} on ${symbols.length} indexes`,
+    screening: `Screening ${strategies.length} strateg${strategies.length === 1 ? 'y' : 'ies'} on ${symbols.length} ${noun}`,
     refining: 'Fine-tuning the strategies that did best',
-    finalizing: 'Finalizing — ranking across indexes',
+    finalizing: `Finalizing — ranking across ${noun}`,
   }[progress.step] || 'Starting…';
   return (
     <div className="space-y-5">
@@ -47,11 +48,12 @@ export default function ProgressGrid({ progress = {}, cells = null, symbols = []
           {etaLabel && <span className="text-warning">⏳ {etaLabel}</span>}
           {progress.cellsTotal ? <span>{progress.cellsDone || 0} of {progress.cellsTotal} strategy × index cells finished</span> : null}
         </div>
+        {workers}
         {(progress.current || 0) >= 20 && progress.tradesSeen === 0 && (
           <p className="mt-1 text-sm text-warning" role="status">⚠ {progress.current} backtests and not one trade yet — check the capital (can it afford one lot?) and the dates.</p>
         )}
         {progress.robustSoFar != null && (
-          <p className="mt-1 text-sm text-success">So far: {progress.robustSoFar} strateg{progress.robustSoFar === 1 ? 'y holds' : 'ies hold'} up on at least {kDefault ?? 2} indexes</p>
+          <p className="mt-1 text-sm text-success">So far: {progress.robustSoFar} strateg{progress.robustSoFar === 1 ? 'y holds' : 'ies hold'} up on at least {kDefault ?? 2} {noun}</p>
         )}
       </div>
 

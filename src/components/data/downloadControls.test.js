@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { backText, limitText, minutesText, refusalLine, todayUse, confirmUseAgain, SHARE_CHOICES } from './downloadControls.js';
+import { backText, limitText, minutesText, refusalLine, todayUse, confirmUseAgain, SHARE_CHOICES, lastErrorText, nextRunText } from './downloadControls.js';
 
 const mohit = {
     label: 'mohit', plan: 'prime', outsideUse: true,
@@ -39,5 +39,19 @@ describe('download controls: the words', () => {
         expect(minutesText(360)).toBe('6 h');
         expect(minutesText(1440 + 90)).toBe('1 d 1 h 30 min');
         expect(SHARE_CHOICES[0]).toBeNull();
+    });
+    it('when a job runs next, in IST; another reason is said as it is (25-Dec-2026)', () => {
+        const next = 'complete — next try after 2026-12-26T10:30:23.989Z';
+        expect(nextRunText({ nextAt: '2026-12-26T10:30:23.989Z', next })).toMatch(/^next: looks again from 26 Dec 2026, 16:00 IST$/);
+        expect(nextRunText({ next })).toMatch(/^next: complete — next try after 26 Dec 2026, 16:00 IST$/);   // an older server
+        expect(nextRunText({ nextAt: '2026-12-26T10:30:23.989Z', next: 'waits for the fyers lane' })).toMatch(/waits for the fyers lane, and not before 26 Dec 2026, 16:00 IST/);
+        expect(nextRunText({ running: true, next: 'running' })).toBeNull();
+    });
+    it('an account\'s last error is not called a refusal, and says whether it holds the account back', () => {
+        const info = { kind: 'server', code: -99, plain: "Fyers' own server failed on that request", holdsAccount: false, at: '2026-12-25T16:29:30Z' };
+        expect(lastErrorText({ lastErrorInfo: info })).toBe("last error 25 Dec 2026, 21:59: Fyers' own server failed on that request (code -99). It does not hold this account back.");
+        expect(lastErrorText({ lastErrorInfo: { ...info, holdsAccount: true } })).toMatch(/counts against this account/);
+        expect(lastErrorText({ lastError: '{"code":-99}' })).toBe('last error from Fyers: {"code":-99}');
+        expect(lastErrorText({})).toBeNull();
     });
 });

@@ -44,6 +44,10 @@ describe('buildTradeShapes', () => {
         expect(by.m3).toMatchObject({ side: 'structure', open: true, won: null, strategy: 'Iron fly NIFTY', exit: null });
         expect(by.m3.entry.p).toBeNull();
     });
+    it('a leg-stop buy keeps its trigger in its name, so the filter can tell the four apart', () => {
+        const [x] = buildTradeShapes({ trades: [{ id: 'l1', kind: 'single', label: 'Leg-stop buy · 1.2× · PE', net: 5 }], markers: [{ tradeId: 'l1', kind: 'entry', time: 1000, price: 1 }] });
+        expect(x).toMatchObject({ strategy: 'Leg-stop buy · 1.2×', side: 'PE' });
+    });
     it('drops trades with nothing to draw, and markers with no trade', () => {
         expect(by.nomarks).toBeUndefined();
         expect(shapes.map((s) => s.id).sort()).toEqual(['a1', 'b2', 'm3']);

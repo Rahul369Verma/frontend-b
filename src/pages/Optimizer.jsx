@@ -23,6 +23,13 @@ import RecentRuns from '../components/optimizer/RecentRuns';
 import { useConfirm } from '../components/confirmContext.js';
 import { INDEX_SYMBOLS, COMMODITIES, COMMODITY_SYMBOLS, PRESETS, plannedBacktests, defaultK, nameOf } from '../components/optimizer/crossIndex';
 import DocLink from '../components/DocLink.jsx';
+import WholeNumberInput from '../components/WholeNumberInput.jsx';
+import ExpiryPick, { RealOptionNote } from '../components/ExpiryPick.jsx';
+import { toDelta, fromDelta } from '../utils/venueSwitch.js';
+import ComputePicker from '../components/compute/ComputePicker.jsx';
+import RunCompute from '../components/compute/RunCompute.jsx';
+import useCompute from '../components/compute/useCompute.js';
+import { barsOf } from '../components/multileg/auto/autoSearchModel.js';
 import MemberBuilder from '../components/combiner/MemberBuilder.jsx';
 import CombinerCrownPanel, { CombinerGates } from '../components/optimizer/CombinerGatesPanel.jsx';
 import { consistencyText, consistencyVerdict } from '../components/viz/consistencyFormat.js';
@@ -71,9 +78,9 @@ const NOISE_PARAM_KEYS = new Set([
   'minTrades', 'minWinRate', 'maxDrawdown', 'minSharpeRatio',
   'min_trades', 'min_win_rate', 'max_drawdown', 'min_sharpe_ratio', 'stop_on_match',
   'use_ai_prediction', 'DISABLE_RANDOMIZATION', 'signal',
-  'rank_metric', 'min_consistency', 'member_pool', 'combiner_null_runs',
+  'rank_metric', 'min_consistency', 'member_pool', 'combiner_null_runs', 'oos_enabled', 'oos_fraction',
   // multi-index run orchestration
-  'symbols', 'preset', 'budget', 'seed', 'cross_index', 'minSlU', 'optimizer_workers', 'optimizer_block', 'jobId', 'iterations',
+  'symbols', 'preset', 'budget', 'seed', 'cross_index', 'minSlU', 'optimizer_workers', 'optimizer_block', 'compute', 'jobId', 'iterations',
 ]);
 // The aligned spot archive's coverage (backend data_archives/SPOT) and the default multi-index window.
 const SPOT_ARCHIVE_FROM = '2025-06-02', SPOT_ARCHIVE_TO = '2026-02-19';
@@ -150,6 +157,7 @@ export default function Optimizer() {
   const [resumingJobId, setResumingJobId] = useState(null);
   // A paused (or crashed) run shown on the page: offers Resume.
   const [pausedJobId, setPausedJobId] = useState(null);
+  const [pausedWhy, setPausedWhy] = useState('paused');   // 'paused' by the user | 'interrupted' by a crash or a restart
   // Ranking mode: ON (default) = "deflated" anti-data-mining ranking (penalize
   // IS→OOS degradation + the best-of-N selection bias). OFF = raw robust score.
   // Both keys are precomputed by the backend, so this just re-sorts — no re-run.
@@ -164,7 +172,9 @@ export default function Optimizer() {
   const jobIdRef = useRef(null);
   const pollTimerRef = useRef(null);   // active /status poll timer
   const runTokenRef = useRef(0);       // invalidates stale pollers when a new run/resume starts
-  const lastSocketTsRef = useRef(0);   // last time a live progress event arrived (socket-detected runs)
+  const endedRef = useRef({ id: null, at: 0 });   // the run that just ended: its last progress events may still arrive
+  const showAskRef = useRef(0);        // a saved result still loading is dropped when something newer is shown
+  const analyzeOpenRef = useRef(null); // the run whose /analyze request is still open: "not found" is not final yet
 
   const [instrumentConfig, setInstrumentConfig] = useState({});
 
@@ -177,6 +187,7 @@ export default function Optimizer() {
   }, [running]);
   const [expiryDates, setExpiryDates] = useState([]); // For Options/Futures Expiry Selection
   const [catalog, setCatalog] = useState([]); // [{ id, label, optimizable }]
+  const [catalogError, setCatalogError] = useState(null);
   const [stratOpen, setStratOpen] = useState(false);
   const [expandedStrategy, setExpandedStrategy] = useState(null);
   const stratRef = useRef(null);
@@ -191,6 +202,12 @@ export default function Optimizer() {
   const isMcxPick = String(config.symbol || '').startsWith('MCX:');
   const preset = PRESETS[config.preset] ? config.preset : 'quick';
   const budget = config.budget && Number(config.budget.d1) > 0 ? config.budget : PRESETS[preset];
+  // Standard or Nitro for this run (null = this computer's mode), with what each comes to for a run of this size
+  const [computePick, setComputePick] = useState(null);
+  const compute = useCompute({
+    kind: 'single', symbols: symbols.length,
+    bars: barsOf({ from: config.start_date, to: config.end_date, resolution: config.resolution === 'D' ? 1440 : Number(config.resolution) || 5, symbols }) || 0,
+  });
 
   const catalogMap = useMemo(() => {
     const m = {};
@@ -208,9 +225,6 @@ export default function Optimizer() {
       const expiries = await fetchExpiriesForSymbol(config.symbol, 4, 1);
       if (cancelled) return;
       setExpiryDates(expiries);
-      if (expiries.length > 0) {
-        setConfig(c => ({ ...c, futures_expiry: expiries.find(e => !e.isPast)?.date || expiries[0].date }));
-      }
     };
 
     loadExpiries();
@@ -223,24 +237,14 @@ export default function Optimizer() {
     const socket = io(API_ORIGIN, socketOptions());
 
     socket.on('optimization_progress', (data) => {
+      const id = data && data.jobId;
       // Only OUR run's progress (a second tab's run must not take this page over).
-      if (data && data.jobId && jobIdRef.current && data.jobId !== jobIdRef.current) return;
-      setProgress(data);
-      lastSocketTsRef.current = Date.now();
-      // Live progress is arriving but THIS tab isn't tracking a job (e.g. the
-      // run was started elsewhere, the connection had dropped, or the backend
-      // predates the /active endpoint). Surface it from the socket stream.
-      if (!jobIdRef.current) setRunning(true);
+      if (jobIdRef.current) { if (!id || id === jobIdRef.current) showProgress(data); return; }
+      // A run this tab does not know (started elsewhere, resumed by the server, or the connection had dropped): follow it
+      // by its id, so Pause, Stop and its result work here too. Not the run that ended a moment ago.
+      if (id && id === endedRef.current.id && Date.now() - endedRef.current.at < 5000) return;
+      if (id) attachToJob(id); else followActiveRun();
     });
-
-    // Watchdog: socket-detected runs have no completion event, so if progress
-    // stops arriving for a while, assume the run ended and drop the spinner.
-    const watchdog = pollInterval(() => {
-      if (!jobIdRef.current && lastSocketTsRef.current && (Date.now() - lastSocketTsRef.current > 60000)) {
-        lastSocketTsRef.current = 0;
-        setRunning(false);
-      }
-    }, 10000);
 
     // Use static instruments
     setInstrumentConfig(INSTRUMENT_CONFIG);
@@ -249,11 +253,11 @@ export default function Optimizer() {
     // multi-select so we never hard-code the strategy list.
     fetch(`${API_ORIGIN}/api/config/strategies/catalog`)
       .then(res => res.json())
-      .then(data => { if (Array.isArray(data)) setCatalog(data); })
-      .catch(err => console.error('Failed to fetch strategy catalog', err));
+      .then(data => { if (!Array.isArray(data)) throw new Error((data && data.error) || 'no list'); setCatalog(data); setCatalogError(null); })
+      .catch(err => setCatalogError(err.message));
 
-    return () => { socket.disconnect(); watchdog?.(); };
-  }, []);
+    return () => { socket.disconnect(); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Close the strategy dropdown on outside click.
   React.useEffect(() => {
@@ -284,13 +288,18 @@ export default function Optimizer() {
   // store it, then auto-expand + select the winning strategy's best set.
   // persist=true also writes it to localStorage so it survives a refresh.
   const applyResultData = (data, persist = true) => {
+    showAskRef.current += 1;
     setResults(data);
+    // nothing of the result shown before may stay (its settings would be tested on this run's dates and symbol)
+    setSelectedResult(null);
+    setExpandedStrategy(null);
     if (persist) {
       // A multi-index result is large and saved on the server: keep only a pointer.
       const stored = data && data.type === 'multi_index_optimization_result'
         ? { type: 'multi_index_ref', jobId: data.jobId, summary: { symbols: data.symbols, winner: data.sharedWinner && data.sharedWinner.label } }
         : data;
-      try { localStorage.setItem(OPT_RESULT_KEY, JSON.stringify(stored)); } catch { /* quota/private mode */ }
+      // Too big for this browser's storage: then nothing is kept, or an older result would come back after a refresh.
+      try { localStorage.setItem(OPT_RESULT_KEY, JSON.stringify(stored)); } catch { try { localStorage.removeItem(OPT_RESULT_KEY); } catch { /* private mode */ } }
     }
     const groups = Array.isArray(data.strategies) ? data.strategies : null;
     if (groups && groups.length) {
@@ -326,8 +335,9 @@ export default function Optimizer() {
     try {
       const parsed = JSON.parse(saved);
       if (parsed && parsed.type === 'multi_index_ref' && parsed.jobId) {
+        const ask = ++showAskRef.current;
         fetch(`${API_ORIGIN}/api/engine/optimizer/jobs/${encodeURIComponent(parsed.jobId)}`)
-          .then(r => r.json()).then(d => { if (d && d.result && d.result.type) applyResultData({ ...d.result, jobId: d.result.jobId || parsed.jobId }, false); })
+          .then(r => r.json()).then(d => { if (ask === showAskRef.current && d && d.result && d.result.type) applyResultData({ ...d.result, jobId: d.result.jobId || parsed.jobId }, false); })
           .catch(() => { /* saved run unavailable */ });
       } else if (parsed && (parsed.strategies || parsed.best_parameters)) applyResultData(parsed, false);
     } catch { /* corrupt → ignore */ }
@@ -348,14 +358,18 @@ export default function Optimizer() {
     setRunning(false);
     setStopping(false);
     setPausing(false);
+    if (jobIdRef.current) endedRef.current = { id: jobIdRef.current, at: Date.now() };
     jobIdRef.current = null;
     try { localStorage.removeItem(OPT_JOB_KEY); } catch { /* ignore */ }
     if (state === 'done' && payload) { setPausedJobId(null); applyResultData(payload); }
+    else if (state === 'done') setError('The run ended without a result.');
     else if (state === 'paused' || state === 'interrupted') {
       // Resumable: keep its partial result on screen and offer Resume.
       setPausedJobId(jobId);
+      setPausedWhy(state);
       if (payload && payload.type) applyResultData({ ...payload, jobId: payload.jobId || jobId }, false);
     }
+    else if (state === 'gone') setError('The server no longer knows this run. It may have restarted before the run was saved; see Recent runs.');
     else if (state === 'error') setError(payload || 'Optimization failed');
     loadRecentRuns();
   };
@@ -368,20 +382,26 @@ export default function Optimizer() {
   React.useEffect(() => { loadRecentRuns(); }, []);
 
   const openRecentRun = (jobId) => {
+    const ask = ++showAskRef.current;
+    setError(null);
+    setRefusal(null);
     fetch(`${API_ORIGIN}/api/engine/optimizer/jobs/${encodeURIComponent(jobId)}`)
       .then(r => r.json()).then(d => {
+        if (ask !== showAskRef.current) return;   // another run was opened or started meanwhile
         if (d && d.result && d.result.type) {
           setPausedJobId(d.status === 'paused' ? jobId : null);
+          setPausedWhy('paused');
           applyResultData({ ...d.result, jobId: d.result.jobId || jobId });
         } else setError(d.error || 'That run has no saved result.');
       })
-      .catch(e => setError(`Could not load the run: ${e.message}`));
+      .catch(e => { if (ask === showAskRef.current) setError(`Could not load the run: ${e.message}`); });
   };
 
   // Resume a paused / stopped / crashed run from its checkpoint, then follow it.
   const resumeJob = async (jobId) => {
     setResumingJobId(jobId);
     setError(null);
+    setRefusal(null);
     try {
       const r = await fetch(`${API_ORIGIN}/api/engine/optimizer/jobs/${encodeURIComponent(jobId)}/resume`, { method: 'POST' });
       const d = await r.json().catch(() => ({}));
@@ -399,14 +419,15 @@ export default function Optimizer() {
     if (!ok) return;
     const r = await fetch(`${API_ORIGIN}/api/engine/optimizer/jobs/${encodeURIComponent(jobId)}`, { method: 'DELETE' }).catch(() => null);
     const d = r ? await r.json().catch(() => ({})) : {};
-    if (!r || !r.ok) setError(d.error || 'Delete failed');
-    if (pausedJobId === jobId) setPausedJobId(null);
+    if (!r || !r.ok) setError(d.error || 'Delete failed: the server did not answer.');
+    else if (pausedJobId === jobId) setPausedJobId(null);
     loadRecentRuns();
   };
   const clearFinishedJobs = async () => {
     const ok = await confirm('Delete every finished run (done, stopped, error)? Paused and interrupted runs are kept so they can still resume.');
     if (!ok) return;
-    await fetch(`${API_ORIGIN}/api/engine/optimizer/jobs`, { method: 'DELETE' }).catch(() => null);
+    const r = await fetch(`${API_ORIGIN}/api/engine/optimizer/jobs`, { method: 'DELETE' }).catch(() => null);
+    if (!r || !r.ok) { const d = r ? await r.json().catch(() => ({})) : {}; setError(d.error || 'Delete failed: the server did not answer.'); }
     loadRecentRuns();
   };
   // Pause: stop handing out work; finished backtests are checkpointed and the run resumes from here.
@@ -415,24 +436,53 @@ export default function Optimizer() {
     setPausing(true);
     try {
       const r = await fetch(`${API_ORIGIN}/api/engine/optimizer/pause`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jobId: jobIdRef.current }) });
-      if (!r.ok) { const d = await r.json().catch(() => ({})); console.warn('Pause request:', d.error || r.statusText); setPausing(false); }
-    } catch (e) { console.error('Failed to send pause request:', e); setPausing(false); }
+      if (!r.ok) { const d = await r.json().catch(() => ({})); setPausing(false); setError(`Not paused: ${d.error || `HTTP ${r.status}`}`); }
+    } catch (e) { setPausing(false); setError(`Not paused: ${e.message}`); }
   };
 
   // Rejoin a run started elsewhere (offered after a 409).
   const attachToJob = (jobId) => {
     const token = ++runTokenRef.current;
     stopPolling();
+    showAskRef.current += 1;
     setConflictJobId(null);
     setError(null);
+    setRefusal(null);
+    setPausedJobId(null);
+    setStopping(false);
+    setPausing(false);
+    // the numbers on the page belong to another run
+    setCells(null);
+    setProgress({ current: 0, total: 0, matches: 0, jobId });
     try { localStorage.setItem(OPT_JOB_KEY, jobId); } catch { /* ignore */ }
     setRunning(true);
     pollJob(jobId, token);
   };
 
-  const pollJob = (jobId, token) => {
+  // The time left is counted from when THIS computer first saw a snapshot: the two clocks need not agree.
+  const showProgress = (d) => setProgress(p => ({ ...p, ...d, seenAt: d.serverNow && d.serverNow === p.serverNow && p.seenAt ? p.seenAt : Date.now() }));
+
+  // Whatever is running right now (another browser, a dropped connection, cleared storage): follow it.
+  const followActiveRun = () => {
+    const token = runTokenRef.current;
+    fetch(`${API_ORIGIN}/api/engine/optimizer/active`)
+      .then(r => r.json())
+      .then(d => {
+        const job = Array.isArray(d.jobs) && d.jobs.length ? d.jobs[0] : null;
+        if (token === runTokenRef.current && job && job.jobId) attachToJob(job.jobId);
+      })
+      .catch(() => { /* no backend / nothing running */ });
+  };
+
+  const forgetJob = () => {
+    jobIdRef.current = null;
+    try { localStorage.removeItem(OPT_JOB_KEY); } catch { /* ignore */ }
+  };
+
+  /** `remembered`: an id this browser kept from an earlier visit; nothing on the page says it is running yet. */
+  const pollJob = (jobId, token, { remembered = false } = {}) => {
     jobIdRef.current = jobId;
-    let notFound = 0;
+    let notFound = 0, shown = !remembered;
     const tick = async () => {
       if (token !== runTokenRef.current) return; // superseded by a newer run/mount
       try {
@@ -440,10 +490,10 @@ export default function Optimizer() {
         const d = await r.json();
         if (token !== runTokenRef.current) return;
         if (d.status === 'running') {
-          notFound = 0;
+          notFound = 0; shown = true;
           setRunning(true);
           jobIdRef.current = jobId;
-          if (d.progress) setProgress(p => ({ ...p, ...d.progress }));
+          if (d.progress) showProgress(d.progress);
           if (d.cells) setCells(d.cells);
           pollTimerRef.current = setTimeout(tick, 2000); // socket also streams live progress
         } else if (d.status === 'done') {
@@ -452,11 +502,12 @@ export default function Optimizer() {
           finishJob(d.status, d.result || null, jobId);
         } else if (d.status === 'error') {
           finishJob('error', d.error);
+        } else if (d.status === 'not_found' && analyzeOpenRef.current !== jobId && ++notFound >= 3) {
+          // Not known after a few asks, and its start request is no longer waiting for an answer: it is gone. A page that
+          // only remembered an old id says nothing.
+          if (shown) finishJob('gone'); else forgetJob();
         } else {
-          // not_found — tolerate a brief registration race / backend blip; only
-          // give up after a few consecutive misses.
-          if (++notFound >= 3) finishJob('gone');
-          else pollTimerRef.current = setTimeout(tick, 2000);
+          pollTimerRef.current = setTimeout(tick, 2000);   // still being registered, or the server refused this one ask
         }
       } catch {
         if (token === runTokenRef.current) pollTimerRef.current = setTimeout(tick, 3000); // retry
@@ -470,6 +521,10 @@ export default function Optimizer() {
       setError('Select at least one strategy to optimize.');
       return;
     }
+    if (!isMulti && !(Number(config.iterations) >= 1)) {
+      setError('Iterations per strategy must be at least 1.');
+      return;
+    }
     // Unique id so Stop can cancel it and ANY page can rejoin it.
     const jobId = (window.crypto && window.crypto.randomUUID)
       ? window.crypto.randomUUID()
@@ -477,11 +532,15 @@ export default function Optimizer() {
     const token = ++runTokenRef.current; // invalidate any prior poller
     stopPolling();
     jobIdRef.current = jobId;
+    analyzeOpenRef.current = jobId;
+    showAskRef.current += 1;
     try { localStorage.setItem(OPT_JOB_KEY, jobId); } catch { /* private mode */ }
 
     setRunning(true);
     setStopping(false);
+    setPausing(false);
     setError(null);
+    setPausedJobId(null);
     setConflictJobId(null);
     setRefusal(null);
     setCells(null);
@@ -520,25 +579,26 @@ export default function Optimizer() {
         min_win_rate: config.minWinRate,
         max_drawdown: config.maxDrawdown || 20,
         min_sharpe_ratio: config.minSharpeRatio,
-        futures_expiry: isMulti ? undefined : config.futures_expiry,
+        futures_expiry: !isMulti && config.dataSource === 'FUT' ? config.futures_expiry || undefined : undefined,   // the only source that reads it
         oos_enabled: isMulti ? true : !!config.oos_enabled,
         oos_fraction: config.oos_fraction ?? 0.3,
         // Multi-index: the indexes and the search budget (preset or advanced d1/s2/d2).
         symbols,
+        ...(compute.status && computePick ? { compute: computePick } : {}),
         // Several indexes: a preset (or advanced d1/s2/d2). One index: the Iterations field only.
         ...(isMulti
           ? { preset, budget: config.budget && Number(config.budget.d1) > 0 ? config.budget : undefined, iterations: undefined }
           : { preset: undefined, budget: undefined, crossK: undefined }),
       })
-    }).then(async (response) => {
+    }).finally(() => { if (analyzeOpenRef.current === jobId) analyzeOpenRef.current = null; }).then(async (response) => {
       if (token !== runTokenRef.current) return;
       // Surface only IMMEDIATE failures (validation 400 / run 500 / 409 / 503).
       // A normal completion is picked up by the poller from /status.
       if (!response.ok) {
         const d = await response.json().catch(() => ({}));
         if (response.status === 409 && d.activeJobId) {
-          stopPolling(); setRunning(false); jobIdRef.current = null;
-          try { localStorage.removeItem(OPT_JOB_KEY); } catch { /* ignore */ }
+          runTokenRef.current += 1;   // the poller may be waiting for an answer: it must not go on
+          stopPolling(); setRunning(false); forgetJob();
           setConflictJobId(d.activeJobId);
           return;
         }
@@ -571,12 +631,12 @@ export default function Optimizer() {
       });
       if (!res.ok) {
         const d = await res.json().catch(() => ({}));
-        console.warn('Stop request:', d.error || res.statusText);
-        // If it already finished, the poller will surface the result.
+        // Already finished (404): the poller brings its result. Anything else: it still runs.
+        if (res.status !== 404) { setStopping(false); setError(`Not stopped: ${d.error || `HTTP ${res.status}`}`); }
       }
     } catch (err) {
-      console.error('Failed to send stop request:', err);
       setStopping(false);
+      setError(`Not stopped: ${err.message}`);
     }
   };
 
@@ -589,24 +649,11 @@ export default function Optimizer() {
     let stored = null;
     try { stored = localStorage.getItem(OPT_JOB_KEY); } catch { /* ignore */ }
 
-    if (stored) {
-      pollJob(stored, token);
-    } else {
-      // Discover any active run and adopt it.
-      fetch(`${API_ORIGIN}/api/engine/optimizer/active`)
-        .then(r => r.json())
-        .then(d => {
-          if (token !== runTokenRef.current) return;
-          const job = Array.isArray(d.jobs) && d.jobs.length ? d.jobs[0] : null;
-          if (job && job.jobId) {
-            try { localStorage.setItem(OPT_JOB_KEY, job.jobId); } catch { /* ignore */ }
-            pollJob(job.jobId, token);
-          }
-        })
-        .catch(() => { /* no backend / nothing running */ });
-    }
+    if (stored) pollJob(stored, token, { remembered: true });
+    else followActiveRun();
 
-    return () => { stopPolling(); };
+    // An answer still on its way after leaving the page must not start polling again.
+    return () => { runTokenRef.current += 1; stopPolling(); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Keys that must NOT leak from a result into a backtest config:
@@ -617,7 +664,7 @@ export default function Optimizer() {
   const TEST_OMIT_KEYS = new Set([
     // optimizer orchestration
     'jobId', 'strategies', 'iterations', 'stop_on_match', 'isOptimizer', 'DISABLE_RANDOMIZATION',
-    'symbols', 'preset', 'budget', 'seed', 'cross_index', 'minSlU', 'optimizer_workers', 'optimizer_block',
+    'symbols', 'preset', 'budget', 'seed', 'cross_index', 'minSlU', 'optimizer_workers', 'optimizer_block', 'compute',
     'minTrades', 'minWinRate', 'maxDrawdown', 'minSharpeRatio',
     'min_trades', 'min_win_rate', 'max_drawdown', 'min_sharpe_ratio', 'signal',
     'rank_metric', 'min_consistency', 'combiner_null_runs',
@@ -702,11 +749,12 @@ export default function Optimizer() {
       end_date: pick('end_date'),
       capital: pick('capital'),
       lot_size: pick('lot_size', 35),
+      lots: rc.lots ?? result.params?.lots ?? 1,   // as many as the run used: Test must repeat its P&L
       dataSource: pick('dataSource', 'AUTO'),
       backtest_mode: pick('backtest_mode', 'Simulated Premium'),
       // BUY or SELL the option — the run's side, so Test replays a selling run as one
       option_side: pick('option_side', 'BUY'),
-      futures_expiry: pick('futures_expiry'),
+      futures_expiry: rc.futures_expiry || '',   // the run's own contract, or Auto: never the one picked on the form
       slippage_percent: pick('slippage_percent', 0.05),
       brokerage_per_order: pick('brokerage_per_order', 20),
       use_ai_prediction: (result.params && result.params.use_ai_prediction) || config.use_ai_prediction || false,
@@ -815,10 +863,9 @@ export default function Optimizer() {
     : null;
 
   // ── ETA readout ──────────────────────────────────────────────────────
-  // Backend sends raw ms + a confidence flag. We subtract the time elapsed
-  // since the snapshot (nowTs - serverNow, clamped ≥0, client clock used only
-  // for the delta — never trusted absolutely) so the number ticks down live.
-  const etaDrift = progress.serverNow ? Math.max(0, nowTs - progress.serverNow) : 0;
+  // Backend sends raw ms + a confidence flag. We subtract the time since this
+  // computer first saw the snapshot (showProgress), so the number ticks down live.
+  const etaDrift = progress.seenAt ? Math.max(0, nowTs - progress.seenAt) : 0;
   const liveEtaTotal = progress.etaMsTotal != null ? Math.max(0, progress.etaMsTotal - etaDrift) : null;
   const liveEtaStrategy = progress.etaMsStrategy != null ? Math.max(0, progress.etaMsStrategy - etaDrift) : null;
   // OVERALL (whole-run, all strategies) ETA — the headline.
@@ -851,6 +898,39 @@ export default function Optimizer() {
       </div>
     );
   };
+
+  // Why nothing runs: under the Start button, or above the results when the settings are folded away.
+  const notices = (
+    <>
+      {conflictJobId && (
+        <div className="p-3 bg-amber-500/10 border border-amber-500/40 rounded text-warning text-sm space-y-2" role="alert">
+          <p>A run is already in progress — only one optimizer run at a time.</p>
+          <button type="button" onClick={() => attachToJob(conflictJobId)} className="text-xs bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 px-3 py-1 rounded">Attach to the running job</button>
+        </div>
+      )}
+
+      {error && (
+        <div className="p-3 bg-red-500/10 border border-red-500/50 rounded text-danger text-sm" role="alert">
+          <span className="flex items-center gap-2"><AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />{error}</span>
+          {refusal && refusal.length > 0 && <ul className="mt-1 text-2xs list-disc pl-6">{refusal.map((r, i) => <li key={i}>{r}</li>)}</ul>}
+        </div>
+      )}
+    </>
+  );
+
+  // The run on the page, which need not be the one the form describes (started elsewhere, or the form was changed since).
+  const cellKeys = Object.keys(cells || {}).map(k => k.split('::'));
+  const runSymbols = cellKeys.length ? [...new Set(cellKeys.map(([sym]) => sym))] : symbols;
+  const runStrategies = cellKeys.length ? [...new Set(cellKeys.map(([, st]) => st))] : selectedStrategies;
+  const runIsMulti = progress.totalSymbols ? progress.totalSymbols > 1 : isMulti;
+  const pausedNote = pausedJobId && (
+    <div className="p-3 rounded border bg-amber-500/10 border-amber-500/40 text-warning text-sm flex flex-wrap items-center gap-3" role="status">
+      <span>{results?.jobId === pausedJobId ? 'Paused — these are partial results.' : `A run was ${pausedWhy}; the results below are from an earlier one.`} Resume continues from the checkpoint.</span>
+      <button type="button" onClick={() => resumeJob(pausedJobId)} disabled={resumingJobId === pausedJobId} className="text-xs bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 px-3 py-1 rounded">
+        {resumingJobId === pausedJobId ? 'Resuming…' : 'Resume'}
+      </button>
+    </div>
+  );
 
   return (
     <div className="p-6 space-y-6">
@@ -914,7 +994,7 @@ export default function Optimizer() {
                     <button onClick={selectAllStrategies} className="text-xs text-primary-ink hover:underline">Select all</button>
                     <button onClick={clearStrategies} className="text-xs text-fg-4 hover:underline">Clear</button>
                   </div>
-                  {catalog.length === 0 && <div className="px-3 py-2 text-sm text-fg-5">Loading…</div>}
+                  {catalog.length === 0 && <div className="px-3 py-2 text-sm text-fg-5">{catalogError ? <span className="text-danger">The strategy list could not be loaded: {catalogError}</span> : 'Loading…'}</div>}
                   {catalog.map(c => {
                     const checked = selectedStrategies.includes(c.id);
                     const disabled = !c.optimizable;
@@ -960,8 +1040,8 @@ export default function Optimizer() {
                     onChange={(pool) => setConfig(c => ({ ...c, member_pool: pool }))} />
                   <label className="flex flex-wrap items-center gap-2 text-2xs text-fg-4">
                     Random-selection runs per index (≥ 19 for p ≤ 0.05)
-                    <input type="number" min="5" step="1" className="w-[5rem] bg-slate-900 border border-line rounded p-1 text-fg"
-                      value={config.combiner_null_runs ?? 19} onChange={e => setConfig(c => ({ ...c, combiner_null_runs: Number(e.target.value) || 19 }))} />
+                    <WholeNumberInput min={5} className="w-[5rem] bg-slate-900 border border-line rounded p-1 text-fg"
+                      value={config.combiner_null_runs ?? 19} onChange={n => setConfig(c => ({ ...c, combiner_null_runs: n }))} />
                   </label>
                 </div>
               )}
@@ -974,10 +1054,10 @@ export default function Optimizer() {
                 value={isDeltaSymbol(config.symbol) ? 'DELTA' : 'FYERS'}
                 onChange={(v) => {
                   if (v === 'DELTA' && !isDeltaSymbol(config.symbol)) {
-                    setConfig({ ...config, symbol: 'DELTA:BTCUSD', symbols: ['DELTA:BTCUSD'], lots: config.lots || 1, delta_leverage: config.delta_leverage ?? 10, holding_enabled: true, trade_start_time: '00:00', trade_end_time: '23:59' });
+                    setConfig({ ...toDelta(config), symbols: ['DELTA:BTCUSD'] });
                   } else if (v === 'FYERS' && isDeltaSymbol(config.symbol)) {
                     const first = Object.keys(instrumentConfig).find(k => k.endsWith('-INDEX')) || 'NSE:NIFTY50-INDEX';
-                    setConfig({ ...config, symbol: first, symbols: [first], lot_size: instrumentConfig[first]?.lotSize });
+                    setConfig({ ...fromDelta(config, first, { lotSize: instrumentConfig[first]?.lotSize }), symbols: [first] });
                   }
                 }}
               />
@@ -988,8 +1068,8 @@ export default function Optimizer() {
               <div className="space-y-3">
                 <DeltaInstrumentPicker id="optimizer-delta-symbol" value={config.symbol} onChange={(sym) => setConfig({ ...config, symbol: sym, symbols: [sym] })} />
                 <label htmlFor="optimizer-delta-contracts" className="block text-xs text-fg-4">Contracts
-                  <input id="optimizer-delta-contracts" type="number" min="1" step="1" className="w-full bg-slate-900 border border-line rounded p-2 text-fg text-sm"
-                    value={config.lots || 1} onChange={e => setConfig({ ...config, lots: Math.max(1, parseInt(e.target.value, 10) || 1) })} />
+                  <WholeNumberInput id="optimizer-delta-contracts" className="w-full bg-slate-900 border border-line rounded p-2 text-fg text-sm"
+                    value={config.lots || 1} onChange={lots => setConfig({ ...config, lots })} />
                 </label>
                 <DeltaParams symbol={config.symbol} params={config} onChange={setConfig} idPrefix="optimizer-delta" />
               </div>
@@ -1054,11 +1134,8 @@ export default function Optimizer() {
             ) : isDeltaSymbol(config.symbol) ? null : sizesByLots(config.symbol) ? (
             <div>
               <label htmlFor="optimizer-lots-2" className="block text-sm font-medium text-fg-4 mb-1">Lots</label>
-              <input id="optimizer-lots-2" type="number" min="1" step="1"
-                className="w-full bg-slate-900 border border-line rounded p-2 text-fg"
-                value={Math.max(1, parseInt(config.lots, 10) || 1)}
-                onChange={e => setConfig({ ...config, lots: Math.max(1, parseInt(e.target.value, 10) || 1) })}
-              />
+              <WholeNumberInput id="optimizer-lots-2" className="w-full bg-slate-900 border border-line rounded p-2 text-fg"
+                value={Math.max(1, parseInt(config.lots, 10) || 1)} onChange={lots => setConfig({ ...config, lots })} />
               <p className="text-2xs text-fg-5 mt-1" data-testid="single-lot">1 lot = {currentLot(config.symbol) ?? '—'} today. Each trade uses the lot listed on its own day.</p>
             </div>
             ) : (
@@ -1092,7 +1169,7 @@ export default function Optimizer() {
                 <select id="optimizer-backtest-mode-5" className="w-full bg-slate-900 border border-line rounded p-2 text-fg"
                   value={config.backtest_mode || 'Simulated Premium'}
                   onChange={e => setConfig({ ...config, backtest_mode: e.target.value })}>
-                  <option value="Simulated Premium">Simulated Premium (Fast & Approx - 0.5 Delta)</option>
+                  <option value="Simulated Premium">Simulated Premium (fast — Black-Scholes prices)</option>
                   {!isMulti && <option value="Real Option Data">Real Option Data (Slow & Accurate)</option>}
                 </select>
                 {isMulti && <p className="text-3xs text-fg-5 mt-1">Real Option Data isn't offered for several indexes: it fetches option history for every trade on every index.</p>}
@@ -1102,6 +1179,7 @@ export default function Optimizer() {
                     <span>Warning: Extremely slow! Fetches option history for every trade.</span>
                   </div>
                 )}
+                {config.backtest_mode === 'Real Option Data' && <RealOptionNote />}
               </div>
               <div>
                 <label htmlFor="optimizer-option-side" className="block text-sm font-medium text-fg-4 mb-1">Option side</label>
@@ -1135,21 +1213,8 @@ export default function Optimizer() {
                 {isMulti && <p className="text-3xs text-fg-5 mt-1">Several indexes need one clean price basis: the aligned spot archive ({SPOT_ARCHIVE_FROM} → {SPOT_ARCHIVE_TO}) or the broker's spot data.</p>}
               </div>
 
-              {!isMulti && (config.dataSource === 'FUT' || config.backtest_mode === 'Real Option Data') && (
-                <div>
-                  <label className="block text-sm font-medium text-purple-400 mb-1">
-                    {config.backtest_mode === 'Real Option Data' ? 'Options Expiry Date' : 'Futures Expiry Date'}
-                  </label>
-                  <select className="w-full bg-slate-900 border border-purple-900 rounded p-2 text-fg"
-                    value={config.futures_expiry || ''}
-                    onChange={e => setConfig({ ...config, futures_expiry: e.target.value })}>
-                    <option value="">-- Auto (Match Start Date) --</option>
-                    {expiryDates.map((exp) => (<option key={exp.date} value={exp.date}>{exp.label}</option>))}
-                  </select>
-                  <div className="text-3xs text-fg-5 mt-1">
-                    Force a specific contract (e.g. 26FEB) regardless of backtest dates.
-                  </div>
-                </div>
+              {!isMulti && config.dataSource === 'FUT' && (
+                <ExpiryPick id="optimizer-expiry" value={config.futures_expiry} expiries={expiryDates} onChange={v => setConfig({ ...config, futures_expiry: v })} />
               )}
 
               <div>
@@ -1176,7 +1241,7 @@ export default function Optimizer() {
             <div>
               <label htmlFor="optimizer-starting-capital-8" className="block text-sm font-medium text-fg-4 mb-1">Starting Capital (₹)</label>
               <input id="optimizer-starting-capital-8" type="number" className="w-full bg-slate-900 border border-line rounded p-2 text-fg"
-                value={config.capital || ''}
+                placeholder="100000" value={config.capital || ''}
                 onChange={e => setConfig({ ...config, capital: e.target.value === '' ? '' : parseInt(e.target.value) })} />
             </div>
 
@@ -1202,9 +1267,8 @@ export default function Optimizer() {
                     {[['d1', 'Screening settings'], ['s2', 'Strategies kept'], ['d2', 'Extra settings']].map(([k, lbl]) => (
                       <div key={k}>
                         <label htmlFor={`optimizer-budget-${k}`} className="block text-3xs text-fg-5">{lbl}</label>
-                        <input id={`optimizer-budget-${k}`} type="number" min="0" className="w-full bg-slate-900 border border-line rounded p-1 text-fg text-xs"
-                          value={budget[k]}
-                          onChange={e => setConfig({ ...config, budget: { ...budget, [k]: Math.max(0, parseInt(e.target.value) || 0) } })} />
+                        <WholeNumberInput id={`optimizer-budget-${k}`} min={k === 'd1' ? 1 : 0} className="w-full bg-slate-900 border border-line rounded p-1 text-fg text-xs"
+                          value={budget[k]} onChange={v => setConfig({ ...config, budget: { d1: budget.d1, s2: budget.s2, d2: budget.d2, [k]: v } })} />
                       </div>
                     ))}
                   </div>
@@ -1228,19 +1292,19 @@ export default function Optimizer() {
               <div>
                 <label htmlFor="optimizer-min-trades-10" className="block text-sm font-medium text-fg-4 mb-1">Min Trades</label>
                 <input id="optimizer-min-trades-10" type="number" className="w-full bg-slate-900 border border-line rounded p-2 text-fg"
-                  value={config.minTrades || ''}
+                  value={config.minTrades ?? ''}
                   onChange={e => setConfig({ ...config, minTrades: e.target.value === '' ? '' : parseInt(e.target.value) })} />
               </div>
               <div>
                 <label htmlFor="optimizer-min-win-rate-11" className="block text-sm font-medium text-fg-4 mb-1">Min Win Rate %</label>
                 <input id="optimizer-min-win-rate-11" type="number" className="w-full bg-slate-900 border border-line rounded p-2 text-fg"
-                  value={config.minWinRate || ''}
+                  value={config.minWinRate ?? ''}
                   onChange={e => setConfig({ ...config, minWinRate: e.target.value === '' ? '' : parseInt(e.target.value) })} />
               </div>
               <div>
                 <label htmlFor="optimizer-max-drawdown-12" className="block text-sm font-medium text-fg-4 mb-1">Max Drawdown %</label>
                 <input id="optimizer-max-drawdown-12" type="number" className="w-full bg-slate-900 border border-line rounded p-2 text-fg"
-                  value={config.maxDrawdown || ''}
+                  placeholder="20" value={config.maxDrawdown || ''}
                   onChange={e => setConfig({ ...config, maxDrawdown: e.target.value === '' ? '' : parseInt(e.target.value) })} />
               </div>
               <div>
@@ -1309,19 +1373,17 @@ export default function Optimizer() {
               {(isMulti || config.oos_enabled) && (
                 <div className="flex items-center gap-2">
                   <label htmlFor="optimizer-test-held-out-16" className="text-xs text-fg-4">Test (held-out) %</label>
-                  <input id="optimizer-test-held-out-16" type="number" min={isMulti ? 20 : 10} max="60" step="5"
+                  <WholeNumberInput id="optimizer-test-held-out-16" min={isMulti ? 20 : 10} max={60} step="5"
                     className="w-20 bg-slate-900 border border-line rounded p-1 text-fg text-sm"
-                    value={Math.round((config.oos_fraction ?? 0.3) * 100)}
-                    onChange={e => {
-                      const pct = Math.min(60, Math.max(isMulti ? 20 : 10, parseInt(e.target.value) || 30));
-                      setConfig({ ...config, oos_fraction: pct / 100 });
-                    }} />
+                    value={Math.round((config.oos_fraction ?? 0.3) * 100)} onChange={pct => setConfig({ ...config, oos_fraction: pct / 100 })} />
                   <span className="text-2xs text-fg-5">
                     train {100 - Math.round((config.oos_fraction ?? 0.3) * 100)}% / test {Math.round((config.oos_fraction ?? 0.3) * 100)}%
                   </span>
                 </div>
               )}
             </div>
+
+            <ComputePicker compute={compute} picked={computePick} onPick={setComputePick} />
 
             {isMulti && (
               <DataCheckPanel symbols={symbols} dataSource={config.dataSource || 'ARCHIVE_SPOT'} start={config.start_date} end={config.end_date}
@@ -1330,32 +1392,21 @@ export default function Optimizer() {
 
             <button onClick={startOptimization} disabled={running || selectedStrategies.length === 0}
               className="w-full bg-primary hover:bg-blue-600 text-on-primary font-bold py-3 rounded-lg flex items-center justify-center gap-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
-              {running ? 'Optimizing...' : <><Play className="w-4 h-4" /> Optimize {selectedStrategies.length || 0} Strateg{selectedStrategies.length === 1 ? 'y' : 'ies'}{isMulti ? ` on ${symbols.length} indexes` : ''}</>}
+              {running ? 'Optimizing...' : <><Play className="w-4 h-4" /> Optimize {selectedStrategies.length || 0} Strateg{selectedStrategies.length === 1 ? 'y' : 'ies'}{isMulti ? ` on ${symbols.length} ${isMcxPick ? 'commodities' : 'indexes'}` : ''}</>}
             </button>
 
-            {conflictJobId && (
-              <div className="p-3 bg-amber-500/10 border border-amber-500/40 rounded text-warning text-sm space-y-2" role="alert">
-                <p>A run is already in progress — only one optimizer run at a time.</p>
-                <button type="button" onClick={() => attachToJob(conflictJobId)} className="text-xs bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 px-3 py-1 rounded">Attach to the running job</button>
-              </div>
-            )}
-
-            {error && (
-              <div className="p-3 bg-red-500/10 border border-red-500/50 rounded text-danger text-sm" role="alert">
-                <span className="flex items-center gap-2"><AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />{error}</span>
-                {refusal && refusal.length > 0 && <ul className="mt-1 text-2xs list-disc pl-6">{refusal.map((r, i) => <li key={i}>{r}</li>)}</ul>}
-              </div>
-            )}
+            {notices}
           </div>
         </div>
         )}
 
         <div className={`${configCollapsed ? '' : 'lg:col-span-2'} bg-surface p-6 rounded-xl border border-line min-h-[400px]`}>
-          {running && (isMulti || (progress.totalSymbols || 0) > 1) ? (
-            <ProgressGrid progress={progress} cells={cells} symbols={symbols.length > 1 ? symbols : (Object.keys(cells || {}).map(k => k.split('::')[0]).filter((v, i, a) => a.indexOf(v) === i))}
-              strategies={selectedStrategies} labelFor={labelFor} etaLabel={overallEtaLabel} onStop={stopOptimization} stopping={stopping}
+          {configCollapsed && (conflictJobId || error) && <div className="mb-4 space-y-3">{notices}</div>}
+          {running && runIsMulti ? (
+            <ProgressGrid progress={progress} cells={cells} symbols={runSymbols}
+              strategies={runStrategies} labelFor={labelFor} etaLabel={overallEtaLabel} onStop={stopOptimization} stopping={stopping}
               onPause={pauseOptimization} pausing={pausing} resumedFrom={progress.resumedFrom}
-              kDefault={defaultK(symbols.length)} />
+              kDefault={defaultK(runSymbols.length)} workers={<RunCompute job={{ compute: progress.compute }} />} />
           ) : running ? (
             <div className="h-full flex flex-col items-center justify-center space-y-6">
               <div className="relative w-32 h-32">
@@ -1404,6 +1455,7 @@ export default function Optimizer() {
                 )}
               </div>
 
+              <RunCompute job={{ compute: progress.compute }} />
               {progress.resumedFrom > 0 && <p className="text-2xs text-fg-4">♻️ Resumed from a checkpoint — {progress.resumedFrom} backtests were already done.</p>}
               <div className="flex flex-wrap gap-2 justify-center">
                 <button
@@ -1429,8 +1481,8 @@ export default function Optimizer() {
             </div>
           ) : !results && pausedJobId ? (
             <div className="h-full flex flex-col items-center justify-center gap-3 text-center">
-              <p className="text-lg font-bold text-fg">Run paused</p>
-              <p className="text-sm text-fg-4">Finished backtests are saved. Resume continues from the checkpoint.</p>
+              <p className="text-lg font-bold text-fg">{pausedWhy === 'interrupted' ? 'Run interrupted' : 'Run paused'}</p>
+              <p className="text-sm text-fg-4">{pausedWhy === 'interrupted' ? 'The server stopped while it ran. ' : ''}Finished backtests are saved. Resume continues from the checkpoint.</p>
               <button type="button" onClick={() => resumeJob(pausedJobId)} disabled={resumingJobId === pausedJobId}
                 className="bg-primary hover:bg-blue-600 text-on-primary font-semibold py-2 px-5 rounded-lg disabled:opacity-60">
                 {resumingJobId === pausedJobId ? 'Resuming…' : 'Resume'}
@@ -1438,27 +1490,13 @@ export default function Optimizer() {
             </div>
           ) : results && results.type === 'multi_index_optimization_result' ? (
             <div className="space-y-3">
-              {pausedJobId && (
-                <div className="p-3 rounded border bg-amber-500/10 border-amber-500/40 text-warning text-sm flex flex-wrap items-center gap-3" role="status">
-                  <span>Paused — these are partial results. Resume continues from the checkpoint.</span>
-                  <button type="button" onClick={() => resumeJob(pausedJobId)} disabled={resumingJobId === pausedJobId} className="text-xs bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 px-3 py-1 rounded">
-                    {resumingJobId === pausedJobId ? 'Resuming…' : 'Resume'}
-                  </button>
-                </div>
-              )}
+              {pausedNote}
               <CrossIndexResults result={results} onTest={goTest} onSave={saveSettings} onClear={clearResults} noise={NOISE_PARAM_KEYS} />
               <CombinerCrownPanel result={results} />
             </div>
           ) : results ? (
             <div className="space-y-6">
-              {pausedJobId && (
-                <div className="p-3 rounded border bg-amber-500/10 border-amber-500/40 text-warning text-sm flex flex-wrap items-center gap-3" role="status">
-                  <span>Paused — these are partial results. Resume continues from the checkpoint.</span>
-                  <button type="button" onClick={() => resumeJob(pausedJobId)} disabled={resumingJobId === pausedJobId} className="text-xs bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 px-3 py-1 rounded">
-                    {resumingJobId === pausedJobId ? 'Resuming…' : 'Resume'}
-                  </button>
-                </div>
-              )}
+              {pausedNote}
               <div className="flex justify-between items-start gap-3">
                 <div>
                   <h2 className="text-xl font-bold flex items-center gap-2">
@@ -1498,7 +1536,7 @@ export default function Optimizer() {
                   <span className="text-sm text-fg-4 flex items-center gap-2">
                     {results.stopped && (
                       <span className="text-2xs px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-warning">
-                        ⏹ Stopped early{results.completed_strategies != null ? ` · ${results.completed_strategies}/${progress.totalStrategies || results.completed_strategies} strategies` : ''}
+                        ⏹ Stopped early{results.completed_strategies != null ? ` · ${results.completed_strategies}/${strategyGroups.length} strategies` : ''}
                       </span>
                     )}
                     {strategyGroups.length} strateg{strategyGroups.length === 1 ? 'y' : 'ies'} · {totalMatches} profitable sets

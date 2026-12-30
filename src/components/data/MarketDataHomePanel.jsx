@@ -13,7 +13,8 @@
  *     shown read-only on a mirror; and (23-Dec-2026, user: "we need to save everything … everything fyers have")
  *     what is recorded and kept: how long the recorded option chains are kept (forever by default), how many strikes
  *     each recorded chain holds, and which expired index options are saved at 1-minute and at 5 seconds;
- *   • each downloaded collection here against production (count, newest), the mirror's last copy, "Sync now".
+ *   • each downloaded collection (SavedPeriods.jsx): which period is saved, which is pending and why, how much is stored
+ *     here and at production, the mirror's last copy, "Sync now".
  */
 import React, { useCallback, useEffect, useId, useState } from 'react';
 import axios from 'axios';
@@ -21,13 +22,14 @@ import { HardDrive } from 'lucide-react';
 import { API_URL } from '../../config/api.js';
 import { Card, Chip } from '../viz/primitives.jsx';
 import { istDateTime, num } from '../viz/tokens.js';
-import { RECORDING_SETTING_TEXT, SETTING_TEXT, VALUE_SETTING_TEXT, minutesText, settingOrigin } from './downloadControls.js';
+import SavedPeriods from './SavedPeriods.jsx';
+import { LANE_TEXT, RECORDING_SETTING_TEXT, SCHEDULE_TEXT, SETTING_TEXT, VALUE_SETTING_TEXT, minutesText, nextRunText, settingOrigin } from './downloadControls.js';
 
 const OUTCOME = {
-    complete: { tone: 'text-success', text: 'complete — nothing left' },
-    partial: { tone: 'text-fg-3', text: 'stopped early (market hours began, a LIVE position opened, an allowance was used, or you stopped it) — continues at its next run' },
-    refused: { tone: 'text-warning', text: 'waited: another download held the Fyers pool' },
-    failed: { tone: 'text-danger', text: 'failed' },
+    complete: { tone: 'text-success', chip: 'good', word: 'complete', text: 'complete — nothing left' },
+    partial: { tone: 'text-fg-3', chip: 'neutral', word: 'stopped early', text: 'stopped early (market hours began, a LIVE position opened, an allowance was used, or you stopped it) — continues at its next run' },
+    refused: { tone: 'text-warning', chip: 'warning', word: 'waited', text: 'waited: another download held the Fyers pool' },
+    failed: { tone: 'text-danger', chip: 'critical', word: 'failed', text: 'failed' },
 };
 
 function roleLine(d) {
@@ -97,26 +99,30 @@ function ValueSetting({ k, t, value, kind, dflt, isSet, editable, busy, onSet })
 }
 
 /** The collector's settings: editable on the home (production), read-only on a mirror. */
-function CollectorSettings({ settings, settingsSet, range, editable, busy, onSet }) {
+function CollectorSettings({ settings, settingsSet, range, editable, busy, msg, onSet }) {
     if (!settings) return null;
     const set = new Set(settingsSet || []);
     const kinds = (range && range.kinds) || {};
     const defaults = (range && range.defaults) || {};
     return (
-        <div className="rounded border border-line px-3 py-2 mb-3" data-testid="collector-settings">
+        <Card title="Download settings" storageKey="collector-settings" className="mb-5" summary={`${(settingsSet || []).length || 'none'} changed from the default`}>
+        <div data-testid="collector-settings">
+            {msg && <p className="text-2xs text-fg-2 mb-1.5" role="status">{msg}</p>}
+            <p className="text-xs font-semibold text-fg-2">When downloads run</p>
             {Object.entries(SETTING_TEXT).map(([k, t]) => (
                 <Switch key={k} on={settings[k]} disabled={!editable || busy} label={t.label} hint={t.hint}
                     origin={k in defaults ? settingOrigin(set.has(k), defaults[k] ? 'on' : 'off') : null}
                     onChange={(v) => onSet({ [k]: v })} />
             ))}
             {/* a server from before 23-Dec-2026 sends none of these */}
+            {Object.keys(VALUE_SETTING_TEXT).some((k) => settings[k] !== undefined) && <p className="text-xs font-semibold text-fg-2 mt-2 pt-2 border-t border-line-0">When Fyers' answer is missing or fails</p>}
             {Object.entries(VALUE_SETTING_TEXT).filter(([k]) => settings[k] !== undefined).map(([k, t]) => (
                 <ValueSetting key={`${k}:${String(settings[k])}`} k={k} t={t} value={settings[k]} kind={kinds[k]} dflt={defaults[k]} isSet={set.has(k)}
                     editable={editable} busy={busy} onSet={onSet} />
             ))}
             {Object.keys(RECORDING_SETTING_TEXT).some((k) => settings[k] !== undefined) && (
                 <div className="mt-2 pt-2 border-t border-line-0" data-testid="recording-settings">
-                    <p className="text-2xs font-semibold text-fg-3">What is recorded and kept</p>
+                    <p className="text-xs font-semibold text-fg-2">What is recorded and kept</p>
                     {Object.entries(RECORDING_SETTING_TEXT).filter(([k]) => settings[k] !== undefined).map(([k, t]) => (
                         <ValueSetting key={`${k}:${String(settings[k])}`} k={k} t={t} value={settings[k]} kind={kinds[k]} dflt={defaults[k]} isSet={set.has(k)}
                             editable={editable} busy={busy} onSet={onSet} />
@@ -125,6 +131,7 @@ function CollectorSettings({ settings, settingsSet, range, editable, busy, onSet
             )}
             {!editable && <p className="text-2xs text-fg-5 mt-1">Production's settings, read-only here: change them on production's Data Manager.</p>}
         </div>
+        </Card>
     );
 }
 
@@ -132,22 +139,19 @@ function CollectorSettings({ settings, settingsSet, range, editable, busy, onSet
 function ScheduleEditor({ j, busy, onSave }) {
     const sch = j.schedule;
     const [v, setV] = useState(() => ({ every: sch.every, retry: sch.retry, maxMin: sch.maxMin }));
-    const rows = [
-        ['every', 'After a complete run, look for new data again after'],
-        ['retry', 'After a run that stopped early, try again after'],
-        ['maxMin', 'Stop one run after (its time box)'],
-    ];
+    const rows = Object.entries(SCHEDULE_TEXT);
     const changed = rows.some(([k]) => Number(v[k]) !== sch[k]);
     return (
         <details className="text-2xs text-fg-5 mt-0.5" data-testid="job-schedule">
             <summary className="cursor-pointer">schedule: again after {minutesText(sch.every)}, retry after {minutesText(sch.retry)}, at most {minutesText(sch.maxMin)} a run{Object.keys(sch.set || {}).length ? ' (your settings)' : ''}</summary>
             <div className="mt-1 space-y-1">
+                <p className="max-w-prose">A run asks only for what is not saved yet, so once everything is saved a run is short and sends few requests. These times decide when the next one starts.</p>
                 {rows.map(([k, label]) => (
                     <label key={k} className="flex items-center gap-2 flex-wrap">
-                        <span className="text-fg-4 w-72 max-w-full">{label}</span>
+                        <span className="text-fg-4 w-80 max-w-full">{label}</span>
                         <input type="number" min="5" step="5" value={v[k]} onChange={(e) => setV({ ...v, [k]: e.target.value })}
                             aria-label={`${j.id} ${k} minutes`} className="w-20 bg-transparent border border-line rounded px-1 py-0.5 text-fg-2" />
-                        <span>min{sch.defaults && sch.defaults[k] !== Number(v[k]) ? ` (default ${minutesText(sch.defaults[k])})` : ''}</span>
+                        <span>minutes{Number(v[k]) >= 60 ? ` = ${minutesText(Number(v[k]))}` : ''}{sch.defaults && sch.defaults[k] !== Number(v[k]) ? ` (default ${minutesText(sch.defaults[k])})` : ''}</span>
                     </label>
                 ))}
                 <div className="flex gap-2">
@@ -162,23 +166,35 @@ function ScheduleEditor({ j, busy, onSave }) {
 }
 
 function JobRow({ j, canRun, onRun, onStop, onPause, onResume, onSchedule, busy }) {
-    const o = j.lastOutcome ? OUTCOME[j.lastOutcome] || { tone: 'text-fg-4', text: j.lastOutcome } : null;
+    const o = j.lastOutcome ? OUTCOME[j.lastOutcome] || { tone: 'text-fg-4', chip: 'neutral', word: j.lastOutcome, text: j.lastOutcome } : null;
+    const next = nextRunText(j);
+    const f = j.facts || null;
+    const says = (f && f.says) || [];
+    // the run's own sentences say it better than the outcome's fixed words
+    const said = says.length > 0 && (j.lastOutcome === 'complete' || !!f.stoppedBy);
+    const chip = o && (j.lastOutcome === 'complete' && f && f.failed > 0 ? { tone: 'warning', word: `done, ${num(f.failed, 0)} failed` } : { tone: o.chip, word: o.word });
     return (
-        <li className="py-1.5 border-b border-line last:border-0" data-testid="market-data-job">
-            <div className="flex items-start gap-2 flex-wrap">
-                <span className="text-xs text-fg-2">{j.label}</span>
-                <span className="text-2xs text-fg-5">lane {j.lane}</span>
-                {j.paused && <Chip tone="warning" title={j.pausedAt ? `paused ${istDateTime(j.pausedAt)}` : undefined}>paused</Chip>}
-                {j.running && <span className="text-2xs text-primary-ink">running since {istDateTime(j.lastStart)}{j.trigger === 'manual' ? ' — started by you' : ''}{j.anyHours ? ', not stopped by market hours' : ''}</span>}
-                {canRun && !j.running && <button type="button" disabled={busy} onClick={() => onRun(j.id)} aria-label={`Run ${j.id} now`} className={BTN}>Run now</button>}
-                {canRun && j.running && <button type="button" disabled={busy} onClick={() => onStop(j.id)} aria-label={`Stop ${j.id}`} title="Stop this run; the schedule starts it again later" className={`${BTN} text-danger`}>Stop</button>}
-                {canRun && !j.paused && <button type="button" disabled={busy} onClick={() => onPause(j.id)} aria-label={`Pause ${j.id}`} title="Stop it if it runs, and do not start it again until you resume it" className={BTN}>Pause</button>}
-                {canRun && j.paused && <button type="button" disabled={busy} onClick={() => onResume(j.id)} aria-label={`Resume ${j.id}`} title="Back to its schedule" className={BTN}>Resume</button>}
+        <li className="py-2.5 border-b border-line-0 last:border-0" data-testid="market-data-job">
+            <div className="flex items-start justify-between gap-x-4 gap-y-1.5 flex-wrap">
+                <div className="min-w-0 flex items-center gap-x-2 gap-y-1 flex-wrap">
+                    <span className="text-xs font-medium text-fg-2">{j.label}</span>
+                    {j.paused && <Chip tone="warning" title={j.pausedAt ? `paused ${istDateTime(j.pausedAt)}` : undefined}>paused</Chip>}
+                    {j.running ? <Chip tone="live">running</Chip> : chip && <Chip tone={chip.tone} title={o.text}>{chip.word}</Chip>}
+                </div>
+                {canRun && (
+                    <span className="inline-flex gap-1.5">
+                        {!j.running && <button type="button" disabled={busy} onClick={() => onRun(j.id)} aria-label={`Run ${j.id} now`} className={BTN}>Run now</button>}
+                        {j.running && <button type="button" disabled={busy} onClick={() => onStop(j.id)} aria-label={`Stop ${j.id}`} title="Stop this run; the schedule starts it again later" className={`${BTN} text-danger`}>Stop</button>}
+                        {!j.paused && <button type="button" disabled={busy} onClick={() => onPause(j.id)} aria-label={`Pause ${j.id}`} title="Stop it if it runs, and do not start it again until you resume it" className={BTN}>Pause</button>}
+                        {j.paused && <button type="button" disabled={busy} onClick={() => onResume(j.id)} aria-label={`Resume ${j.id}`} title="Back to its schedule" className={BTN}>Resume</button>}
+                    </span>
+                )}
             </div>
-            <p className="text-2xs text-fg-5">
-                {j.lastEnd ? <>last run {istDateTime(j.lastEnd)}{j.lastMinutes != null ? ` (${num(j.lastMinutes, 1)} min)` : ''}: <span className={o ? o.tone : ''}>{o ? o.text : '—'}</span>{j.stoppedFor && j.lastOutcome !== 'complete' ? ` — ${j.stoppedFor}` : ''}</> : 'never run'}
-                {j.lastCompleteAt && j.lastOutcome !== 'complete' ? ` · last complete ${istDateTime(j.lastCompleteAt)}` : ''}
-                {j.next && !j.running ? ` · next: ${j.next}` : ''}
+            {j.running && <p className="text-2xs text-primary-ink">running since {istDateTime(j.lastStart)}{j.trigger === 'manual' ? ' — started by you' : ''}{j.anyHours ? ', not stopped by market hours' : ''}</p>}
+            {says.length > 0 && <p className="text-xs text-fg-3 mt-0.5 max-w-3xl" data-testid="job-facts">{says.join(' ')}</p>}
+            <p className="text-2xs text-fg-5 mt-0.5">
+                {j.lastEnd ? <>last run {istDateTime(j.lastEnd)}{j.lastMinutes != null ? ` (${num(j.lastMinutes, 1)} min)` : ''}{!said && <>: <span className={o ? o.tone : ''}>{o ? o.text : '—'}</span></>}{j.stoppedFor && j.lastOutcome !== 'complete' ? ` — ${j.stoppedFor}` : ''}</> : 'never run'}
+                {j.lastCompleteAt && j.lastOutcome !== 'complete' ? `; last complete ${istDateTime(j.lastCompleteAt)}` : ''}{next ? `; ${next}` : ''}
             </p>
             {j.lastError && <p className="text-2xs text-danger break-all">{j.lastError}</p>}
             {j.running && j.tail && (
@@ -187,7 +203,7 @@ function JobRow({ j, canRun, onRun, onStop, onPause, onResume, onSchedule, busy 
                 </details>
             )}
             {j.summary && j.summary.length > 0 && (
-                <details className="text-2xs text-fg-5"><summary className="cursor-pointer">last output ({j.summary.length} lines)</summary>
+                <details className="text-2xs text-fg-5"><summary className="cursor-pointer">last output ({j.summary.length} {j.summary.length === 1 ? 'line' : 'lines'})</summary>
                     <pre className="whitespace-pre-wrap break-all mt-1">{j.summary.join('\n')}</pre>
                 </details>
             )}
@@ -197,17 +213,21 @@ function JobRow({ j, canRun, onRun, onStop, onPause, onResume, onSchedule, busy 
     );
 }
 
-function CollectionRow({ r, mirror }) {
-    const l = r.local || {}, h = r.home || null;
-    const behind = mirror && h && h.newest && (!l.newest || new Date(h.newest) > new Date(l.newest));
+/** The jobs under their lane: those in one lane take turns, the lanes run side by side. */
+function Jobs({ jobs, ...rest }) {
+    const lanes = [...new Set(jobs.map((j) => j.lane))];
     return (
-        <tr className="border-b border-line align-top" data-testid="market-data-collection">
-            <td className="py-1 pr-3"><div className="text-fg-2">{r.label}</div><div className="text-2xs text-fg-5">{r.name} · {r.source}</div></td>
-            <td className="py-1 px-2 whitespace-nowrap">{l.error ? <span className="text-danger">{l.error}</span> : <>{num(l.count || 0, 0)}<div className="text-2xs text-fg-5">{l.newest ? `newest ${istDateTime(l.newest)}` : 'empty'}</div></>}</td>
-            {mirror && <td className="py-1 px-2 whitespace-nowrap">{!h ? '—' : h.error ? <span className="text-danger text-2xs">{h.error}</span> : <>{num(h.count || 0, 0)}<div className="text-2xs text-fg-5">{h.newest ? `newest ${istDateTime(h.newest)}` : 'empty'}</div></>}</td>}
-            {mirror && <td className="py-1 px-2 text-2xs">{r.lastSyncAt ? <>copied {istDateTime(r.lastSyncAt)}{r.lastCopied != null ? ` (${num(r.lastCopied, 0)})` : ''}</> : 'not copied yet'}{behind && <div className="text-warning">production has newer documents</div>}</td>}
-            <td className="py-1 pl-2 text-2xs text-fg-5">{r.backup === 'none' ? 'not backed up — ' : 'backed up weekly — '}{r.why}</td>
-        </tr>
+        <div className="mt-3 mb-5 space-y-4">
+            {lanes.map((l) => {
+                const t = LANE_TEXT[l] || { title: l, note: null };
+                return (
+                    <section key={l}>
+                        <h4 className="text-xs font-semibold text-fg-2 border-b border-line pb-1">{t.title}{t.note && <span className="ml-2 font-normal text-2xs text-fg-5">{t.note}</span>}</h4>
+                        <ul>{jobs.filter((j) => j.lane === l).map((j) => <JobRow key={j.id} j={j} {...rest} />)}</ul>
+                    </section>
+                );
+            })}
+        </div>
     );
 }
 
@@ -215,14 +235,15 @@ export default function MarketDataHomePanel() {
     const [st, setSt] = useState({ data: null, err: null });
     const [busy, setBusy] = useState(false);
     const [msg, setMsg] = useState(null);
+    const [at, setAt] = useState('jobs');   // where the last change was made: its answer is shown there
     const load = useCallback(() => axios.get(`${API_URL}/data/home`, { timeout: 60000 })
         .then((r) => setSt({ data: r.data, err: null }))
         .catch((e) => setSt((s) => ({ data: s.data, err: e.response?.data?.error || e.message }))), []);
     useEffect(() => { load(); }, [load]);
     const running = st.data && ((st.data.mirror && st.data.mirror.running) || (st.data.jobs || []).some((j) => j.running));
     useEffect(() => { if (!running) return undefined; const t = setInterval(load, 10000); return () => clearInterval(t); }, [running, load]);
-    const act = (url, okText, { method = 'post', body } = {}) => {
-        setBusy(true); setMsg(null);
+    const act = (url, okText, { method = 'post', body, where = 'jobs' } = {}) => {
+        setBusy(true); setMsg(null); setAt(where);
         const req = method === 'put' ? axios.put(`${API_URL}${url}`, body) : body === undefined ? axios.post(`${API_URL}${url}`) : axios.post(`${API_URL}${url}`, body);
         // the server's notes ride along (a retention change: "kept forever (was 365d)", when deleting would start)
         req.then((r) => { setMsg([okText, ...((r && r.data && r.data.notes) || [])].join(' — ')); return load(); })
@@ -244,26 +265,24 @@ export default function MarketDataHomePanel() {
                         <p className="text-xs text-fg-3 mb-1">{roleLine(d)}</p>
                         <p className="text-2xs text-fg-5 mb-3">Recorded data (chain archive, quote tape) is read from: {d.source}.</p>
 
-                        <h3 className="text-sm font-semibold text-fg-2">Nightly collector {d.jobsFrom ? <span className="text-2xs font-normal text-fg-5">({d.jobsFrom})</span> : null}</h3>
+                        <h3 className="text-sm font-semibold text-fg-2">Nightly collector {d.jobsFrom ? <span className="text-2xs font-normal text-fg-5 ml-1">{d.jobsFrom}</span> : null}</h3>
                         <p className="text-2xs text-fg-5 mb-1">
-                            Downloads run only on production, through the connected Fyers accounts (each at the share of its limit set under Fyers accounts for downloads); one job at a time in each lane, the lanes side by side.
+                            Downloads run only on production, through the connected Fyers accounts (each at the share of its limit set under Fyers accounts for downloads); jobs on the same accounts take turns.
                             {d.collector && d.collector.on && (d.collector.night ? ' Now: after market hours.' : ' Now: market hours.')}
                             {d.collector && !d.collector.on && ` Not running here: ${d.collector.why}.`}
                             {d.collector && d.collector.on && d.collector.liveOpen === null && ' Open LIVE positions could not be read: nothing starts until they can.'}
                             {d.collector && d.collector.on && d.collector.liveOpen > 0 && ` ${d.collector.liveOpen} LIVE position${d.collector.liveOpen === 1 ? '' : 's'} open now: downloads wait.`}
                         </p>
                         {d.jobsError && <p className="text-2xs text-warning">Production's collector could not be read: {d.jobsError}</p>}
-                        <CollectorSettings settings={d.settings} settingsSet={d.settingsSet} range={d.settingsRange} editable={!!(d.collector && d.collector.on)} busy={busy}
-                            onSet={(patch) => act('/data/home/settings', 'setting saved', { method: 'put', body: patch })} />
-                        {msg && !mirror && <p className="text-2xs text-fg-3 mb-1" role="status">{msg}</p>}
+                        {msg && !mirror && at === 'jobs' && <p className="text-2xs text-fg-3 mb-1" role="status">{msg}</p>}
                         {d.jobs && d.jobs.length > 0 && (
-                            <ul className="mb-4">{d.jobs.map((j) => (
-                                <JobRow key={j.id} j={j} canRun={!!(d.collector && d.collector.on)} busy={busy}
-                                    onRun={(id) => act(`/data/home/collector/${id}/run`, `${id} started`)} onStop={(id) => act(`/data/home/collector/${id}/stop`, `${id} stopping`)}
-                                    onPause={(id) => act(`/data/home/collector/${id}/pause`, `${id} paused`)} onResume={(id) => act(`/data/home/collector/${id}/resume`, `${id} resumed`)}
-                                    onSchedule={(id, cfg) => act(`/data/home/collector/${id}/schedule`, `${id}: schedule saved`, { method: 'put', body: cfg })} />
-                            ))}</ul>
+                            <Jobs jobs={d.jobs} canRun={!!(d.collector && d.collector.on)} busy={busy}
+                                onRun={(id) => act(`/data/home/collector/${id}/run`, `${id} started`)} onStop={(id) => act(`/data/home/collector/${id}/stop`, `${id} stopping`)}
+                                onPause={(id) => act(`/data/home/collector/${id}/pause`, `${id} paused`)} onResume={(id) => act(`/data/home/collector/${id}/resume`, `${id} resumed`)}
+                                onSchedule={(id, cfg) => act(`/data/home/collector/${id}/schedule`, `${id}: schedule saved`, { method: 'put', body: cfg })} />
                         )}
+                        <CollectorSettings settings={d.settings} settingsSet={d.settingsSet} range={d.settingsRange} editable={!!(d.collector && d.collector.on)} busy={busy}
+                            msg={!mirror && at === 'settings' ? msg : null} onSet={(patch) => act('/data/home/settings', 'setting saved', { method: 'put', body: patch, where: 'settings' })} />
 
                         <h3 className="text-sm font-semibold text-fg-2">Downloaded collections</h3>
                         <p className="text-2xs text-fg-5 mb-1">
@@ -279,20 +298,7 @@ export default function MarketDataHomePanel() {
                             )}
                         </p>
                         {msg && mirror && <p className="text-2xs text-fg-3" role="status">{msg}</p>}
-                        <div className="overflow-x-auto">
-                            <table className="w-full text-xs">
-                                <thead>
-                                    <tr className="text-left text-fg-5 border-b border-line">
-                                        <th className="font-medium py-1 pr-3">Collection</th>
-                                        <th className="font-medium py-1 px-2">{mirror ? 'Here' : 'Stored'}</th>
-                                        {mirror && <th className="font-medium py-1 px-2">Production</th>}
-                                        {mirror && <th className="font-medium py-1 px-2">Copy</th>}
-                                        <th className="font-medium py-1 pl-2">Backup</th>
-                                    </tr>
-                                </thead>
-                                <tbody>{rows.map((r) => <CollectionRow key={r.name} r={r} mirror={mirror} />)}</tbody>
-                            </table>
-                        </div>
+                        <SavedPeriods rows={rows} mirror={!!mirror} />
                     </>
                 )}
             </div>

@@ -70,6 +70,22 @@ describe('gate badges', () => {
 });
 
 describe('Go-Live page', () => {
+    it('a leg-stop buy: whose signals it takes and how it sells; past data instead of a candle backtest', async () => {
+        const link = { ...REPORT, id: 'lk1', name: 'nifty → buy at the stop', strategy: 'Leg-stop buy · stop hit', link: { trigger: 'stop', sells: '+15% target, by 15:10', source: { name: 'nifty straddle (LIVE)', mode: 'LIVE' } } };
+        const base = axios.get.getMockImplementation();
+        axios.get.mockImplementation((url) => (url.endsWith('/golive/deployments') ? Promise.resolve({ data: { reports: [REPORT, link], failed: [], total: 2 } }) : base(url)));
+        render(<GoLive />);
+        const row = (await screen.findByText('nifty → buy at the stop')).closest('li');
+        expect(within(row).getByText('leg-stop buy')).toBeTruthy();
+        expect(row.textContent).toMatch(/Signals from “nifty straddle \(LIVE\)” \(LIVE\)\. It sells: \+15% target, by 15:10\./);
+        expect(row.textContent).toMatch(/Past data: /);
+        expect(within(row).queryByRole('button', { name: /Verify backtest/ })).toBe(null);
+        expect(within(row).getByRole('button', { name: /Promote to LIVE/ })).toBeTruthy();
+        const other = screen.getByText('NIFTY orb').closest('li');
+        expect(within(other).getByRole('button', { name: /Verify backtest/ })).toBeTruthy();
+        expect(other.textContent).toMatch(/Backtest: /);
+    });
+
     it('says not ready, shows zero real trades, and lists a deployment that could not be checked', async () => {
         render(<GoLive />);
         await waitFor(() => expect(screen.getByText('Not ready for real money')).toBeTruthy());

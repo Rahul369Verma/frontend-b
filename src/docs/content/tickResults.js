@@ -21,7 +21,7 @@ Every total is shown for each basis before you switch, so you can see the gap at
         {
             id: 'summary',
             title: 'Headline numbers',
-            md: `**Net P&L** (trades and sessions counted), **Per trade** (total ÷ trades — never rebuilt from win rate), **Win rate** with average win and loss, **Profit factor** (total won ÷ total lost) and **Max drawdown** (deepest fall from the running peak). Trades still open are excluded — they have no realised result yet.
+            md: `**Net P&L** (trades and sessions counted), **Per trade** (total ÷ trades — never rebuilt from win rate), **Win rate** with average win and loss, **Profit factor** (total won ÷ total lost) and **Max drawdown** (deepest fall from the running peak). Trades still open are excluded — they have no realised result yet — and counted. If a period holds more trades than the page can read, it reads the newest and says how many.
 
 Below them: **Daily net P&L** (one bar per trading day, by the day trades closed, IST — drag to zoom) and the **Equity curve** (the running total, with the fall from each peak shaded underneath).`,
         },

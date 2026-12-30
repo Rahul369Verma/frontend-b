@@ -54,6 +54,7 @@ export const METRICS = Object.freeze([
     { group: 'Costs', key: 'costPct', label: 'Charges ÷ gross profit', better: 'low', get: (d) => fin(d.results?.costPct), fmt: (v) => pct(v), help: '— = losing before costs' },
     { group: 'Costs', key: 'margin', label: 'Margin per structure', money: true, better: null, get: (d) => fin(d.behaviour?.marginMedian), fmt: rup, help: 'Median margin blocked at entry' },
     { group: 'Costs', key: 'credit', label: 'Credit per unit', better: null, get: (d) => fin(d.behaviour?.creditMedian), fmt: (v) => (fin(v) == null ? '—' : `${v < 0 ? 'debit ' : ''}₹${Math.abs(v).toFixed(2)}`), help: 'Median net premium per unit at entry (a debit for a bought structure)' },
+    { group: 'Costs', key: 'slippage', label: 'Entry slippage per unit', better: 'low', get: (d) => fin(d.behaviour?.slippageMedian), fmt: (v) => (fin(v) == null ? '—' : `${v < 0 ? 'better by ' : ''}₹${Math.abs(v).toFixed(2)}`), help: 'Median gap between the price the entry was decided at and its fill, per unit of the structure; lower is better. Blank when no entry recorded one.' },
     { group: 'Activity', key: 'trades', label: 'Trades', better: null, get: (d) => fin(d.results?.trades) ?? 0, fmt: (v) => String(v ?? 0) },
     { group: 'Activity', key: 'days', label: 'Days traded', better: null, get: (d) => fin(d.results?.daysTraded), fmt: (v) => (fin(v) == null ? '—' : String(v)) },
     { group: 'Activity', key: 'hold', label: 'Typical hold', better: null, get: (d) => fin(d.behaviour?.holdMinutesMedian), fmt: holdText },

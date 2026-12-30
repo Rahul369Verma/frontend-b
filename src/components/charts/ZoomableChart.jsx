@@ -241,7 +241,7 @@ export default function ZoomableChart({
 
     const openFull = () => setFull({ height: Math.max(320, Math.round((typeof window !== 'undefined' ? window.innerHeight : 800) * 0.72)) });
     const onKeyDown = (ev) => {
-        if (ev.target !== ev.currentTarget) return;
+        if (ev.target !== ev.currentTarget || ev.ctrlKey || ev.metaKey || ev.altKey) return;      // Ctrl+F, Ctrl+0 … are the browser's
         const k = ev.key;
         if (k === '+' || k === '=') { ev.preventDefault(); zoomAt(0.6); }
         else if (k === '-' || k === '_') { ev.preventDefault(); zoomAt(1.6); }

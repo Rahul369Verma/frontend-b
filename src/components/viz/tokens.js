@@ -158,8 +158,13 @@ const dateFormat = (key, opts) => {
     return f;
 };
 
+/** A number, or NaN when there is none: Number(null) and Number('') are 0, and a missing figure is not zero. */
+const numberOf = (v) => (v == null || v === '' ? NaN : Number(v));
+/** The same for an instant: new Date(null) is 1 January 1970. */
+const dateOf = (v) => (v instanceof Date ? v : new Date(v ?? NaN));
+
 export function inr(v, { compact = false, sign = false, dp = null } = {}) {
-    const n = Number(v);
+    const n = numberOf(v);
     if (!Number.isFinite(n)) return '—';
     const s = n < 0 ? '-' : (sign && n > 0 ? '+' : '');
     const a = Math.abs(n);
@@ -179,7 +184,7 @@ export function inr(v, { compact = false, sign = false, dp = null } = {}) {
  * dash like every other formatter here.
  */
 export function premium(v, symbol = null) {
-    const n = Number(v);
+    const n = numberOf(v);
     if (!Number.isFinite(n)) return '—';
     // Delta Exchange contracts are priced in USD (INR only for *_INR spot pairs);
     // their P&L is still rupees, but a BTC price is not ₹83,000.
@@ -237,7 +242,7 @@ export function istDayLabel(day, { year = true } = {}) {
 }
 
 export function istDateTime(v, { seconds = false } = {}) {
-    const d = v instanceof Date ? v : new Date(v);
+    const d = dateOf(v);
     if (Number.isNaN(d.getTime())) return '—';
     return dateFormat(seconds ? 'dt:s' : 'dt', {
         timeZone: 'Asia/Kolkata',
@@ -250,7 +255,7 @@ export function istDateTime(v, { seconds = false } = {}) {
 
 /** Time of day only, IST, 24-hour. */
 export function istTime(v, { seconds = true } = {}) {
-    const d = v instanceof Date ? v : new Date(v);
+    const d = dateOf(v);
     if (Number.isNaN(d.getTime())) return '—';
     return dateFormat(seconds ? 't:s' : 't', {
         timeZone: 'Asia/Kolkata',
@@ -273,7 +278,7 @@ export function istTime(v, { seconds = true } = {}) {
  * room than a tile and the extra precision buys nothing at tick resolution.
  */
 export function rupeeTick(v) {
-    const n = Number(v);
+    const n = numberOf(v);
     if (!Number.isFinite(n)) return '';
     const s = n < 0 ? '-' : '';
     const a = Math.abs(n);
@@ -296,17 +301,17 @@ export function rupeeTick(v) {
  * deliberate. Do not "optimise" this back into a `>= 0` check.
  */
 export function pnlTone(v) {
-    const n = Number(v);
+    const n = numberOf(v);
     if (!Number.isFinite(n)) return 'text-fg-5';
     return n > 0 ? 'text-success' : n < 0 ? 'text-danger' : 'text-fg-5';
 }
 
 export function pct(v, dp = 1) {
-    const n = Number(v);
-    return Number.isFinite(n) ? `${n >= 0 ? '' : ''}${n.toFixed(dp)}%` : '—';
+    const n = numberOf(v);
+    return Number.isFinite(n) ? `${n.toFixed(dp)}%` : '—';
 }
 
 export function num(v, dp = 2) {
-    const n = Number(v);
+    const n = numberOf(v);
     return Number.isFinite(n) ? numberFormat('en-IN', { maximumFractionDigits: dp }).format(n) : '—';
 }

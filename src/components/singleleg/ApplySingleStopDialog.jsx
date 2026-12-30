@@ -19,6 +19,7 @@ import { Modal, StatusBadge } from '../viz/primitives';
 import { toast } from '../toastStore.js';
 import { inr } from '../viz/tokens.js';
 import { lotsOf, perLotFor } from './singleLegFormat.js';
+import { leftOutWords, splitDeployments } from './legstop/legStopFormat.js';
 
 const BTN = 'px-3 py-1.5 rounded text-xs border border-line-2 bg-card-2 text-fg-3 hover:text-fg disabled:opacity-40';
 const rup = (v) => inr(v, { dp: 0 });
@@ -33,7 +34,7 @@ function Row({ d, level, picked, onToggle, busy, result }) {
             <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-fg-2 truncate">{d.name || d.strategyName}</span>
-                    <StatusBadge level={String(d.tradeMode).toUpperCase() === 'LIVE' ? 'bad' : 'info'}>{String(d.tradeMode || 'PAPER').toUpperCase()}</StatusBadge>
+                    <StatusBadge level={String(d.tradeMode).toUpperCase() === 'LIVE' ? 'critical' : 'info'}>{String(d.tradeMode || 'PAPER').toUpperCase()}</StatusBadge>
                     {d.isActive === false && <span className="text-3xs text-fg-5">stopped</span>}
                 </div>
                 <div className="text-3xs text-fg-5">
@@ -46,8 +47,11 @@ function Row({ d, level, picked, onToggle, busy, result }) {
     );
 }
 
-export default function ApplySingleStopDialog({ open, level, scopeIds = [], onClose, onApplied }) {
+export default function ApplySingleStopDialog({ open, level, scopeIds, onClose, onApplied }) {
+    // the trades' deployments as they were when it opened: a refresh of the page behind must not undo the ticks made here
+    const [scope] = useState(() => (scopeIds || []).map(String));
     const [deps, setDeps] = useState(null);
+    const [linked, setLinked] = useState(0);
     const [err, setErr] = useState(null);
     const [picked, setPicked] = useState(() => new Set());
     const [busy, setBusy] = useState(false);
@@ -60,16 +64,17 @@ export default function ApplySingleStopDialog({ open, level, scopeIds = [], onCl
         axios.get(`${API_URL}/deployments`)
             .then((r) => {
                 if (dead) return;
-                const list = Array.isArray(r.data) ? r.data : [];
+                const { own: list, linked: n } = splitDeployments(r.data);
                 setDeps(list);
-                setPicked(new Set(list.filter((d) => scopeIds.includes(String(d._id))).map((d) => String(d._id))));
+                setLinked(n);
+                setPicked(new Set(list.filter((d) => scope.includes(String(d._id))).map((d) => String(d._id))));
             })
             .catch((e) => { if (!dead) setErr(e?.response?.data?.error || e.message); });
         return () => { dead = true; };
-    }, [open, scopeIds]);
+    }, [open, scope]);
 
-    const inScope = useMemo(() => (deps || []).filter((d) => scopeIds.includes(String(d._id))), [deps, scopeIds]);
-    const others = useMemo(() => (deps || []).filter((d) => !scopeIds.includes(String(d._id))), [deps, scopeIds]);
+    const inScope = useMemo(() => (deps || []).filter((d) => scope.includes(String(d._id))), [deps, scope]);
+    const others = useMemo(() => (deps || []).filter((d) => !scope.includes(String(d._id))), [deps, scope]);
     const chosen = (deps || []).filter((d) => picked.has(String(d._id)));
     const liveChosen = chosen.filter((d) => String(d.tradeMode).toUpperCase() === 'LIVE').length;
     const toggle = (id) => setPicked((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
@@ -85,6 +90,8 @@ export default function ApplySingleStopDialog({ open, level, scopeIds = [], onCl
                 out.push({ id: String(d._id), ok: false, error: e?.response?.data?.error || e.message });
             }
         }
+        const changed = new Set(out.filter((x) => x.ok).map((x) => x.id));
+        setDeps((all) => all.map((d) => (changed.has(String(d._id)) ? { ...d, params: { ...d.params, max_single_trade_loss: remove ? null : perLotFor(level, d) } } : d)));
         setBusy(false);
         setResults(out);
         const ok = out.filter((x) => x.ok).length;
@@ -126,6 +133,7 @@ export default function ApplySingleStopDialog({ open, level, scopeIds = [], onCl
                                 {showOthers && <ul className="max-h-48 overflow-auto mt-1">{others.map((d) => <Row key={d._id} d={d} level={level} picked={picked.has(String(d._id))} onToggle={toggle} busy={busy} result={results?.find((x) => x.id === String(d._id))} />)}</ul>}
                             </div>
                         )}
+                        {linked > 0 && <p className="text-2xs text-fg-5">{leftOutWords(linked, 'not here: this cap is not read for one, its stop is set on its own card (Dashboard → Leg-stop buys)')}.</p>}
                         {liveChosen > 0 && <p className="text-2xs text-warning">{liveChosen} ticked deployment{liveChosen === 1 ? ' is' : 's are'} LIVE — real orders will use this stop.</p>}
                     </>
                 )}

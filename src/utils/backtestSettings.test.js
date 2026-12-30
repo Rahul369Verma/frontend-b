@@ -70,7 +70,7 @@ describe('the Backtest form has no fallback of its own', () => {
         expect(unknown).toEqual([]);
         // left: the strategy picker, three empty-means-none inputs, and the combiner's members
         // (its fallback is the strategy default — the same layer `shown` puts under it)
-        expect(own.sort()).toEqual(['ai_max_signals', 'futures_expiry', 'members', 'model_file', 'strategy']);
+        expect(own.sort()).toEqual(['ai_max_signals', 'ensemble_models', 'members', 'model_file', 'strategy']);
     });
     it('Run, Copy JSON, Deploy and Save Config all send the same builder', () => {
         expect(backtestSrc).toMatch(/<StrategyJsonControls params=\{sendable\}/);

@@ -189,7 +189,7 @@ function MultilegDetail({ sel }) {
                     const p = legPnl(l);
                     const sold = String(l.action).toUpperCase() === 'SELL';
                     return (
-                        <Chip key={i} tone={p == null ? 'neutral' : p > 0 ? 'positive' : 'critical'}
+                        <Chip key={i} tone={p == null || p === 0 ? 'neutral' : p > 0 ? 'good' : 'critical'}
                             title={`${sold ? 'Sold' : 'Bought'} the ${l.strike} ${l.type}${n(l.entryPrice) != null ? ` at ${l.entryPrice}` : ''}${n(l.exitPrice) != null ? `, closed at ${l.exitPrice}` : ''}`}>
                             {sold ? 'SOLD' : 'BOUGHT'} {l.type} {l.strike}
                             {n(l.entryPrice) != null && n(l.exitPrice) != null && <> · {l.entryPrice}→{l.exitPrice}</>}

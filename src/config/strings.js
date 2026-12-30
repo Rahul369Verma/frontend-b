@@ -62,6 +62,7 @@ export const STRINGS = {
         dashboard: 'Dashboard',
         livePortfolio: 'Live Portfolio',
         charts: 'Charts',
+        replay: 'Replay Trading',
         backtest: 'Backtest',
         optimizer: 'Optimizer',
         multiLeg: 'Multi-Leg',

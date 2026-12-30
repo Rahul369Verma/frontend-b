@@ -130,7 +130,11 @@ export default function TelegramSettingsPanel() {
     };
     const test = async () => {
         setBusy(true);
-        try { await axios.post(`${API_URL}/notifications/test-telegram`); toast.success('Test message sent — check Telegram'); }
+        try {
+            const r = await axios.post(`${API_URL}/notifications/test-telegram`);
+            if (r?.data?.ok === false) toast.error(`Telegram did not take the message: ${r.data.error || 'no reason given'}`);
+            else toast.success('Test message sent — check Telegram');
+        }
         catch (e) { toast.error(e?.response?.data?.error || e.message); }
         finally { setBusy(false); }
     };

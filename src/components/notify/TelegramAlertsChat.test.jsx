@@ -15,6 +15,8 @@ vi.mock('axios', () => {
     api.create = vi.fn(() => api);
     return { default: api, ...api };
 });
+import axios from 'axios';
+import { toast } from '../toastStore.js';
 import TelegramSettingsPanel from './TelegramSettingsPanel.jsx';
 
 const BASE = { telegram: true, telegramLevels: ['critical', 'warning'], reminderHours: 6, resolvedToTelegram: true, telegramConfigured: true, env: 'production' };
@@ -46,7 +48,6 @@ describe('TelegramSettingsPanel — alerts chat', () => {
         expect(t).toMatch(/refused the last alert at .*bot is not a member.*sent to the main chat instead/);
         fireEvent.click(screen.getByRole('button', { name: /Test the alerts chat/ }));
         await waitFor(() => expect(screen.getByTestId('alerts-chat').textContent).toMatch(/Sent — to the main \(the alerts chat refused it\) chat\./));
-        const axios = (await import('axios')).default;
         expect(axios.post).toHaveBeenCalledWith(expect.stringMatching(/\/notifications\/test-telegram$/), { chat: 'alerts' });
     });
 
@@ -69,5 +70,17 @@ describe('TelegramSettingsPanel — alerts chat', () => {
         await waitFor(() => expect(screen.getByText(/Send notifications to Telegram/)).toBeTruthy());
         expect(screen.queryByTestId('alerts-chat')).toBeNull();
         expect(screen.queryByTestId('repeats-held')).toBeNull();
+    });
+
+    it('the main chat\'s test says sent only when Telegram took it', async () => {
+        SETTINGS = { ...BASE, alerts: { configured: false, seenChats: [] } };
+        const said = [];
+        const spy = [vi.spyOn(toast, 'success').mockImplementation((m) => said.push(['ok', m])), vi.spyOn(toast, 'error').mockImplementation((m) => said.push(['bad', m]))];
+        render(<TelegramSettingsPanel />); openPanel();
+        const button = await screen.findByRole('button', { name: /Send a test|test message/i });
+        fireEvent.click(button); await waitFor(() => expect(said.at(-1)?.[0]).toBe('ok'));
+        axios.post.mockImplementationOnce(() => Promise.resolve({ data: { ok: false, error: '403 Forbidden: bot was blocked' } }));
+        fireEvent.click(button); await waitFor(() => expect(said.at(-1)).toEqual(['bad', 'Telegram did not take the message: 403 Forbidden: bot was blocked']));
+        spy.forEach((x) => x.mockRestore());
     });
 });

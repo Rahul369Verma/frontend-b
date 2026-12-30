@@ -145,4 +145,49 @@ describe('PortfolioRunPanel', () => {
         const table = screen.getAllByRole('table')[0];
         expect(within(table).getByText('Smart Money')).toBeTruthy();
     });
+
+    const one = { symbol: 'NSE:NIFTY50-INDEX', start_date: '2026-01-01', end_date: '2026-02-01', capital: 200000 };
+    const OPTS = [{ id: 'smc_ob', label: 'Smart Money' }, { id: 'wyckoff_spring', label: 'Wyckoff' }];
+    it('caps that could not be read are said, and a number is typed freely', async () => {
+        axios.get.mockImplementation((url) => (url.endsWith('/settings') ? Promise.reject(new Error('down')) : Promise.resolve({ data: [] })));
+        axios.post.mockResolvedValue({ data: { portfolio: { metrics: { profitFactor: null, wins: 2, grossLoss: 0 } }, perDeployment: [] } });
+        render(<PortfolioRunPanel baseParams={one} strategyOptions={OPTS} />);
+        expect((await screen.findByRole('alert')).textContent).toContain("Your account's own caps could not be read (down)");
+        const loss = screen.getByLabelText('Max daily loss (₹)');
+        fireEvent.change(loss, { target: { value: '' } }); expect(loss.value).toBe('');
+        fireEvent.change(loss, { target: { value: '4500' } }); fireEvent.blur(loss);
+        fireEvent.change(screen.getByLabelText('Max entries per day (0 = none)'), { target: { value: '3' } });
+        fireEvent.change(screen.getByLabelText('Overlap window (minutes)'), { target: { value: '30' } });
+        fireEvent.click(screen.getByRole('button', { name: /Run 2 together/ })); await screen.findByText('All together — net');
+        expect(axios.post.mock.calls[0][1]).toMatchObject({ shared_caps: { max_daily_loss: 4500, max_trades_per_day: 3 }, overlap_window_minutes: 30 });
+    });
+    it('rows: another strategy, a preset, a name, a weight; caps off; a refused run shows why', async () => {
+        axios.post.mockRejectedValue(Object.assign(new Error('x'), { response: { data: { error: 'no candles for this window' } } }));
+        render(<PortfolioRunPanel baseParams={one} strategyOptions={OPTS} presets={{ smc_ob: [{ id: 'fast', label: 'Fast', params: { a: 1 } }] }} />);
+        fireEvent.click(screen.getByRole('button', { name: /Add a strategy/ })); expect(screen.getByRole('button', { name: /Run 3 together/ })).toBeTruthy();
+        fireEvent.click(screen.getAllByRole('button', { name: /^Remove/ })[1]);
+        fireEvent.change(screen.getAllByLabelText('Parameters')[0], { target: { value: 'fast' } });
+        fireEvent.change(screen.getAllByLabelText('Name')[0], { target: { value: 'Mine' } });
+        fireEvent.change(screen.getAllByLabelText('Weight')[0], { target: { value: '2.5' } });
+        fireEvent.click(screen.getByRole('checkbox', { name: /account-wide daily caps/ }));
+        fireEvent.click(screen.getByRole('button', { name: /Run 2 together/ }));
+        await screen.findByText(/no candles for this window/);
+        const b = axios.post.mock.calls[0][1];
+        expect(b.shared_caps).toBeNull(); expect(b.deployments[0]).toMatchObject({ name: 'Mine', params: { a: 1 }, weight: 2.5 }); expect(b.deployments[1].name).toBe('Smart Money #2');
+    });
+    it('one of your deployments joins with its own settings; a list that failed says so and is asked again', async () => {
+        let fail = true;
+        axios.get.mockImplementation((url) => {
+            if (url.endsWith('/deployments')) return fail ? Promise.reject(new Error('timeout')) : Promise.resolve({ data: [{ _id: 'd1', name: 'My NIFTY', strategyName: 'smc_ob', symbol: 'NSE:NIFTY50-INDEX', params: { z: 9 } }] });
+            return Promise.resolve({ data: {} });
+        });
+        axios.post.mockResolvedValue({ data: { portfolio: { metrics: {} }, perDeployment: [] } });
+        render(<PortfolioRunPanel baseParams={one} strategyOptions={OPTS} />);
+        const list = screen.getByLabelText('Add a deployment');
+        fireEvent.focus(list); expect((await screen.findByRole('alert')).textContent).toContain('Your deployments could not be read: timeout');
+        fail = false; fireEvent.focus(list); await screen.findByText(/My NIFTY/); expect(screen.queryByRole('alert')).toBeNull();
+        fireEvent.change(list, { target: { value: 'd1' } }); expect(screen.getByText(/from deployment “My NIFTY”/)).toBeTruthy();
+        fireEvent.click(screen.getByRole('button', { name: /Run 3 together/ })); await screen.findByText('All together — net');
+        expect(axios.post.mock.calls[0][1].deployments[2]).toMatchObject({ name: 'My NIFTY', params: { z: 9 } });
+    });
 });

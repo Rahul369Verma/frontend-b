@@ -1,7 +1,8 @@
 /**
  * Results → four analyses of the filtered round trips (user, 5-Dec-2026):
  *   LossAnatomyPanel   every leg stop: seconds past the stop, whipsaw (back within 30 min) or trend, and what
- *                      the stop saved or cost against holding the leg to the structure's exit
+ *                      the stop saved or cost against holding the leg to the structure's exit; that number is also
+ *                      what buying the option at its stop would have made, so it links to the leg-stop buys (25-Dec-2026)
  *   PnlExplainPanel    each round trip's P&L split into time decay, the index move, the IV change and charges;
  *                      slippage shown as "of which" (it is already inside the fills)
  *   TradePnlExplain    the same for ONE round trip, inside its row in the Results table (its legs one by one)
@@ -17,7 +18,10 @@ import axios from 'axios';
 import { API_URL } from '../../config/api.js';
 import { Panel, DataTable, Waterfall } from '../viz/primitives';
 import { inr, istDayLabel, pnlTone } from '../viz/tokens';
+import { LegStopBuyLink } from '../singleleg/legstop/LegStopLinks.jsx';
+import useLegStopLinks from '../singleleg/legstop/useLegStopLinks.js';
 import TwinsPanel from './TwinsPanel.jsx';
+import { anatomyNote, anatomyWords, backAfter, onlySource } from './stopAnatomyFormat.js';
 
 const signed = (v) => (v == null ? '—' : inr(v, { dp: 0, sign: true }));
 const plain = (v) => (v == null ? '—' : inr(v, { dp: 0 }));
@@ -73,10 +77,18 @@ const DayFilterLine = ({ info }) => (info ? <p className="text-3xs text-fg-5">Da
 // ── Loss anatomy ─────────────────────────────────────────────────────────────────────────────────────
 
 function AnatomyBody({ params }) {
-    const [run, setRun] = useState(0);
-    const q = useMemo(() => ({ ...params, ...(run ? { run: 1 } : {}) }), [params, run]);
     const busy = useCallback((d) => !!(d && d.job && !['done', 'failed'].includes(d.job.status)), []);
-    const { data, err, loading } = useGet(`${API_URL}/multileg/loss-anatomy`, q, { pollWhile: busy });
+    const { data, err, loading, reload } = useGet(`${API_URL}/multileg/loss-anatomy`, params, { pollWhile: busy });
+    // One press = one batch. (The start travelled with every later read: a batch that ended was followed by the next one
+    // unasked, and pressing again asked nothing.)
+    const [start, setStart] = useState({ busy: false, err: null });
+    const measure = () => {
+        setStart({ busy: true, err: null });
+        axios.get(`${API_URL}/multileg/loss-anatomy`, { params: { ...params, run: 1 }, timeout: 120000 })
+            .then((r) => setStart({ busy: false, err: r.data?.job?.status === 'failed' ? r.data.job.error : null }), (e) => setStart({ busy: false, err: errText(e) }))
+            .then(reload);
+    };
+    const buys = useLegStopLinks();
     if (err) return <Failed err={err} />;
     if (loading && !data) return <Loading what="the leg stops" />;
     const t = data.totals || {};
@@ -86,30 +98,38 @@ function AnatomyBody({ params }) {
         { key: 'stops', header: 'Stops', align: 'right' },
         { key: 'judged', header: 'Judged', align: 'right' },
         { key: 'whipsaws', header: 'Whipsaws', align: 'right' },
-        { key: 'whipsawCost', header: 'They cost', align: 'right', render: (r) => <Tone v={r.whipsawCost} /> },
+        { key: 'whipsawCost', header: <span title="What the whipsaw stops did together: + they saved money, − they cost it">Whipsaws net</span>, align: 'right', render: (r) => <Tone v={r.whipsawCost} /> },
         { key: 'trends', header: 'Trends', align: 'right' },
-        { key: 'trendSaved', header: 'They saved', align: 'right', render: (r) => <Tone v={r.trendSaved} /> },
+        { key: 'trendSaved', header: <span title="What the trend stops did together: + they saved money, − they cost it">Trends net</span>, align: 'right', render: (r) => <Tone v={r.trendSaved} /> },
         { key: 'net', header: 'Stops net', align: 'right', render: (r) => <Tone v={r.net} /> },
-        { key: 'medianSecondsPast', header: 'Median s past', align: 'right', render: (r) => (r.medianSecondsPast == null ? '—' : r.medianSecondsPast) },
+        { key: 'medianSecondsPast', header: <span title="How long the price stayed past the stop before it first traded back under it: half the stops took longer, half less">Median time to come back</span>, align: 'right', render: (r) => backAfter({ secondsPast: r.medianSecondsPast }) },
     ];
+    const source = (data.byDeployment || []).length > 1 ? null : onlySource(data.rows);
+    const note = anatomyNote(t);
     return (
         <div className="space-y-3">
             <DayFilterLine info={data.dayFilter} />
             {t.judged > 0 ? (
-                <p className="text-sm text-fg-2" data-testid="anatomy-headline">
-                    {t.whipsaws} of {t.judged} stops were whipsaws (back under the stop within {data.whipsawMin} min), costing <Tone v={t.whipsawCost} />;
-                    {' '}{t.trends} were trends, saving <Tone v={t.trendSaved} />. Net, the stops <Tone v={t.net}>{t.net >= 0 ? 'saved' : 'cost'} {plain(Math.abs(t.net || 0))}</Tone>.
-                </p>
+                <div className="space-y-1 max-w-3xl">
+                    <p className="text-sm text-fg-2" data-testid="anatomy-headline">
+                        {anatomyWords(t, data.whipsawMin).map((w, i) => (w.v === undefined ? <React.Fragment key={i}>{w.text}</React.Fragment> : <Tone key={i} v={w.v}>{w.text}</Tone>))}
+                    </p>
+                    {note && <p className="text-2xs text-fg-4">{note}</p>}
+                    <p className="text-2xs text-fg-4" data-testid="anatomy-buy">
+                        The same number is what <b>buying</b> each option at its stop, and selling it when the strategy closed, would have made before the spread and charges.
+                        {buys.allowed && <>{' '}<LegStopBuyLink sourceId={source} trigger="stop" list={source ? buys.bySource?.get(source) : null} /></>}
+                    </p>
+                </div>
             ) : <p className="text-xs text-fg-4">No leg stop of these round trips has been measured yet.</p>}
             <div className="flex flex-wrap items-center gap-2 text-2xs text-fg-4">
                 <span>{data.analysed} of {data.trades} stopped round trips measured{data.pending ? ` · ${data.pending} not yet (${data.pendingFromTape} on the quote tape, from ${data.tapeFrom}; older ones on the minute chain)` : ''}{data.capped ? ` · only the newest ${data.capped}` : ''}.</span>
                 {job && !['done', 'failed'].includes(job.status) ? (
                     <span className="text-primary-ink">Measuring… {job.done || 0}/{job.total || job.queuedNow || '?'}{job.leftAfter ? ` (${job.leftAfter} more after this batch)` : ''}</span>
                 ) : data.pending > 0 ? (
-                    <button type="button" onClick={() => setRun((n) => n + 1)}
+                    <button type="button" onClick={measure} disabled={start.busy}
                         className="px-2 py-0.5 rounded border border-primary/50 bg-primary/15 text-primary-ink">Measure {Math.min(400, data.pending)} now</button>
                 ) : null}
-                {job && job.status === 'failed' && <span className="text-danger">The last measurement failed: {job.error}</span>}
+                {(start.err || job?.status === 'failed') && <span className="text-danger">The last measurement failed: {start.err || job.error}</span>}
             </div>
             {data.byMode?.length > 0 && <DataTable dense columns={cols} rows={data.byMode} />}
             {data.byDeployment?.length > 1 && (
@@ -127,16 +147,16 @@ function AnatomyBody({ params }) {
                         { key: 'mode', header: 'Book' },
                         { key: 'leg', header: 'Leg' },
                         { key: 'kind', header: 'What it was', render: (r) => r.kind || <span className="text-fg-5" title={r.why || ''}>not judged</span> },
-                        { key: 'secondsPast', header: 's past', align: 'right', render: (r) => (r.secondsPast == null ? (r.cameBack === false ? 'never back' : '—') : r.secondsPast) },
-                        { key: 'peak30', header: 'Peak 30 min', align: 'right', render: (r) => num(r.peak30) },
-                        { key: 'exitPrice', header: 'Bought back', align: 'right', render: (r) => num(r.exitPrice) },
-                        { key: 'priceAtEnd', header: 'At the exit', align: 'right', render: (r) => num(r.priceAtEnd) },
-                        { key: 'stopDid', header: 'Stop did', align: 'right', render: (r) => <Tone v={r.stopDid} /> },
+                        { key: 'secondsPast', header: <span title="How long the option's price stayed past the stop before it first traded back under it">Back under after</span>, align: 'right', render: backAfter },
+                        { key: 'peak30', header: <span title="The option's highest price in the 30 minutes after the stop">Peak 30 min</span>, align: 'right', render: (r) => num(r.peak30) },
+                        { key: 'exitPrice', header: <span title="What the strategy paid to buy the option back at the stop">Bought back</span>, align: 'right', render: (r) => num(r.exitPrice) },
+                        { key: 'priceAtEnd', header: <span title="The option's price when the whole strategy closed">At the exit</span>, align: 'right', render: (r) => num(r.priceAtEnd) },
+                        { key: 'stopDid', header: <span title="(At the exit − Bought back) × quantity: + the stop saved that much, − it cost that much">Stop did</span>, align: 'right', render: (r) => <Tone v={r.stopDid} /> },
                         { key: 'resolution', header: 'Prices' },
                     ]} />
                 </details>
             )}
-            <p className="text-3xs text-fg-5">“Stop did” = (the leg's price when the structure closed − its buy-back) × quantity: what holding the leg instead would have changed (an LTP, not a fill). Per-second prices from {data.tapeFrom}; before that about one a minute, so a second-long spike can be missed.</p>
+            <p className="text-3xs text-fg-5">“Stop did” = (the option's price when the strategy closed − what it was bought back at) × quantity. + means the stop saved that much against holding the leg, − means it cost that much. The price is the last trade, not a fill. Prices are one a second from {data.tapeFrom}; before that about one a minute, so a dip of a few seconds can be missed.</p>
         </div>
     );
 }
@@ -144,7 +164,7 @@ function AnatomyBody({ params }) {
 export function LossAnatomyPanel({ params }) {
     return (
         <Panel title="Leg stops: whipsaw or trend" docs="multi-leg#results-loss-anatomy" defaultOpen={false}
-            summary="Every leg stop measured on the prices after it — whipsaw or trend, and what each cost or saved">
+            summary="Every leg stop measured on the prices after it: whipsaw or trend, and what each saved or cost">
             <AnatomyBody params={params} />
         </Panel>
     );
@@ -370,7 +390,11 @@ const daysAgo = (n) => new Date(Date.now() + 330 * 60e3 - n * 86400e3).toISOStri
 const fyNow = () => { const d = todayIst(); const y = Number(d.slice(0, 4)), m = Number(d.slice(5, 7)); const s = m >= 4 ? y : y - 1; return `${s}-${String((s + 1) % 100).padStart(2, '0')}`; };
 
 async function downloadCsv(url, params, filename) {
-    const r = await axios.get(url, { params: { ...params, format: 'csv' }, responseType: 'blob', timeout: 60000 });
+    const r = await axios.get(url, { params: { ...params, format: 'csv' }, responseType: 'blob', timeout: 60000 }).catch(async (e) => {
+        // the server's reason arrives as a file too: read it
+        let why = null; try { why = JSON.parse(await e.response.data.text()).error; } catch { /* not a reason */ }
+        throw why ? new Error(why) : e;
+    });
     const href = URL.createObjectURL(r.data);
     const a = document.createElement('a');
     a.href = href; a.download = filename; document.body.appendChild(a); a.click();
@@ -426,18 +450,21 @@ function ReconcileBody() {
             .catch((e) => setSnapMsg(`Not taken: ${errText(e)}`));
     };
     const dl = (url, params, name) => { setDlMsg(null); downloadCsv(url, params, name).catch((e) => setDlMsg(`Download failed: ${errText(e)}`)); };
-    if (err) return <Failed err={err} />;
-    if (loading && !data) return <Loading what="the reconciliation" />;
-    const c = data.counts || {};
     const dateIn = 'h-7 bg-slate-800 border border-line rounded px-1 text-xs text-fg-2';
-    return (
-        <div className="space-y-3">
+    const dates = (
             <div className="flex flex-wrap items-end gap-2 text-xs">
                 <label className="text-3xs text-fg-5 flex flex-col">From<input type="date" className={dateIn} value={range.from} max={range.to} onChange={(e) => e.target.value && setRange({ ...range, from: e.target.value })} /></label>
                 <label className="text-3xs text-fg-5 flex flex-col">To<input type="date" className={dateIn} value={range.to} min={range.from} max={todayIst()} onChange={(e) => e.target.value && setRange({ ...range, to: e.target.value })} /></label>
                 <button type="button" onClick={snapshot} className="h-7 px-2 rounded border border-line bg-slate-800 text-fg-3 hover:text-fg">Snapshot now</button>
                 {snapMsg && <span className="text-2xs text-fg-4">{snapMsg}</span>}
             </div>
+    );
+    // the dates stay on the page while other days are read, and when they could not be
+    if (!data) return <div className="space-y-3">{dates}{err ? <Failed err={err} /> : loading ? <Loading what="the reconciliation" /> : null}</div>;
+    const c = data.counts || {};
+    return (
+        <div className="space-y-3">
+            {dates}
             <p className="text-sm text-fg-2" data-testid="reconcile-headline">
                 {c.checked} of {c.orders} LIVE orders checked against the broker's tradebook: {c.ok} match, <span className={c.flagged ? 'text-danger' : ''}>{c.flagged} differ</span>.
                 {c.unchecked ? ` ${c.unchecked} are on days with no kept tradebook (unchecked).` : ''}
@@ -512,7 +539,7 @@ function ReconcileBody() {
                             { key: 'noteNumber', header: 'Note' },
                             { key: 'totalCharges', header: 'Charges', align: 'right', render: (n) => plain(n.totalCharges) },
                             { key: 'netAmount', header: 'Net amount', align: 'right', render: (n) => signed(n.netAmount) },
-                            { key: 'del', header: '', render: (n) => <button type="button" className="text-3xs text-fg-5 hover:text-danger" onClick={() => axios.delete(`${API_URL}/broker/contract-notes/${n.day}`).then(reload).catch(() => {})}>remove</button> },
+                            { key: 'del', header: '', render: (n) => <button type="button" className="text-3xs text-fg-5 hover:text-danger" onClick={() => axios.delete(`${API_URL}/broker/contract-notes/${n.day}`).then(reload).catch((e) => setDlMsg(`Note of ${istDayLabel(n.day)} not removed: ${errText(e)}`))}>remove</button> },
                         ]} />
                     )}
                 </div>
@@ -529,6 +556,7 @@ function ReconcileBody() {
                     <button type="button" className="h-7 px-2 rounded border border-line bg-slate-800 text-fg-3 hover:text-fg" onClick={() => dl(`${API_URL}/broker/tax-pnl`, { fy }, `fno-pnl-FY${fy}.csv`)}>Download CSV</button>
                     {dlMsg && <span className="text-2xs text-danger">{dlMsg}</span>}
                 </div>
+                {stmt.err && <p className="text-2xs text-danger">The statement of {month} could not be read: {stmt.err}</p>}
                 {stmt.data && (
                     <p className="text-2xs text-fg-4" data-testid="statement-line">
                         {month}: {stmt.data.trades} LIVE round trips on {stmt.data.tradingDays} days — gross {signed(stmt.data.gross)}, charges {plain(stmt.data.charges)} (our estimate{stmt.data.notesEntered ? `; contract notes on ${stmt.data.notesEntered} day(s): ${plain(stmt.data.noteCharges)}` : '; no contract note entered'}), net <Tone v={stmt.data.net} />.

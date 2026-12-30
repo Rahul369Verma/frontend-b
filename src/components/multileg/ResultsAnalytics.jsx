@@ -410,6 +410,9 @@ export default function ResultsAnalytics({
                                 )}
                             </div>
 
+                            {num(data?.capped) > 0 && (
+                                <div role="note" className="text-2xs text-warning">Only the newest {fmt(data.capped)} round-trips of this window are read. Pick a shorter window to see older ones.</div>
+                            )}
                             {num(summary.excludedQuarantined) > 0 && (
                                 <div className="text-2xs text-warning border border-amber-800/60 bg-amber-950/10 rounded px-2 py-1.5">
                                     ⚠ {summary.excludedQuarantined} quarantined trade{num(summary.excludedQuarantined) === 1 ? '' : 's'} excluded

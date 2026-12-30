@@ -75,7 +75,8 @@ export function GlobalProvider({ children }) {
   React.useEffect(() => {
     const fetchDefaults = async () => {
       try {
-                const res = await fetch(`${API_URL}/engine/defaults`);
+        const res = await fetch(`${API_URL}/engine/defaults`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);   // an error's text is not a setting
         const data = await res.json();
         if (data) {
             // Filter out system params that should NOT be overwritten by defaults (Dates, Capital)

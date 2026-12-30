@@ -16,6 +16,7 @@
  *   • The AI review is ADVISORY (shadow). Its verdict is shown with its reasons;
  *     nothing here acts on it. See docs/ZONE_FINDER.md.
  */
+import WholeNumberInput, { DecimalInput } from '../WholeNumberInput.jsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import axios from 'axios';
 import { ComposedChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine } from 'recharts';
@@ -49,8 +50,9 @@ export default function ZoneFinderPanel({ symbol, lots = 1, currentLegs = [], on
     const [squareOff, setSquareOff] = useState('15:10');
     const [nonce, setNonce] = useState(0);
     const [res, setRes] = useState({ key: null, data: null, err: null });
-    const [ai, setAi] = useState({ busy: false, out: null });
-    const [mine, setMine] = useState({ busy: false, out: null });
+    // both answers are about one pick (and one set of legs): shown only beside what they were asked about
+    const [aiOf, setAi] = useState({ key: null, busy: false, out: null });
+    const [mineOf, setMine] = useState({ key: null, busy: false, out: null });
 
     const reqKey = useMemo(() => JSON.stringify([symbol, template, objective, rho, minDelta, maxDelta, wingSteps, entryTime, squareOff, lots, nonce]),
         [symbol, template, objective, rho, minDelta, maxDelta, wingSteps, entryTime, squareOff, lots, nonce]);
@@ -65,6 +67,9 @@ export default function ZoneFinderPanel({ symbol, lots = 1, currentLegs = [], on
         return () => { dead = true; };
     }, [reqKey, symbol, template, objective, rho, minDelta, maxDelta, wingSteps, entryTime, squareOff, lots]);
 
+    const legsKey = JSON.stringify([reqKey, (currentLegs || []).map((l) => [l.type, l.action, l.strike, l.ratio, l.premium, l.expiry])]);
+    const ai = aiOf.key === reqKey ? aiOf : { busy: false, out: null };
+    const mine = mineOf.key === legsKey ? mineOf : { busy: false, out: null };
     const fresh = res.key === reqKey;
     const loading = !fresh;
     const data = fresh ? res.data : null;
@@ -89,21 +94,25 @@ export default function ZoneFinderPanel({ symbol, lots = 1, currentLegs = [], on
         applyLegs(legs);
     }, [pick, applyLegs]);
 
-    const askAi = useCallback(() => {
+    const askAi = () => {
         if (!pick?.ok) return;
-        setAi({ busy: true, out: null });
+        const key = reqKey;
+        const put = (out) => setAi((x) => (x.key === key ? { key, busy: false, out } : x));
+        setAi({ key, busy: true, out: null });
         axios.post(`${API_URL}/multileg/zone/review`, { symbol, template, pick })
-            .then((r) => setAi({ busy: false, out: r.data }))
-            .catch((e) => setAi({ busy: false, out: { verdict: 'unavailable', reason: e?.response?.data?.error || e.message } }));
-    }, [pick, symbol, template]);
-    const scoreMine = useCallback(() => {
-        const legs = (currentLegs || []).filter((l) => n(l.strike) > 0).map((l) => ({ type: l.type, action: l.action, strike: n(l.strike), ratio: n(l.ratio) || 1, premium: n(l.premium) || undefined }));
+            .then((r) => put(r.data))
+            .catch((e) => put({ verdict: 'unavailable', reason: e?.response?.data?.error || e.message }));
+    };
+    const scoreMine = () => {
+        const legs = (currentLegs || []).filter((l) => n(l.strike) > 0).map((l) => ({ type: l.type, action: l.action, strike: n(l.strike), ratio: n(l.ratio) || 1, premium: n(l.premium) || undefined, expiry: l.expiry || undefined }));
         if (!legs.length) return;
-        setMine({ busy: true, out: null });
+        const key = legsKey;
+        const put = (out) => setMine((x) => (x.key === key ? { key, busy: false, out } : x));
+        setMine({ key, busy: true, out: null });
         axios.post(`${API_URL}/multileg/zone/evaluate`, { symbol, legs, lots, rho, entry_time: entryTime, square_off: squareOff })
-            .then((r) => setMine({ busy: false, out: r.data }))
-            .catch((e) => setMine({ busy: false, out: { ok: false, reason: e?.response?.data?.error || e.message } }));
-    }, [currentLegs, symbol, lots, rho, entryTime, squareOff]);
+            .then((r) => put(r.data))
+            .catch((e) => put({ ok: false, reason: e?.response?.data?.error || e.message }));
+    };
 
     // chart rows: density over strike; shaded once, reference lines for the levels
     const curve = useMemo(() => (density?.curve || []).map((p) => ({ k: p.k, f: p.f })), [density]);
@@ -141,17 +150,17 @@ export default function ZoneFinderPanel({ symbol, lots = 1, currentLegs = [], on
                 <div><div className="text-3xs text-fg-5 mb-0.5">Structure</div><Segmented options={TEMPLATE_OPTS} value={template} onChange={setTemplate} /></div>
                 <div><div className="text-3xs text-fg-5 mb-0.5">Choose by</div><Segmented options={OBJ_OPTS} value={objective} onChange={setObjective} /></div>
                 <label className="text-fg-5" title="realised/implied tilt of the horizon distribution. 0.85 reproduced realised P&L and win rate on the archive; 1.0 = take the market at its word">tilt ρ
-                    <input type="number" step="0.05" min="0.4" max="1.5" value={rho} onChange={(e) => setRho(Number(e.target.value) || 0.85)} className="block w-20 mt-0.5 bg-card-2 border border-line rounded p-1 text-fg-2" />
+                    <DecimalInput step="0.05" min={0.4} max={1.5} value={rho} onChange={setRho} className="block w-20 mt-0.5 bg-card-2 border border-line rounded p-1 text-fg-2" />
                 </label>
                 <label className="text-fg-5" title="short strikes must have |delta| inside this band">Δ min
-                    <input type="number" step="0.01" min="0.02" max="0.5" value={minDelta} onChange={(e) => setMinDelta(Number(e.target.value) || 0.08)} className="block w-16 mt-0.5 bg-card-2 border border-line rounded p-1 text-fg-2" />
+                    <DecimalInput step="0.01" min={0.02} max={0.5} value={minDelta} onChange={setMinDelta} className="block w-16 mt-0.5 bg-card-2 border border-line rounded p-1 text-fg-2" />
                 </label>
                 <label className="text-fg-5">Δ max
-                    <input type="number" step="0.01" min="0.05" max="0.6" value={maxDelta} onChange={(e) => setMaxDelta(Number(e.target.value) || 0.45)} className="block w-16 mt-0.5 bg-card-2 border border-line rounded p-1 text-fg-2" />
+                    <DecimalInput step="0.01" min={0.05} max={0.6} value={maxDelta} onChange={setMaxDelta} className="block w-16 mt-0.5 bg-card-2 border border-line rounded p-1 text-fg-2" />
                 </label>
                 {template === 'zone_iron_condor' && (
                     <label className="text-fg-5" title="wings this many strike steps beyond each short">wing steps
-                        <input type="number" step="1" min="1" max="30" value={wingSteps} onChange={(e) => setWingSteps(Number(e.target.value) || 10)} className="block w-16 mt-0.5 bg-card-2 border border-line rounded p-1 text-fg-2" />
+                        <WholeNumberInput min={1} max={30} value={wingSteps} onChange={setWingSteps} className="block w-16 mt-0.5 bg-card-2 border border-line rounded p-1 text-fg-2" />
                     </label>
                 )}
                 <label className="text-fg-5" title="the entry the horizon is measured from">entry

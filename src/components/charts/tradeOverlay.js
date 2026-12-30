@@ -47,7 +47,8 @@ export function tradeFacts(t) {
     const net = num(t.net);
     return {
         id: String(t.id), kind: t.kind || 'single', label: t.label || '',
-        strategy: t.kind === 'multileg' ? (t.label || '').replace(/\s*\(OPEN\)$/, '') : String(t.label || '').split(' · ')[0],
+        // a single-leg label ends in ' · CE' or ' · PE'; what comes before it can hold a ' · ' of its own ('Leg-stop buy · 1.2×')
+        strategy: t.kind === 'multileg' ? (t.label || '').replace(/\s*\(OPEN\)$/, '') : String(t.label || '').replace(/ · [^·]*$/, ''),
         side: t.kind === 'multileg' ? 'structure' : (/·\s*PE\b/.test(t.label || '') ? 'PE' : 'CE'),
         net, won: net != null ? net > 0 : null, open: !!t.open, reason: t.reason || null,
         entryAt: t.entryAt || null, exitAt: t.exitAt || null,

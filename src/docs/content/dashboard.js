@@ -14,7 +14,7 @@ export default {
 2. **How is today going?** — the stats strip (Combined P&L, trades, loss used) and the Live Positions list.
 3. **Why did (or didn't) it trade?** — the Signal Status Timeline, the Live Activity Feed and the Direction Confidence card.
 
-The page refreshes itself every few seconds; you never need to reload it. Sections you do not need can be folded away by clicking their title — the app remembers which ones you folded.`,
+The page refreshes itself every few seconds; you never need to reload it. If the connection to the server is lost, a line at the top says since when, because the prices and P&L below are from then. Sections you do not need can be folded away by clicking their title — the app remembers which ones you folded.`,
         },
         {
             id: 'header',
@@ -23,7 +23,7 @@ The page refreshes itself every few seconds; you never need to reload it. Sectio
             md: `- **PAPER / LIVE chip** — the engine's overall mode. Each deployment also has its own mode, so check the deployment cards too.
 - **Fyers connected / disconnected** — whether the app has a working session with the broker. When disconnected, no prices arrive and no orders can be sent. The session is renewed automatically every morning; if it stays red after 09:15, log in again from [Settings](settings).
 - **Subtitle** — the names of the strategies currently active.
-- **RAM / CPU** — how hard the server is working. RAM turns amber above 300 MB and red above 400 MB. Sustained red means the server is short of memory, which can slow everything down.`,
+- **RAM / CPU** — how hard the server is working. RAM turns amber above 70% and red above 85% of what this server may use (hover the figure for that limit). Sustained red means the server is short of memory, which can slow everything down.`,
         },
         {
             id: 'session-banner',
@@ -73,6 +73,51 @@ These values are edited on [Settings](settings#risk-limits).`,
 - **Quick stats** — when it was deployed and last updated.
 - **All parameters** (folded) — every setting the strategy uses. A value shown as overridden means the engine uses the global setting instead of the one stored on the deployment.
 - **New Deployment** form — choose exchange, index, strategy and candle size (resolution, in minutes), optionally a display name, and whether to activate immediately.`,
+        },
+        {
+            id: 'leg-stop-buys',
+            title: 'Leg-stop buys',
+            where: 'Card below the Deployments panel',
+            md: `A multi-leg strategy **sells** options. When an option it sold gets dearer, it is losing on it, and its leg stop may buy the option back. A **leg-stop buy** takes the other side of that move: it **buys the same option** at that moment and sells it a little later. The multi-leg engine gives the signal; this engine takes the trade.
+
+Each leg-stop buy is a strategy of its own, with its own on/off switch, lots, way of selling, results, chart and LIVE switch. It is listed under the multi-leg strategy it follows. That strategy never changes: the two trades are separate, each with its own profit and loss.
+
+### Create one
+Press **New**, pick the multi-leg strategy, tick when to buy, and choose how to sell. Each tick becomes one strategy, always on PAPER. Before you press Create, the window shows what each choice made on past data and why a choice is refused.
+
+| When it buys | What has happened |
+|---|---|
+| **1.2×, 1.3×, 1.4×** | The option now costs 1.2, 1.3 or 1.4 times what it was sold for. The multi-leg strategy still holds it. |
+| **Stop hit** | The multi-leg strategy's own leg stop has just bought the option back. |
+
+A trigger at or above the strategy's own stop can never happen: with a leg stop at 1.3×, the option is bought back there, so 1.3× and 1.4× never set anything off. The window says so and does not offer them. Only NSE and BSE index options are covered.
+
+You can create the same trigger twice with two ways of selling. That is how you find out which way is better.
+
+### What it does with a signal
+- **Buys once per option and day**, between 09:15 and 15:00, or until your own *Not from* time. PAPER pays the ask price. LIVE sends a real order, and cancels it if it is not filled in 60 seconds (your setting).
+- **Sells at its target, its stop or its time limit**, whichever comes first, and always by 15:10. The engine checks the price every second. PAPER sells at the bid.
+- It can hold two options at once, when two legs of the same strategy are stopped on one day.
+- A signal it could not take is kept with its reason, never dropped.
+
+### Read a card
+- The badge says what it is doing now, why, and what ends it: *watching*, *holding*, *off*, *source stopped*, *engines off* and so on.
+- **PAPER** and **LIVE** results are two separate lines, never added together. The money for **one lot** is what you compare: strategies can have different sizes.
+- **What past data says** shows the same rule on the recorded days: over every strategy, on the legs this one sold, and in the paper test. A chip gives the verdict: *Worth testing more*, *Mixed*, *Loses* or *Too few to judge* (under 10 buys).
+- **Edit** changes the name, how it sells, the lots, the last time to buy and the order wait. A change acts on the **next** buy: an option it holds now keeps the exit it was bought with. **History** lists every version and can restore one.
+- **Results** opens [its own page](strategy-detail#leg-stop) with the equity curve, days, calendar, trades and signals.
+
+### Compare
+The **Compare** view answers which one is better: one sentence, one chart and one table, for one lot after charges. Switch between PAPER and LIVE, pick up to 6 lines, and draw the multi-leg strategies beside them. Judge none of them on a few days.
+
+### Going LIVE
+The **LIVE** switch on the card opens the same checks as every other strategy (see [Go Live](go-live#promote)). Two more apply here:
+- One account holds one position per contract. While a LIVE multi-leg strategy still holds the option it sold, buying the same option LIVE is refused. So with a LIVE multi-leg strategy only **stop hit** can go LIVE.
+- An option bought without a stop can lose all of what it cost. With a stop, a stop order also rests at the broker.
+
+PAPER leg-stop buys never count towards the daily loss limit. LIVE ones do.
+
+> **Note:** the multi-leg page has a [paper test](multi-leg#deploy-leg-stop-follow) of the same idea on every strategy at once. It never sends an order and has no switch per strategy. Use it to find a promising trigger, then create a leg-stop buy here to follow it as a strategy.`,
         },
         {
             id: 'direction-confidence',
@@ -230,7 +275,7 @@ If these times stop moving during market hours, the price feed or the engine has
 | **Combined P&L** | Today's realised profit (closed trades) plus the open positions' current MTM. Underneath, the two parts separately. |
 | **Trades Today** | New trades opened today, out of the daily maximum, and how many are open now. |
 | **Daily Loss Used** | How much of the daily loss limit today's combined loss has used. The bar turns amber above 50% and red above 80%; at 100% the engine halts new entries. |
-| **Engine Status** | RUNNING or STOPPED, with the active strategies. |`,
+| **Engine Status** | RUNNING or STOPPED, with the active strategies; — until the server has answered. |`,
         },
         {
             id: 'signal-timeline',

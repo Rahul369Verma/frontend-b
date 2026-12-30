@@ -32,7 +32,7 @@ function DeploymentRow({ d, level, picked, onToggle, busy, result }) {
             <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-fg-2 truncate">{d.name}</span>
-                    <StatusBadge level={d.trade_mode === 'LIVE' ? 'bad' : 'info'}>{d.trade_mode || 'PAPER'}</StatusBadge>
+                    <StatusBadge level={d.trade_mode === 'LIVE' ? 'critical' : 'info'}>{d.trade_mode || 'PAPER'}</StatusBadge>
                     {d.status && d.status !== 'ACTIVE' && <span className="text-3xs text-fg-5">{d.status.toLowerCase()}</span>}
                 </div>
                 <div className="text-3xs text-fg-5">
@@ -46,7 +46,9 @@ function DeploymentRow({ d, level, picked, onToggle, busy, result }) {
     );
 }
 
-export default function ApplyStopDialog({ open, level, scopeIds = [], onClose, onApplied }) {
+export default function ApplyStopDialog({ open, level, scopeIds, onClose, onApplied }) {
+    // the trades' deployments as they were when it opened: a refresh of the page behind must not undo the ticks made here
+    const [scope] = useState(() => (scopeIds || []).map(String));
     const [deps, setDeps] = useState(null);
     const [err, setErr] = useState(null);
     const [picked, setPicked] = useState(() => new Set());
@@ -64,14 +66,14 @@ export default function ApplyStopDialog({ open, level, scopeIds = [], onClose, o
                 const list = Array.isArray(r.data) ? r.data : (r.data?.deployments || []);
                 setDeps(list);
                 // the deployments whose trades priced this level start ticked
-                setPicked(new Set(list.filter((d) => scopeIds.includes(String(d._id))).map((d) => String(d._id))));
+                setPicked(new Set(list.filter((d) => scope.includes(String(d._id))).map((d) => String(d._id))));
             })
             .catch((e) => { if (!dead) setErr(e?.response?.data?.error || e.message); });
         return () => { dead = true; };
-    }, [open, scopeIds]);
+    }, [open, scope]);
 
-    const inScope = useMemo(() => (deps || []).filter((d) => scopeIds.includes(String(d._id))), [deps, scopeIds]);
-    const others = useMemo(() => (deps || []).filter((d) => !scopeIds.includes(String(d._id))), [deps, scopeIds]);
+    const inScope = useMemo(() => (deps || []).filter((d) => scope.includes(String(d._id))), [deps, scope]);
+    const others = useMemo(() => (deps || []).filter((d) => !scope.includes(String(d._id))), [deps, scope]);
     const chosen = (deps || []).filter((d) => picked.has(String(d._id)));
     const liveChosen = chosen.filter((d) => d.trade_mode === 'LIVE').length;
     const closeNow = chosen.filter((d) => d.position?.state === 'OPEN' && Number(d.position?.lastMtmNetRupees) <= -level);
@@ -89,6 +91,8 @@ export default function ApplyStopDialog({ open, level, scopeIds = [], onClose, o
                 out.push({ id: String(d._id), name: d.name, ok: false, error: e?.response?.data?.error || e.message });
             }
         }
+        const changed = new Set(out.filter((x) => x.ok).map((x) => x.id));
+        setDeps((all) => all.map((d) => (changed.has(String(d._id)) ? { ...d, params: { ...d.params, max_loss_rupees: value } } : d)));
         setBusy(false);
         setResults(out);
         const ok = out.filter((x) => x.ok).length;

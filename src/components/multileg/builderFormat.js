@@ -68,6 +68,7 @@ export const compact = (v) => {
  */
 export const pfValue = (x) => {
     if (!x) return null;
+    if (x.profitFactor === Infinity) return Infinity;
     const pf = num(x.profitFactor);
     if (pf != null) return pf;
     return x.grossLoss === 0 && x.wins > 0 ? Infinity : null;

@@ -24,7 +24,7 @@ import axios from 'axios';
 import { API_URL } from '../../config/api.js';
 import { istDateTime, istTime, num } from '../viz/tokens.js';
 import { useConfirm } from '../confirmContext.js';
-import { SHARE_CHOICES, backText, limitText, refusalLine, todayUse, confirmUseAgain, quietText } from './downloadControls.js';
+import { SHARE_CHOICES, backText, lastErrorText, limitText, refusalLine, todayUse, confirmUseAgain, quietText } from './downloadControls.js';
 
 const BTN = 'text-2xs border border-line rounded px-1.5 py-0.5 text-fg-3 hover:text-fg-1 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary';
 const SELECT = 'text-2xs bg-transparent border border-line rounded px-1 py-0.5 text-fg-3 disabled:opacity-50';
@@ -68,7 +68,7 @@ function Notes({ r }) {
             {r.refusesSeconds && <div className="text-2xs text-fg-5">refused 5-second bars today — its downloads use 1-minute bars</div>}
             {r.noDailyCapDay && r.plan !== 'prime' && <div className="text-2xs text-fg-5">no daily cap on expired intraday (served more than 10 on {r.noDailyCapDay})</div>}
             {r.nightOnly && r.uncappedDay && <div className="text-2xs text-fg-5">no Fyers daily cap measured (its server sent more than the plan's daily cap on {r.uncappedDay}) — weekday nights allowed</div>}
-            {r.lastError && <div className="text-2xs text-fg-5 break-all" title={r.lastError}>last refusal: {r.lastError.slice(0, 90)}</div>}
+            {lastErrorText(r) && <div className="text-2xs text-fg-5 break-words" title={r.lastError || undefined} data-testid="last-error">{lastErrorText(r)}</div>}
         </>
     );
 }
@@ -153,6 +153,25 @@ function RefusalLog({ list }) {
     );
 }
 
+/** Today's other errors: Fyers' own failures, unknown symbols. One line per kind of answer; none of them stops the account. */
+function ErrorLog({ list }) {
+    if (!list || !list.length) return null;
+    const n = list.reduce((a, x) => a + (x.n || 0), 0);
+    return (
+        <details className="text-2xs text-fg-5 mt-0.5" data-testid="error-log">
+            <summary className="cursor-pointer">today's other errors ({num(n, 0)})</summary>
+            <ul className="mt-1 space-y-1">
+                {list.map((x) => (
+                    <li key={`${x.code}${x.message}`} className="break-words">
+                        <span className="tabular-nums text-fg-4">{num(x.n, 0)} times, last {istTime(x.lastAt, { seconds: false })}</span>: {x.plain || x.message}{x.code != null ? ` (code ${x.code}: “${x.message}”)` : ''}
+                        {x.example && <span className="block">for example {x.example}</span>}
+                    </li>
+                ))}
+            </ul>
+        </details>
+    );
+}
+
 /** A stopped account: when it comes back, and "Use again now" (the server refuses it when one more refusal could block the account). */
 function StoppedLine({ r, onUseAgain, busy, editable }) {
     if (!r.today || !r.today.retired) return null;
@@ -216,6 +235,7 @@ function TodayCell({ r, onSetStopAfter, busy, editable }) {
             <div className={`text-2xs ${strikes ? 'text-warning' : 'text-fg-5'}`} data-testid="refusal-line">{refusalLine(r)}</div>
             {r.id && <StopAfterSelect r={r} onSet={onSetStopAfter} busy={busy || !editable} />}
             <RefusalLog list={r.today && r.today.refusals} />
+            <ErrorLog list={r.today && r.today.errors} />
         </>
     );
 }

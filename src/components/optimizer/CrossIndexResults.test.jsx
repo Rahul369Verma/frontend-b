@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent, within } from '@testing-library/react';
+import { render, screen, fireEvent, within, waitFor } from '@testing-library/react';
 import CrossIndexResults from './CrossIndexResults';
 import IndexChips from './IndexChips';
 
@@ -72,5 +72,25 @@ describe('IndexChips', () => {
     fireEvent.click(screen.getByRole('button', { name: 'All' }));
     expect(onChange.mock.calls[1][0]).not.toContain(F);
     expect(screen.getByText('1 of 6 selected')).toBeTruthy();
+  });
+});
+
+describe('By index: one index and strategy at a time (31-Dec-2026)', () => {
+  const S = (strategy, o) => ({ strategy, label: strategy.toUpperCase(), status: 'done', topCount: 2, trials: 236, ...o });
+  const by = { ...result, noise: 1, indexes: [{ symbol: N, eligible: true, best_strategy: 'st', best_strategy_label: 'SuperTrend', strategies: [S('orb'), S('st')] }, { symbol: B, eligible: false, strategies: [S('orb', { status: 'not_run', topCount: 0 })] }] };
+  const rows = [{ drawId: 7, robust: true, rankScoreDeflated: 0.41, params: { fast: 9, on: true }, full: { totalPnL: 900, winRate: 55, totalTrades: 60, maxDrawdown: 4, profitFactor: 1.4 }, oos: { totalPnL: 120 } }, { robust: false, params: {}, metrics: { totalPnL: -50, winRate: 40, totalTrades: 10, maxDrawdown: 9, profitFactor: 1e12 }, oos: { totalPnL: -5 } }];
+  const open = (answers, props = {}) => {
+    const asked = []; vi.stubGlobal('fetch', vi.fn(async (url) => { const k = decodeURIComponent(url.split('/cells/')[1]); asked.push(k); const x = answers[k]; const body = typeof x === 'function' ? await x() : x; return { ok: !body?.status, status: body?.status || 200, json: async () => body }; }));
+    render(<CrossIndexResults result={by} onTest={vi.fn()} onSave={vi.fn()} {...props} />); fireEvent.click(screen.getByRole('tab', { name: /By index/i })); return asked;
+  };
+  it('opens on the best strategy there, and Test sends that setting with that index’s lot', async () => {
+    const onTest = vi.fn(); const asked = open({ [`${N}/st`]: { rows } }, { onTest }); expect(await screen.findByText('Held up')).toBeTruthy(); expect(asked).toEqual([`${N}/st`]); expect(screen.getByText('0.41')).toBeTruthy(); expect(screen.getByText('∞')).toBeTruthy(); expect(screen.getByText('fast:').parentElement.textContent).toBe('fast: 9'); expect(screen.getByText('No tunable params')).toBeTruthy();
+    fireEvent.click(within(screen.getByText('0.41').closest('tr')).getByRole('button', { name: 'Test' })); expect(onTest.mock.calls[0][0]).toMatchObject({ symbol: N, strategy: 'st', fast: 9, start_date: '2025-06-16', capital: 100000 }); expect(onTest.mock.calls[0][1]).toBe('st');
+  });
+  it('another strategy or index is asked for; a slow answer for the one before is not shown', async () => {
+    let slow; const asked = open({ [`${N}/st`]: () => new Promise((r) => { slow = r; }), [`${N}/orb`]: { rows: [], failCounts: { 'too few trades': 12, x: 0 } }, [`${B}/orb`]: { error: 'not tested on this index', status: 404 } });
+    fireEvent.change(screen.getByLabelText('Strategy'), { target: { value: 'orb' } }); expect(await screen.findByText(/No setting passed the filters on this index/)).toBeTruthy(); slow({ rows }); await waitFor(() => expect(asked).toEqual([`${N}/st`, `${N}/orb`])); expect(screen.queryByText('Held up')).toBe(null);
+    fireEvent.click(screen.getByRole('tab', { name: 'BANKNIFTY (not judged)' })); expect(await screen.findByText('not tested on this index')).toBeTruthy(); expect(asked).toEqual([`${N}/st`, `${N}/orb`, `${B}/orb`]);
+    fireEvent.click(screen.getByRole('tab', { name: 'NIFTY' })); await waitFor(() => expect(asked.at(-1)).toBe(`${N}/orb`)); expect(asked).toHaveLength(4); // the pick of each index is kept, and nothing is asked in vain
   });
 });

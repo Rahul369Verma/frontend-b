@@ -1,4 +1,6 @@
 import { signed } from './stopReplayFormat.js';
+import { pfValue } from './builderFormat.js';
+import { planWords } from './dayplan/dayPlanModel.js';
 
 /**
  * Editing a RUNNING deployment from the builder (23-Oct-2026): the request body, what blocks it,
@@ -31,9 +33,10 @@ export function editBlocker(editing, { tplKey, symbol, entryMode, signalStrategy
 }
 
 const val = (v) => (v == null ? 'default' : typeof v === 'object' ? JSON.stringify(v) : String(v));
+const valOf = (c, v) => (c.key === 'dte_plan' ? (planWords(v) ? `(${planWords(v)})` : 'off') : val(v));
 /** "leg_sl_x: 1.4 → 1.3 — the open structure, at its next check" */
 export function changeLine(c) {
-    return `${c.key}: ${val(c.before)} → ${val(c.after)} — ${c.appliesTo}`;
+    return `${c.key}: ${valOf(c, c.before)} → ${valOf(c, c.after)} — ${c.appliesTo}`;
 }
 
 // ── Backtest the change next to the deployment's own settings (17-Nov-2026) ────────────────────
@@ -46,7 +49,8 @@ export function stableJson(v) {
 }
 
 /** What a backtest ran over, apart from its settings: two runs compare only when this is the same. */
-export const runKeyOf = ({ template, symbol, from, to, resolution, chainSource }) => [template, symbol, from, to, String(resolution), chainSource].join('|');
+export const runKeyOf = ({ template, symbol, from, to, resolution, chainSource, priceSource = '' }) => [template, symbol, from, to, String(resolution), chainSource,
+    ['broker', 'stitched'].includes(chainSource) ? priceSource : ''].join('|');   // real or model prices: only the candle runs have the choice
 
 /** A deployment's entry trigger as backtest params (what the builder's entryParams would be after loading it). */
 export function entryParamsOf(d) {
@@ -63,14 +67,16 @@ const ROWS = [
     ['Max drawdown', 'maxDrawdown', 'down', 'rupees'],
     ['Profit factor', 'profitFactor', 'up', 'ratio'],
 ];
-const fin = (v) => (v === Infinity ? Infinity : Number.isFinite(Number(v)) ? Number(v) : null);
+const fin = (v) => (v === Infinity ? Infinity : v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
+// a run without a losing trade has the profit factor ∞, which JSON carries as null (builderFormat.pfValue)
+const read = (m, key) => (key === 'profitFactor' ? pfValue(m) : fin(m?.[key]));
 /**
  * The deployment's settings vs the builder's, metric by metric: { label, key, kind, base, next, diff, verdict }.
  * verdict 'better' | 'worse' | 'same' | null. A loss or drawdown is judged by its size, whatever its sign.
  */
 export function compareRows(base, next) {
     return ROWS.map(([label, key, better, kind]) => {
-        const b = fin(base?.[key]), n = fin(next?.[key]);
+        const b = read(base, key), n = read(next, key);
         const diff = b != null && n != null && Number.isFinite(b) && Number.isFinite(n) ? Math.round((n - b) * 100) / 100 : null;
         let verdict = null;
         if (better && b != null && n != null) {

@@ -158,6 +158,7 @@ export function StatTile({ label, value, hint, tone = 'neutral', badge, hero = f
     // colour is reinforcement, never the sole carrier.
     const toneColor = tone === 'positive' ? 'var(--color-success)'
         : tone === 'negative' ? 'var(--color-danger)'
+        : tone === 'warning' ? 'var(--color-warning)'
         : ct.text.primary;
     return (
         <div className="bg-surface border border-line/60 rounded-lg px-4 py-3 flex flex-col gap-1 min-w-0">
@@ -298,7 +299,8 @@ export function Waterfall({ steps = [], total, format = (v) => inr(v, { compact:
         run += v;
         return { ...s, value: v, from, to: run };
     });
-    const totalValue = total ? Number(total.value) || 0 : run;
+    // a plain number is a total too (read as an object, it drew a net of ₹0)
+    const totalValue = total == null ? run : Number(typeof total === 'object' ? total.value : total) || 0;
 
     const lo = Math.min(0, ...bars.map(b => Math.min(b.from, b.to)), totalValue);
     const hi = Math.max(0, ...bars.map(b => Math.max(b.from, b.to)), totalValue);
@@ -801,7 +803,8 @@ export function Modal({ open, onClose, title, children, footer, width = 'max-w-l
     }, [open, onClose]);
     if (!open) return null;
     return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-[2px]"
+        // m-0: a parent's space-y-* gives every child a margin, which would leave a strip of the page uncovered
+        <div className="fixed inset-0 m-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-[2px]"
             onMouseDown={(e) => { if (e.target === e.currentTarget) onClose?.(); }}>
             <div role="dialog" aria-modal="true" aria-label={typeof title === 'string' ? title : undefined}
                 className={`w-full ${width} bg-surface border border-line rounded-lg shadow-2xl max-h-[90vh] flex flex-col`}>

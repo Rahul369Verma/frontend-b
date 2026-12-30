@@ -23,7 +23,7 @@ export default function DataCheckPanel({ symbols, dataSource, start, end, oosFra
         setState({ loading: false, error: null, data: d });
         onResult?.(d);
       } catch (e) {
-        if (!cancelled) setState({ loading: false, error: e.message, data: null });
+        if (!cancelled) { setState({ loading: false, error: e.message, data: null }); onResult?.(null); }
       }
     }, 400);
     return () => { cancelled = true; clearTimeout(t); };

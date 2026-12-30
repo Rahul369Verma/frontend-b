@@ -15,6 +15,7 @@ import dashboard from './content/dashboard.js';
 import livePortfolio from './content/livePortfolio.js';
 import strategyDetail from './content/strategyDetail.js';
 import charts from './content/charts.js';
+import replay from './content/replay.js';
 import risk from './content/risk.js';
 import backtest from './content/backtest.js';
 import optimizer from './content/optimizer.js';
@@ -36,6 +37,7 @@ import notifications from './content/notifications.js';
 const GROUPS = [
     { title: 'Start here', ids: ['start', 'basics', 'glossary'] },
     { title: 'Watch what is running', ids: ['dashboard', 'live-portfolio', 'strategy-detail', 'charts', 'risk'] },
+    { title: 'Practise', ids: ['replay'] },
     { title: 'Research', ids: ['backtest', 'optimizer', 'signal-combiner', 'multi-leg', 'alerts'] },
     { title: 'Going live', ids: ['go-live', 'delta'] },
     { title: 'Tick engine', ids: ['tick-strategies', 'tick-results'] },
@@ -44,7 +46,7 @@ const GROUPS = [
 ];
 
 const BY_ID = Object.fromEntries([
-    start, basics, glossary, dashboard, livePortfolio, strategyDetail, charts, risk,
+    start, basics, glossary, dashboard, livePortfolio, strategyDetail, charts, replay, risk,
     backtest, optimizer, signalCombiner, multiLeg, alerts, goLive, delta, tickStrategies, tickResults,
     aiManager, aiScore, parityAudit, marketRules, dataManager, notifications, settings,
 ].map(p => [p.id, p]));

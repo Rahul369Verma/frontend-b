@@ -22,20 +22,10 @@ import { ShieldCheck, Save, RotateCcw } from 'lucide-react';
 import { API_URL } from '../../config/api.js';
 import { Card, StatusBadge, Chip, Spinner, Placeholder } from '../viz/primitives';
 
-const n = (v) => { const x = Number(v); return Number.isFinite(x) ? x : null; };
-const fmt = (v) => (n(v) == null ? '—' : Math.round(n(v)).toLocaleString('en-IN'));
-
-/** Which live book number each control should be sized against. */
-const OBSERVED = {
-    maxNetDeltaRupeesPer1Pct: (b) => Math.abs(n(b?.netDeltaRupeesPer1Pct) ?? n(b?.deltaRupeesPer1Pct) ?? 0),
-    maxSameDirectionRiskPer1Pct: (b) => Math.abs(n(b?.sameDirectionRiskPer1Pct) ?? 0),
-    maxDeltaPerUnderlyingPer1Pct: (b) => Math.abs(n(b?.maxUnderlyingDeltaPer1Pct) ?? 0),
-    maxNetVega: (b) => Math.abs(n(b?.netVega) ?? 0),
-    maxGrossVega: (b) => Math.abs(n(b?.grossVega) ?? 0),
-    maxThetaBurnPerDay: (b) => Math.abs(n(b?.thetaPerDay) ?? n(b?.theta) ?? 0),
-    maxPremiumAtRisk: (b) => Math.abs(n(b?.premiumAtRisk) ?? 0),
-    maxPremiumAtRiskPerUnderlying: (b) => Math.abs(n(b?.maxPremiumAtRiskPerUnderlying) ?? 0),
-};
+const fmt = (v) => (Number.isFinite(v) ? Number(v.toFixed(v < 100 ? 2 : 0)).toLocaleString('en-IN') : '—');
+/** Rupee limits get the "2× book" helper; a count or a percentage is not sized from today's book. */
+const isRupees = (k) => !/^max(Open|Trades|Entries|Spread|Realized)/.test(k);
+const same = (a, b) => String(a ?? '') === String(b ?? '');
 
 const GROUPS = [
     { title: 'Directional risk', hint: 'The caps a position counter cannot express. Nine correlated long-CE bets look diversified to a count and are not.',
@@ -57,43 +47,42 @@ export default function RiskLimitsPanel() {
     const [saving, setSaving] = useState(false);
     const [msg, setMsg] = useState(null);
 
-    const load = useCallback(async () => {
-        setLoading(true);
+    const load = useCallback(async (keepMsg = false, unsaved = {}) => {
         try {
             const res = await axios.get(`${API_URL}/risk/limits`);
             setData(res.data);
-            setDraft({ ...(res.data.effective || {}) });
-            setMsg(null);
+            setDraft({ ...(res.data.effective || {}), ...unsaved });
+            if (!keepMsg) setMsg(null);
         } catch (e) { setMsg({ tone: 'critical', text: e?.response?.data?.error || e.message }); }
         finally { setLoading(false); }
     }, []);
     useEffect(() => { load(); }, [load]);
 
-    const dirty = useMemo(() => {
-        if (!data) return false;
-        return Object.keys(draft).some(k => String(draft[k] ?? '') !== String(data.effective?.[k] ?? ''));
-    }, [draft, data]);
+    const changed = useMemo(() => (data ? Object.keys(draft).filter((k) => !same(draft[k], data.effective?.[k])) : []), [draft, data]);
+    const dirty = changed.length > 0;
 
-    const save = async () => {
+    const put = async (body, unsaved) => {
         setSaving(true);
         try {
-            // '' / null means OFF — sent explicitly so a cleared box disables the
-            // control rather than silently leaving the old value in place.
-            const limits = {};
-            for (const [k, v] of Object.entries(draft)) limits[k] = (v === '' || v == null) ? null : Number(v);
-            const res = await axios.put(`${API_URL}/risk/limits`, { limits });
+            const res = await axios.put(`${API_URL}/risk/limits`, body);
             setMsg({ tone: res.data.appliedToRunningEngine ? 'positive' : 'warning', text: res.data.note });
-            await load();
+            await load(true, unsaved);
         } catch (e) { setMsg({ tone: 'critical', text: e?.response?.data?.error || e.message }); }
         finally { setSaving(false); }
     };
+    // Only what was changed is sent: a limit nobody touched keeps following its default.
+    // '' / null means OFF — sent explicitly so a cleared box disables the control.
+    const save = () => put({ limits: Object.fromEntries(changed.map((k) => [k, draft[k] === '' || draft[k] == null ? null : Number(draft[k])])) });
+
+    // Taking one back to its default leaves what is typed in the other boxes.
+    const reset = (k) => put({ reset: [k] }, Object.fromEntries(changed.filter((x) => x !== k).map((x) => [x, draft[x]])));
 
     if (loading && !data) return <Card><Spinner label="Reading risk controls…" /></Card>;
     if (!data) return <Card><Placeholder>{msg?.text || 'Could not read risk limits.'}</Placeholder></Card>;
 
-    const book = data.book || {};
+    const observed = data.observed || {}, stored = data.stored || {}, notMeasured = data.notMeasured || {};
     const greekKeys = GROUPS.slice(0, 3).flatMap(g => g.keys);
-    const greekOn = greekKeys.filter(k => data.effective?.[k] != null).length;
+    const greekOn = greekKeys.filter(k => data.effective?.[k] > 0).length;   // (the engine reads 0 as "no limit")
 
     return (
         <Card docs="risk#limits"
@@ -101,10 +90,10 @@ export default function RiskLimitsPanel() {
             subtitle={data.precedence}
             right={
                 <div className="flex items-center gap-2">
-                    <StatusBadge level={greekOn ? 'success' : 'warning'}>
+                    <StatusBadge level={greekOn ? 'good' : 'warning'}>
                         {greekOn ? `${greekOn}/${greekKeys.length} greek controls armed` : 'no greek control armed'}
                     </StatusBadge>
-                    <button type="button" onClick={load} disabled={saving}
+                    <button type="button" onClick={() => load()} disabled={saving}
                         className="p-1.5 rounded border border-line text-fg-4 hover:text-fg-2 disabled:opacity-40" aria-label="Reload limits">
                         <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
@@ -127,11 +116,13 @@ export default function RiskLimitsPanel() {
                 </div>
             )}
             {msg && (
-                <div className={`mb-3 text-2xs rounded border p-2 ${msg.tone === 'critical' ? 'border-danger/40 bg-danger/10 text-danger'
+                <div role={msg.tone === 'critical' ? 'alert' : 'status'} className={`mb-3 text-2xs rounded border p-2 ${msg.tone === 'critical' ? 'border-danger/40 bg-danger/10 text-danger'
                     : msg.tone === 'positive' ? 'border-success/40 bg-success/10 text-success' : 'border-warning/40 bg-warning/10 text-fg-3'}`}>
                     {msg.text}
                 </div>
             )}
+
+            {data.observedProblem && <div role="alert" className="mb-3 text-2xs text-warning">The book column is incomplete: {data.observedProblem}.</div>}
 
             <div className="space-y-4">
                 {GROUPS.map(g => (
@@ -140,18 +131,30 @@ export default function RiskLimitsPanel() {
                         <div className="text-3xs text-fg-5 mb-1.5">{g.hint}</div>
                         <div className="space-y-1">
                             {g.keys.filter(k => k in (data.effective || {})).map(k => {
-                                const obs = OBSERVED[k] ? OBSERVED[k](book) : null;
-                                const isOff = draft[k] == null || draft[k] === '';
+                                const obs = observed[k];
+                                const isOff = !(Number(draft[k]) > 0);
+                                const inert = notMeasured[k];
+                                const mine = k in stored, dflt = data.defaults?.[k];
                                 return (
                                     <div key={k} className="grid grid-cols-12 gap-2 items-center">
                                         <div className="col-span-5 min-w-0">
                                             <div className="text-2xs text-fg-3 truncate">{k}</div>
                                             <div className="text-3xs text-fg-5 truncate" title={data.controls?.[k]}>{data.controls?.[k]}</div>
+                                            {inert && <div className="text-3xs text-warning">{inert}</div>}
                                         </div>
                                         <div className="col-span-3 text-3xs text-fg-5">
-                                            {obs != null && obs > 0
+                                            {Number.isFinite(obs)
                                                 ? <>book now <b className="text-fg-3">{fmt(obs)}</b></>
-                                                : <span className="text-fg-5">no live reading</span>}
+                                                : 'no live reading'}
+                                            <div>
+                                                {mine ? 'set by you' : 'default'}
+                                                {mine && (
+                                                    <button type="button" disabled={saving} onClick={() => reset(k)}
+                                                        className="ml-1 text-primary-ink hover:underline disabled:opacity-40" aria-label={`Back to the default for ${k}`}>
+                                                        back to {dflt > 0 ? fmt(dflt) : 'off'}
+                                                    </button>
+                                                )}
+                                            </div>
                                         </div>
                                         <div className="col-span-2">
                                             <input
@@ -159,12 +162,12 @@ export default function RiskLimitsPanel() {
                                                 value={draft[k] ?? ''}
                                                 placeholder="off"
                                                 onChange={(e) => setDraft(d => ({ ...d, [k]: e.target.value === '' ? null : e.target.value }))}
-                                                aria-label={k}
+                                                aria-label={k} disabled={saving || (!!inert && isOff)}
                                                 className="w-full px-1.5 py-1 rounded border border-line bg-surface-2 text-2xs text-fg-2"
                                             />
                                         </div>
                                         <div className="col-span-2 flex items-center gap-1">
-                                            {obs != null && obs > 0 && (
+                                            {isRupees(k) && obs > 0 && (
                                                 // 2× the observed book: loose enough not to block normal
                                                 // trading, tight enough to catch a doubling of exposure.
                                                 <button type="button"
@@ -183,7 +186,7 @@ export default function RiskLimitsPanel() {
             </div>
 
             <div className="mt-3 text-3xs text-fg-5">
-                Blank = OFF. {data.appliesTo} Changes apply immediately, without a restart.
+                Blank = OFF. {data.appliesTo}
             </div>
         </Card>
     );

@@ -24,7 +24,20 @@ export const ROUTES = Object.freeze({
     marketRules: '/market-rules',
     delta: '/delta',
     goLive: '/go-live',
+    replay: '/replay',
+    // the "Leg-stop buys" panel of the dashboard, and its comparison
+    legStopBuys: '/#leg-stop-buys',
+    legStopCompare: '/#leg-stop-compare',
 });
+
+/**
+ * The dashboard with "New leg-stop buys" open for one multi-leg strategy, `trigger` ('x1.2' … 'stop') already ticked
+ * (LegStopBuysPanel reads both). No strategy named → the panel itself.
+ */
+export function newLegStopBuyHref(sourceId, trigger = null) {
+    if (!sourceId) return ROUTES.legStopBuys;
+    return `/?${new URLSearchParams({ legstop: String(sourceId), ...(trigger ? { trigger } : {}) })}`;
+}
 
 /**
  * The detail page for one strategy deployment (or one symbol's whole book, when

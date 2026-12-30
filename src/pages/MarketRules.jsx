@@ -111,7 +111,7 @@ function FactsTab() {
                     Showing {data.shown} of {data.total}{data.shown < data.total ? ' — narrow the filter to see the rest' : ''}.
                 </div>
             )}
-            <DataTable columns={columns} rows={rows} dense maxHeight="60vh" empty={data ? 'No facts match this filter.' : 'Loading…'} />
+            <DataTable columns={columns} rows={rows} dense maxHeight="60vh" empty={error ? 'The facts could not be read.' : data ? 'No facts match this filter.' : 'Loading…'} />
         </div>
     );
 }
@@ -144,19 +144,21 @@ function ChangesTab() {
 
 function NoticesTab({ onReviewed }) {
     const [level, setLevel] = useState('alert');
-    const [rows, setRows] = useState(null);
-    const [error, setError] = useState(null);
-    const load = useCallback(() => {
+    // the answer carries the level it is for: another level's circulars are never shown under this one
+    const [res, setRes] = useState({ level: null, rows: null, error: null });
+    useEffect(() => {
+        let alive = true;
         axios.get(`${BASE}/notices`, { params: { level: level === 'all' ? undefined : level, limit: 300 } })
-            .then(r => { setRows(r.data.notices || []); setError(null); })
-            .catch(e => setError(errText(e)));
+            .then(r => { if (alive) setRes({ level, rows: r.data.notices || [], error: null }); })
+            .catch(e => { if (alive) setRes({ level, rows: null, error: errText(e) }); });
+        return () => { alive = false; };
     }, [level]);
-    useEffect(() => { load(); }, [load]);
+    const { rows, error } = res.level === level ? res : { rows: null, error: null };
 
     const review = async (n, reviewed) => {
         try {
             await axios.post(`${BASE}/notices/${n._id}/review`, { reviewed });
-            setRows(rs => rs.map(x => (x._id === n._id ? { ...x, reviewed } : x)));
+            setRes(r => ({ ...r, rows: (r.rows || []).map(x => (x._id === n._id ? { ...x, reviewed } : x)) }));
             onReviewed?.();
         } catch (e) { toast.error(errText(e)); }
     };
@@ -168,8 +170,7 @@ function NoticesTab({ onReviewed }) {
                 { id: 'related', label: 'Derivatives news' },
                 { id: 'all', label: 'All' },
             ]} />
-            {error && <div className="text-xs text-danger">{error}</div>}
-            {!rows ? <Spinner /> : !rows.length ? <Placeholder>No circulars at this level yet.</Placeholder> : (
+            {error ? <div className="text-xs text-danger">{error}</div> : !rows ? <Spinner /> : !rows.length ? <Placeholder>No circulars at this level yet.</Placeholder> : (
                 <ul className="space-y-2">
                     {rows.map(n => (
                         <li key={n._id} className={`rounded border border-line/60 p-2 ${n.reviewed ? 'opacity-70' : ''}`}>
@@ -214,7 +215,7 @@ function RunsTab() {
         {
             key: 'sources', header: 'Sources', render: (r) => {
                 const ok = (r.sources || []).filter(s => s.ok).length, all = (r.sources || []).length;
-                return <StatusBadge level={ok === all ? 'good' : 'warning'} title={(r.sources || []).filter(s => !s.ok).map(s => `${s.source}: ${s.error}`).join('\n')}>{ok}/{all} ok</StatusBadge>;
+                return <StatusBadge level={all > 0 && ok === all ? 'good' : 'warning'} title={(r.sources || []).filter(s => !s.ok).map(s => `${s.source}: ${s.error}`).join('\n')}>{ok}/{all} ok</StatusBadge>;
             },
         },
         { key: 'facts', header: 'Facts', align: 'right', render: (r) => r.counts?.facts ?? '—' },
@@ -278,6 +279,7 @@ export default function MarketRules() {
         }
         return t;
     }, [st?.families]);
+    const times = (st?.schedule || []).map(s => s.label).join(' and ') || 'its set times';
     const failed = sources.filter(s => !s.ok);
     const warnings = sources.flatMap(s => (s.warnings || []).map(w => ({ source: s.source, w })));
 
@@ -311,7 +313,7 @@ export default function MarketRules() {
                 <>
                     <StatRow cols={5}>
                         <StatTile label="Last sync" value={last ? ago(last.startedAt) : 'never'}
-                            hint={last ? `${istDateTime(last.startedAt)} · ${last.trigger}` : 'Runs at 07:45 and 18:45 IST, and 2 min after a restart'} />
+                            hint={last ? `${istDateTime(last.startedAt)} · ${last.trigger}` : `Runs at ${times}, and 2 min after a restart`} />
                         <StatTile label="Facts" value={totals.total}
                             hint={`${totals.good} confirmed · ${totals.single} one source${totals.stale ? ` · ${totals.stale} stale` : ''}`} />
                         <StatTile label="Held" value={totals.held} tone={totals.held ? 'negative' : 'neutral'}
@@ -333,7 +335,7 @@ export default function MarketRules() {
                                     { key: 'notices', header: 'Circulars', align: 'right' },
                                     { key: 'ms', header: 'Time', align: 'right', render: (s) => (s.ms != null ? `${(s.ms / 1000).toFixed(1)} s` : '—') },
                                 ]} />
-                            ) : <Placeholder>Press Sync now, or wait for the 07:45 / 18:45 IST run.</Placeholder>}
+                            ) : <Placeholder>Press Sync now, or wait for the run at {times}.</Placeholder>}
                             {(failed.length > 0 || warnings.length > 0) && (
                                 <ul className="mt-2 space-y-1 text-2xs">
                                     {failed.map(s => <li key={s.source} className="text-danger">{s.source}: {s.error}</li>)}

@@ -7,7 +7,7 @@
  * The numbers come from the server (backend logic/services/fyersPool.js describe(), marketDataHome collectorSettings
  * / jobConfig); nothing here decides a limit.
  */
-import { istTime, num } from '../viz/tokens.js';
+import { istDateTime, istTime, num } from '../viz/tokens.js';
 
 /** The share choices offered per account (% of its plan); null = the server's default rule. */
 export const SHARE_CHOICES = [null, 100, 90, 80, 70, 60, 50, 40, 30, 20, 10, 5];
@@ -74,6 +74,45 @@ export function minutesText(m) {
     return [d ? `${d} d` : '', h ? `${h} h` : '', mm ? `${mm} min` : ''].filter(Boolean).join(' ');
 }
 
+const ISO = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?Z/g;
+/** The server's reason a job is not running now, with its times in IST. */
+export const reasonText = (s) => String(s || '').replace(ISO, (x) => `${istDateTime(x)} IST`);
+
+/**
+ * When a job runs next. `nextAt` = when its own wait ends (25-Dec-2026; an older server only has the words in `next`);
+ * another reason (a pause, a LIVE position, market hours) is said as it is.
+ */
+export function nextRunText(j) {
+    if (!j || j.running) return null;
+    const waitsOnly = j.next && /next try after/.test(j.next);
+    if (j.nextAt && (waitsOnly || !j.next)) return `next: looks again from ${istDateTime(j.nextAt)} IST`;
+    return j.next ? `next: ${reasonText(j.next)}${j.nextAt ? `, and not before ${istDateTime(j.nextAt)} IST` : ''}` : null;
+}
+
+/** A job's schedule in minutes: what each number means. */
+export const SCHEDULE_TEXT = Object.freeze({
+    every: 'When nothing was left to download, look again after',
+    retry: 'When a run stopped early, go on after',
+    maxMin: 'Stop one run after',
+});
+
+/** The lanes, in words: jobs in one lane take turns, the lanes run side by side. */
+export const LANE_TEXT = Object.freeze({
+    fyers: { title: 'Through the Prime account', note: 'one after the other' },
+    'fyers-standard': { title: 'Through the Standard accounts', note: 'beside the Prime downloads' },
+    public: { title: 'From public sources', note: 'no Fyers request' },
+});
+
+/**
+ * An account's last error in words (25-Dec-2026: "last refusal" showed Fyers' own server failure as if the account had
+ * been refused). An older server sends only the raw text.
+ */
+export function lastErrorText(r) {
+    const i = r && r.lastErrorInfo;
+    if (!i) return r && r.lastError ? `last error from Fyers: ${String(r.lastError).slice(0, 90)}` : null;
+    return `last error${i.at ? ` ${istDateTime(i.at)}` : ''}: ${i.plain}${i.code != null ? ` (code ${i.code})` : ''}. ${i.holdsAccount ? 'It counts against this account.' : 'It does not hold this account back.'}`;
+}
+
 /** The collector's three switches, their words and what each does. */
 export const SETTING_TEXT = Object.freeze({
     autoNight: {
@@ -104,6 +143,16 @@ export const VALUE_SETTING_TEXT = Object.freeze({
         label: 'Ask once more for an older empty contract within',
         unit: 'strikes of the money (0 = never)',
         hint: 'A contract this close to the money at some session of its life surely traded, so an empty answer is more likely Fyers\' gap than no trades: it is asked one more time, once. Farther ones stay final.',
+    },
+    errorRetries: {
+        label: 'When Fyers\' own server fails, ask again at once',
+        unit: 'times (0 = never)',
+        hint: 'For an answer that is Fyers\' failure and not a refusal: no answer at all, a server error, or “Something went wrong. Please contact support”. It waits 2 seconds before the first new try, then 6, 12, 20 and 30. It costs a request each time and never counts toward an account\'s refusals.',
+    },
+    secondsErrorNights: {
+        label: 'Try 5-second bars that Fyers\' server fails on for',
+        unit: 'nights',
+        hint: 'Such a contract is saved at 1 minute at once, so nothing is lost meanwhile. On 25-Dec-2026 Fyers\' server failed on the 5-second bars of 97 weekly SENSEX and BANKEX futures (Jan-2024 to Aug-2025) for every range asked, and served their 1-minute bars whole.',
     },
     spotHistoryFrom: {
         label: 'Save the indexes\' own 1-minute prices from',

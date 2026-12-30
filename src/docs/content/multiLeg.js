@@ -74,7 +74,7 @@ Every structure setting (profit target, stop loss, hold days, entry time, …) i
             title: 'Builder tab',
             md: `Draw any structure by hand — no template needed.
 
-- **Index, expiry, spot, IV** — leave spot and IV blank to use live market values.
+- **Index, expiry, spot, IV** — leave spot and IV blank to use live market values. The chain shows the prices of the expiry you picked: live quotes first, the recorded chain when there are none. With neither, it says so.
 - **Legs** — each row is one option: BUY or SELL, CE or PE, strike, **ratio** (lots of this leg per lot of the structure) and premium (blank = priced live; you can **pin** a price). Buttons flip every leg (turn a structure into its mirror image), set all legs to one expiry, scale all ratios, duplicate or remove a leg.
 - **Summary** — net credit or debit, max profit, max loss, break-evens, **risk/reward** (max loss ÷ max profit), **intrinsic** (the part of the premium that cannot decay) and **time value** (the part that does — positive means you are paid to wait), **DTE** on the trading clock (what the maths uses) and on the calendar (what your broker shows).
 - **Standard-deviation levels** — how far the index typically moves by expiry: about 2 in 3 days end within ±1σ.
@@ -189,20 +189,25 @@ What is **not** real: a mark is Delta's fair value, not a trade; stops are decid
 - **Signal strategies** — which single-option strategies may trigger entries (**AI Filtered** is a group of AI-assisted ones).
 - **Rank by** and **Validation (OOS)** — always on here; you only choose how much to hold out.
 - **Budget level** — how many combinations each stage may try (quick → deep). **Advanced budget** edits every number.
+- **Search** — *Guided* (the default) goes in rounds towards what earns and leaves what only loses. *Fast* does the same with fewer tests. *Every combination* skips nothing and takes about ten times the tests.
+- **Combinations per structure, at most** — shown with *Every combination*, the same at every budget level. A structure with more than this is tuned without its IV-percentile gate, then without the signal-exit switch; if it is still too big it keeps its default settings. The page names the structures this touches before you start, and the results name them after. It is 2,00,000 until you save another number (10 to 10,00,000). Yours is kept on the server for every later run; a run that is going or waiting keeps the one it was started with.
 - **Entries** — *Signals + time-based neutrals* (directional structures wait for a signal, neutral ones enter on the clock) or *Strategy signals only*.
 - **AI-validate champions** — replay each champion's entries through the AI gate in stage 4.
 - **Consistent strategies first** (on by default) — see *Consistency* below.
 - **Option prices** — *Real traded prices where stored* (default) or *Model*, as on the Backtest tab. The line under the results names each index's source: real (with how many contracts and their settlement dates) or MODEL with the reason.
 - **OI walls** — on an NSE/BSE index with real prices, zone structures race *OI-wall weight* 0 (the walls carry nothing) against 0.5 (half the moves past the biggest put/call open interest stop at it), judged out of sample like every other setting. On 35 days of recorded quotes (Nov–Dec 2026), booking profit at OI walls lost money; this lets years of real OI settle it.
+- **Computer power** — *Standard* or *Nitro*: how many tests run at once. The results are the same. See [Computer power](optimizer#computer-power).
 
 ### While it runs
-The progress card shows the stage, % done and an estimated finish time. **Pause** stops it and keeps its place (a [checkpoint](glossary#checkpoint), saved every few minutes and at the exact point on any stop), so **Resume** continues where it stopped. **Cancel run** ends it for good.
+The progress card shows the stage, % done, an estimated finish time and the workers, with a switch between Standard and Nitro. **Pause** stops it and keeps its place (a [checkpoint](glossary#checkpoint), saved every few minutes and at the exact point on any stop), so **Resume** continues where it stopped. **Cancel run** ends it for good.
 
 ### Recent runs
 Every run is saved, so you can re-attach after a page refresh. The legend reads: **crash or resource guard → auto-resume · paused by you → stays paused**:
 - a run that **crashed** (server restart, error) restarts itself from its checkpoint, up to 3 times in a row;
 - a run the [resource guard](glossary#resource-guard) **parked** (low memory, or market hours on the production server) restarts by itself as soon as the reason clears — the row shows the reason in plain words;
 - a run **you** paused stays paused until you press Resume.
+
+**A run keeps its candles.** They are saved on the server at its first start, and every later start reads them back in about a second. Before 29 Dec 2026 each restart downloaded them again: up to 50 minutes for three indexes in market hours. It also means one run is judged on one set of candles from start to end. The running card says how many bars each index has and how many lack their 1-minute bars. **New candles** on a stopped run downloads them again at its next start; the copy is removed when the run ends.
 
 ### Champions and the leaderboard
 The best results appear as cards (🏆 = first). Each shows **Val net** (the honest number), **Train net**, **Full net** (whole period) and the exact settings. Load a champion into the Backtest tab to inspect it, or save it as a strategy. The **Full leaderboard** lists every stage-3 survivor; the **OOS** column marks with ✓ the ones that held up on validation and with ⚠ the ones that did not.
@@ -451,7 +456,7 @@ The LIVE events that explain a day's difference are listed on that day, and so a
             md: `When a short leg is losing, the sellers on that side are losing. This card tests whether **buying that same option** then makes money. It runs on **PAPER only: no order is ever placed**, and it does not count toward any cap, margin, daily loss or halt.
 
 **When a follow opens.** On any deployment, PAPER or LIVE, a short leg that:
-- reaches **1.2×**, **1.3×** or **1.4×** what it was sold for. These are only checked below that deployment's own leg stop.
+- reaches **1.2×**, **1.3×** or **1.4×** what it was sold for. These are only checked below that deployment's own leg stop: the one you set, or its structure's default when you set none.
 - has its **leg stop** fire.
 
 Each one opens a 1-lot paper **buy** of that option at the ask. There is one follow per option, per trigger, per day. Other deployments reaching the same option are listed on it as **+N more**.
@@ -483,6 +488,8 @@ Follows saved before 23-Dec-2026 kept too few prices to re-run (about 8 a day in
 - **Verdict**: *Worth testing more* means at least 10 buys on past data, a profit in both halves of the period, and more than buying with no trigger. *Mixed* means it made money but missed one of those. *Loses* means it lost money. *Too few to judge* means under 10 buys. The verdict never trades and never changes a strategy.
 - The past data per strategy comes from the study. A study run before 23-Dec-2026 has none: the view says so, and **Run study** fills it in.
 - **On the Deploy card**: the 👣 chip shows the card's paper buys and booked money for the last 30 days. Hover it for the profit factor, drawdown and consistency, the best way to sell, where its past-data money was steady and the verdict; click it to open that strategy's results. A strategy with no follow shows no chip.
+
+**Make it a strategy.** Next to each trigger, *Make it a strategy* creates a [leg-stop buy](dashboard#leg-stop-buys) from it: a strategy of the single-leg engine with its own on/off switch, lots, results, chart and LIVE switch. This test keeps running as it is. The two never mix: these paper buys are not trades of that strategy.
 
 The leg-stop follow views are for admins only, like the rest of the test.
 
@@ -567,6 +574,7 @@ Name, mode (PAPER / LIVE), status (ACTIVE / STOPPED) and position state (IDLE, E
 
 Under the name: structure, underlying, lots, entry, then:
 - **consistency 69 · win 71% · 56 trades · checks 7/8**: its consistency score, win rate and trade count, and how many of the live checks it passes (hover for the failing ones). These are the Results → Strategies numbers and are refreshed every 2 minutes. Under 10 trades it reads *too few trades to tell (N)* or *no trades yet*.
+- **🔗 2 leg-stop buys · 1 LIVE**: the strategies of the single-leg engine that buy what this one is losing on. One opens its own page, several open the [list](dashboard#leg-stop-buys). A deployment with none shows no chip.
 - **Auto tier A/B/C**: the steadiness tier its saved strategy was deployed with (see the filters above).
 
 ### Tiles
@@ -656,7 +664,7 @@ Within a group the choices are *or*; across groups *and*. A round trip whose day
 **One day's results:** click a bar in *Daily net P&L* or a day in the *Calendar* tab — the page switches to that day. Then **Breakdowns → Deployment** ranks the strategies by that day's net, and sorting the round-trips by **Net ₹** puts the best and worst trades first. **One strategy's trades:** pick it in **Deployment** (or click its name in the Deployment breakdown).
 
 ### Scorecard
-One row per deployment with a **verdict** that compares its live per-trade result with its own saved backtest:
+It reads the newest 5,000 trades of the period, and says so when there are more. One row per deployment with a **verdict** that compares its live per-trade result with its own saved backtest:
 
 | Verdict | Meaning |
 |---|---|
@@ -734,12 +742,18 @@ Results load **on demand**, so the tab opens fast however long the history: the 
             id: 'results-loss-anatomy',
             title: 'Results · Loss anatomy (every leg stop)',
             where: 'Results tab → Checks',
-            md: `Every leg stop in the filtered round trips, measured on the recorded prices after it fired:
-- **Seconds past the stop** — how long the leg's price stayed beyond its stop level before the buy-back filled.
-- **Whipsaw or trend** — a **whipsaw** came back under the stop level within **30 minutes**: holding would have been better. A **trend** was still above it after 30 minutes: the stop did its job.
-- **What the stop did** — the buy-back price against what the same leg would have cost to buy back at the structure's own exit. Positive = the stop **saved** money; negative = it **cost** money.
+            md: `When an option the strategy sold reaches its [leg stop](#deploy-stop-price), the strategy buys it back. This panel asks what the price did **next**: was the stop right?
 
-Totals by mode (LIVE / PAPER) and by deployment, then every stop. **Measure N now** measures the stops not yet measured (a background job, the quote tape a day at a time); each result is saved with its trade. A stop with too few prices after it is **not judged** and counted, never guessed. The tape starts on 2-Nov-2026, so earlier stops cannot be measured.
+- **Whipsaw** — the price was back under the stop within **30 minutes**, even if only for one second.
+- **Trend** — it was not back within 30 minutes.
+- **Stop did** — (the option's price when the whole strategy closed − what it was bought back at) × quantity. **+** means the stop **saved** that much: the option got dearer after the stop. **−** means it **cost** that much: the option got cheaper, and holding it would have been better.
+- **Back under after** — how long the price stayed past the stop before it first traded back under it. *Never back* means not once that day.
+
+**The name does not tell you the money.** Many whipsaws dip back for a second and then run on, so a whipsaw stop can still save money. Read *Stop did*, and the headline, which says *saved* or *cost* for each kind.
+
+**The same number is a trade.** *Stop did* is also what **buying** that option at the stop, and selling it when the strategy closed, would have made before the spread and charges. **Make it a strategy** under the headline creates a [leg-stop buy](dashboard#leg-stop-buys) that does this in the single-leg engine, with its own results, chart and LIVE switch. You choose when it sells, so its result will not be the same number. If one exists already, the line links to it.
+
+Totals by mode (LIVE / PAPER) and by deployment, then every stop. **Measure N now** measures the stops not yet measured (a background job, a day at a time); each result is saved with its trade. A stop with too few prices after it is **not judged** and counted, never guessed. Prices are one a second from 2-Nov-2026. Before that they are about one a minute, so a dip of a few seconds can be missed.
 
 The Research tab re-checks a stop multiple week by week on stops it was not chosen on.`,
         },
@@ -982,6 +996,36 @@ About 130 pairs take a few minutes the first time. The result is saved and shown
 **Refused by the server:** anything but a whole number from 0 to 30. Also refused: a positional structure whose value sits below its *min_dte_entry*, because it could rarely or never enter.`,
         },
         {
+            id: 'day-plan',
+            title: 'Settings by day to expiry',
+            where: 'Builder → Parameters; a deployment\'s Edit',
+            md: `**Settings by day to expiry** gives a day before expiry its own settings, or no trade at all. It is **off** by default: every day uses the settings above it.
+
+**A row is a day**, counted in trading days to the expiry of the contract the deployment trades: **0** is the expiry day, **1** the trading day before. Press a day under *Add*, or type a range: \`2-4\`, \`5+\`. Two rows cannot cover the same day.
+
+**What a row can set:**
+
+| Setting | On that day |
+|---|---|
+| Trade | *no trade* stands the deployment down for the day; the card says why |
+| Entry, square-off | its own times |
+| No entry on a gap of | its own opening-gap limit; 0 trades every gap |
+| Leg stop, structure stop | its own multiple, above 1 and at most 10. A row cannot switch a stop off |
+| Target | its own target; 0 = no target |
+
+**An empty box keeps the every-day value**, which is shown greyed in it. A day without a row keeps every one of them. The page marks a value outside its range, and the server refuses it on a save, an edit, a deploy and a backtest.
+
+**An open structure** is managed to the values of the day it is on. Its card says so: *manages to (its settings for the expiry day)*. A waiting deployment's card lists the whole plan.
+
+**A structure held over days** may only change its entry (whether it trades, its time, its gap rule). Its stops would otherwise move on the way. **Delta** lists an expiry every day, so the plan is not used there.
+
+**One rule everywhere.** Live, backtests, the archive replay, the exact replay, [Auto](#auto-tab) and the [Calendar tab](#calendar-tab) ask the same rule. It works with [Enter only near expiry](#near-expiry-entry): a day either one rules out is not traded. The [expiry-day times](#expiry-day-times) and a row for day 0 may not both set the same time.
+
+**What the study found.** Under the rows, *What the study found* lists each kind of day for this index and structure: what it made on the days it was chosen on, and on the later ones. **Switch those days off here** adds *no trade* for the days that lost and still trade here. It only fills the rows: backtest it, then save. A row of yours that covers part of those days is left as it is and named. The study is [on the Research tab](#research-tab).
+
+**Change little.** On the 25-Dec-2026 study, leaving out the days that lost carried over to later days. A full plan, with its own best stops and target for every day, looked best on the days it was chosen on and lost more afterwards.`,
+        },
+        {
             id: 'research-tab',
             title: 'Research tab',
             md: `Ideas being tested before they touch money, in three views:
@@ -999,8 +1043,14 @@ Every idea tested on the platform, kept as an **experiment**: the rule, the ques
 
 **Kinds of experiment:**
 - **Entry / exit time on a day type** — a deployment's days replayed at the rule's pair and at a baseline pair (on the recorded quotes, every recorded day from a date), compared day by day on one kind of day (expiry days, the days before, the others, or all). It **holds** when the rule made more in total *and* was better on at least half the days the two differed; **mixed** when it made more but lost more days than it won; **fails** when it made no more. At least **4** judged days are needed — before that the verdict is **too early**.
-- **Leg stops: whipsaw or trend** — the leg stops of an index (or deployments) at a stop multiple, measured as in [Loss anatomy](#results-loss-anatomy). It **holds** when the stops saved more than they cost. At least **10** judged stops are needed.
+- **Leg stops: whipsaw or trend** — the leg stops of an index (or deployments) at a stop multiple, measured as in [Loss anatomy](#results-loss-anatomy). It **holds** when the stops, whipsaws and trends together, saved more than they cost. At least **10** judged stops are needed.
 - **Good mornings given back: book, trail or hold** — the at-the-money straddle sold at the entry time (09:20) and held to the end (15:10) on every index-day since 2023, priced on the **real** 1-minute trades of the contract the engine picks that day, for the lots it names (2), after charges. A price at a time is the trade that ended by it, so no decision sees a later trade. It shows how often a good morning (25% of the credit by 14:30) was given back (70% of it by the end), by index and by day kind; what holding added when in profit at each check; what was knowable at the first check in profit (OI build-up, put/call ratio, volume, momentum, the move so far, days to expiry) against the rest of the day, with a p-value from shuffles and the sign on the days it never saw; and rules against holding: book half the lots at 10/20/30% of the credit, trailing locks, closing at 12:00–14:30, and later entries. The rule judged is the one that did best on the chosen days. It **holds** when it kept more than holding on at least **20** index-days it never saw, in total and on at least half the days they differed; **fails** means holding kept more. Every day left out is listed with its reason (an exchange holiday, a contract not yet stored, an option that barely traded). Every setting it ran with is shown, marked *yours* or *default*. The first study (22–23-Dec-2026, 4,379 index-days) found no rule that beat holding on both windows: the give-backs sit on expiry days.
+- **Each day before expiry on its own** — the at-the-money straddle and the 2-step strangle, sold on every index-day since 2024 at every setting tried: 9 entry times × 6 leg stops × 4 structure stops × 4 targets = 864, on the **real** 1-minute prices of the contract the engine picks that day, 1 lot, after charges. Every day to expiry (0, 1, 2, 3, 4, 5–9, 10+) is read apart, for weekly and monthly contracts and for each index.
+  - **Ways to use it** compares four, on the same index-days: today's settings every day; today's settings only on the days that earned; one better setting every day; and a full plan, each day its own setting. The verdict is on the second (an experiment may name another), on at least **20** index-days after the chosen ones. It **holds** when it made more in total *and* was better on at least half the days they differed; **mixed** when it made more on fewer than half.
+  - **Chosen up to other dates** asks the same again with the choice made up to other dates. A way that wins at one date only was luck.
+  - **Day by day** opens each day: every entry time, stop and target, the best one on the chosen days and whether it *held later*, and the conditions known at the entry (each cut in three). It is read when you open it.
+  - **Left out** lists every day not priced, with its reason. It needs the index's own 1-minute bars; where they are not stored yet the verdict is **too early** and says so.
+  - Nothing is applied by itself: [Settings by day to expiry](#day-plan) in the Builder shows the same days for its index and structure.
 - **From Auto** — a champion's expiry-day time (Auto → *Check on the recorded quotes*): the champion itself, never deployed, replayed like the entry/exit time kind on expiry days. Chosen on the Auto run's range (modelled prices); judged on the expiry days after it. It can be deleted.
 - **Finished studies** — earlier research kept as it was, with its table and notes (re-entry, order-flow adjustments, adjustments). They are not re-run.
 
@@ -1008,7 +1058,7 @@ Every idea tested on the platform, kept as an **experiment**: the rule, the ques
 
 **Pause** stops the weekly runs; **Run only by hand** keeps it but drops the schedule; **Archive** keeps it as it is. Seeded experiments cannot be deleted (they would come back at the next start); ones you made can.
 
-**New experiment.** Write the rule down **before** it is judged: give it a title, the last day it was chosen on, and for a time rule the deployment, the day type, the rule's pair and the baseline; for stops, the index, the stop multiple and the mode; for good mornings given back, the indices, the first day, the entry and end times, the lots and what counts as a good morning and as given back (the server checks each). A rule's settings and dates are its identity — a different rule is a new experiment.`,
+**New experiment.** Write the rule down **before** it is judged: give it a title, the last day it was chosen on, and for a time rule the deployment, the day type, the rule's pair and the baseline; for stops, the index, the stop multiple and the mode; for good mornings given back, the indices, the first day, the entry and end times, the lots and what counts as a good morning and as given back; for each day before expiry, the indices, today's settings, what is tried and the way that is judged (the server checks each). A rule's settings and dates are its identity — a different rule is a new experiment.`,
         },
         {
             id: 'calendar-tab',
@@ -1016,7 +1066,7 @@ Every idea tested on the platform, kept as an **experiment**: the rule, the ques
             md: `Three months at a time (◀ ▶ move a month; **Today** comes back):
 - **Expiries** of every index, from the shared contract rule — a weekly one by its index, a monthly one marked **M**. One moved by a holiday is marked **\\*** in amber, with the weekday it moved from.
 - **The day before expiry**, **events** (⚑ RBI, Budget, US CPI and Fed) with their time, and **exchange holidays** by name.
-- **Coming days** — how many ACTIVE deployments trade, and how many on their [expiry-day times](#expiry-day-times). Click a day for the list: each deployment, whether it trades that day, its times, which day rule (expiry-day or every-day times), and why not (its entry weekdays, the exchange closed). The day itself still decides each one's conditions — the opening gap, VIX, IV percentile, a signal — so a deployment listed may still stand aside.
+- **Coming days** — how many ACTIVE deployments trade, and how many on their [expiry-day times](#expiry-day-times). Click a day for the list: each deployment, whether it trades that day, its times, which day rule (its own [day to expiry](#day-plan) and what that sets, expiry-day times or every-day times), and why not (its entry weekdays, the exchange closed). The day itself still decides each one's conditions — the opening gap, VIX, IV percentile, a signal — so a deployment listed may still stand aside.
 - **Past days** — the P&L booked that day (by exit day; **All**, **LIVE** or **PAPER**), and the day type of one index (NIFTY by default; *Day types of* picks another): expiry, gap, VIX, event and shape.
 
 **Colour past days by** P&L (green a profit, red a loss, deeper the larger, scaled to the largest day on screen), day shape (↗ trend up, ↘ trend down, ↔ range), opening gap or VIX. A day without a label — its data was missing — is left uncoloured and counted.

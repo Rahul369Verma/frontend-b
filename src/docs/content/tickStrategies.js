@@ -36,7 +36,7 @@ A banner shows the current state: **PAUSED** (and who paused it), **HALTED** (an
         {
             id: 'strategies',
             title: 'Deployed strategies',
-            md: `One card per tick strategy with its trades, **Win % (net)** (winners after costs), **P&L pts** (index points captured) and **Net ₹ (est)** (the points priced as an ATM option trade after charges and slippage). **Edit** changes the settings; the switch starts or stops it.
+            md: `One card per tick strategy with today's trades (they start again at 09:15), **Win % (net)** (winners after costs), **P&L pts** (index points captured) and **Net ₹ (est)** (the points priced as an ATM option trade after charges and slippage). **Edit** changes the settings; the switch starts or stops it.
 
 The strategy types:
 
@@ -57,7 +57,7 @@ The strategy types:
             md: `- **Strategy Type** — one of the types above (its description is shown).
 - **Name** — your label.
 - **Underlying** — an index, an MCX commodity or a stock.
-- **Data Source** — **Futures Contract (recommended)** or **Spot / Index**. Indexes themselves are not traded, so their ticks carry **no volume**; most tick strategies need volume, so they watch the near-month future. Pick the **Futures Expiry Date**; **Resolved Symbol** shows the exact contract name sent to the broker. When a contract expires the engine rolls to the next one automatically.
+- **Data Source** — **Futures Contract (recommended)** or **Spot / Index**. Indexes themselves are not traded, so their ticks carry **no volume**; most tick strategies need volume, so they watch the near-month future. Pick the **Futures Expiry Date**; **Resolved Symbol** shows the exact contract name sent to the broker. When a contract expires the engine rolls to the next one automatically. **Edit** keeps the contract the strategy already trades until you pick another.
 - **Tuning Preset** — sensible starting values; **Parameters** — the individual thresholds (burst multiple, target, stop, maximum hold time…).`,
         },
         {
@@ -72,7 +72,8 @@ The strategy types:
 
 - **New Recording** — pick up to 10 symbols (spot or futures) and optionally **Auto-Stop Minutes**. Each recording shows ticks captured, duration, age and size on disk.
 - **Sample** — view the first ticks (time received, price, bid/ask, total buy/sell quantities) to check the data is sensible.
-- **Replay** — run a strategy over a recording. **Single Run** uses the current settings; **Optimizer (random params)** tries 1–50 random settings and shows a **Leaderboard** by net P&L. Results show trades, win rate, net P&L, average trade and maximum drawdown.
+- **Replay** — run a strategy over a recording. **Single Run** uses the current settings; **Optimizer (random params)** tries 1–50 random settings and shows a **Leaderboard** by net P&L. Results show trades, win rate, net P&L, average trade and maximum drawdown. Every trial trades the quantity you set.
+- A replay takes only what the engine would have taken: entries from 09:30 to 15:15 (a commodity's own hours on MCX), no target that the spread would eat, no bad prints. **Replay warnings** says how many ticks and signals each of these kept out.
 
 > **Note:** A recording is usually minutes or hours long — a good replay on one recording proves very little. Treat it as a way to debug a strategy, not to validate it.`,
         },

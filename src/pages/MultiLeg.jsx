@@ -15,11 +15,23 @@ import { TradeStopReplay } from '../components/multileg/StopReplay.jsx';
 import { deploymentEditBody, editBlocker, changeLine, stableJson, runKeyOf, entryParamsOf, compareLine } from '../components/multileg/deploymentEditFormat.js';
 import { stopWait, stopWaitText, marginSpare, fundsCheckText, BOOK_STOP_HOLD_DEFAULT_S, BOOK_STOP_HOLD_MAX_S, MARGIN_BUFFER_DEFAULT_PCT, MARGIN_BUFFER_MAX_PCT } from '../components/multileg/stopWaitFormat.js';
 import { nearExpiryNow, nearExpiryText, MAX_DTE_ENTRY_MAX } from '../components/multileg/nearExpiryFormat.js';
+import DayPlanEditor from '../components/multileg/dayplan/DayPlanEditor.jsx';
+import { planWords } from '../components/multileg/dayplan/dayPlanModel.js';
 import { isRealPriceSource, realPriceHeading, pricingText, priceSourceName, PRICE_SOURCE_DEFAULT, PRICE_SOURCE_OPTIONS, PRICE_SOURCE_HELP } from '../components/multileg/priceSource.js';
 import { EditSource, EditChanges, BacktestCompare } from '../components/multileg/DeploymentEditPanel.jsx';
 import { tryParams, parseTry } from '../components/multileg/comboReplayFormat.js';
 import AutoRunProgress from '../components/multileg/AutoRunProgress';
-import { estimateStageSizes, sizesForRequest, runSummary, useRunTracker } from '../components/multileg/runProgress';
+import { sizesForRequest, runSummary, useRunTracker } from '../components/multileg/runProgress';
+import { DayWindowsPicker, SearchPicker, SearchNumbers, SweepLimit } from '../components/multileg/auto/AutoSearchControls.jsx';
+import { AutoStages, WindowFilter, ChampionDays } from '../components/multileg/auto/AutoResultParts.jsx';
+import { ALL_DAYS, barsOf, budgetOf, estimateRun, estimateText, limitOf, overLimit, recommendedSearch, runChoiceText, resultWindows, waitsForTurn, windowOf, withoutLosingDays } from '../components/multileg/auto/autoSearchModel.js';
+import ComputePicker from '../components/compute/ComputePicker.jsx';
+import RunCompute from '../components/compute/RunCompute.jsx';
+import RunCandles from '../components/multileg/auto/RunCandles.jsx';
+import { keptCandles } from '../components/multileg/auto/runCandles.js';
+import useCompute from '../components/compute/useCompute.js';
+import { modeInForce, modeOf } from '../components/compute/computeModel.js';
+import { daysWords } from '../components/multileg/expiryDayFormat.js';
 import ZoomableChart from '../components/charts/ZoomableChart';
 import { PageHeader, Tabs, Panel, Segmented } from '../components/viz/primitives';
 import { ConsistencyBadge, MarketMix, ConsistencyCheckBar } from '../components/multileg/ConsistencyView.jsx';
@@ -67,11 +79,14 @@ import RegimePanel from '../components/multileg/RegimePanel';
 import LegStopFollowPanel from '../components/multileg/LegStopFollowPanel.jsx';
 import FollowByStrategy, { FOLLOW_BY_DEP_PATH } from '../components/multileg/FollowByStrategy.jsx';
 import { followChip, bookedSummaryLabel } from '../components/multileg/legStopFollowFormat.js';
+import { LegStopLinksChip } from '../components/singleleg/legstop/LegStopLinks.jsx';
+import useLegStopLinks from '../components/singleleg/legstop/useLegStopLinks.js';
 import { PromoteDialog } from '../components/golive/goLiveShared.jsx';
 import LotsDialog from '../components/multileg/LotsDialog.jsx';
 import SafetyStopDialog from '../components/multileg/SafetyStopDialog.jsx';
 import { chipText as safetyChipText, stateLine as safetyStateLine } from '../components/multileg/safetyStopFormat.js';
 import { cardLots, tradeLots } from '../components/multileg/lotsFormat.js';
+import WholeNumberInput, { DecimalInput } from '../components/WholeNumberInput.jsx';
 import DocLink from '../components/DocLink.jsx';
 import NewTabLink from '../components/NewTabLink.jsx';
 import { IvSourceLine } from '../components/multileg/PricingLines';
@@ -291,6 +306,8 @@ export default function MultiLeg() {
     const [chainSource, setChainSource] = useState('broker');
     const [archiveCov, setArchiveCov] = useState(null);
     const [running, setRunning] = useState(false);
+    // An Auto run goes on for hours, on the server: it must not lock the Backtest, Sweep and Scan buttons
+    const [autoRunning, setAutoRunning] = useState(false);
     const [result, setResult] = useState(null);
     // Active TAB, remembered across reloads. A refresh used to drop you back on
     // Backtest no matter where you were — painful when you are watching a
@@ -360,6 +377,13 @@ export default function MultiLeg() {
     const [budgetLevel, setBudgetLevel] = useState(3);         // 1..20 (15+ = multi-day marathons)
     const [budgetAdv, setBudgetAdv] = useState(false);         // show editable budget numbers
     const [budgetCustom, setBudgetCustom] = useState({});      // overrides on top of the level
+    // the day windows and the search (components/multileg/auto): the choices, their numbers and costs are the server's
+    const [autoOptions, setAutoOptions] = useState(null);
+    const [autoWindows, setAutoWindows] = useState([ALL_DAYS]);
+    const [autoSearchPick, setAutoSearchPick] = useState(null);   // null = the search the server recommends
+    const [autoPlan, setAutoPlan] = useState({});              // the search's own numbers, only the changed ones
+    const [autoComputePick, setAutoComputePick] = useState(null);   // Standard or Nitro for this run; null = this computer's mode
+    const [autoWindow, setAutoWindow] = useState('');          // results: the finalists of one day window ('' = all)
     const [autoJobs, setAutoJobs] = useState([]);              // recent persisted runs (re-attach)
     const [autoAi, setAutoAi] = useState(false);
     const [aiThreshold, setAiThreshold] = useState(0.60);
@@ -475,24 +499,24 @@ export default function MultiLeg() {
     const [ivCalibBusy, setIvCalibBusy] = useState(false);
 
     const tpl = useMemo(() => templates.find(t => t.key === tplKey) || null, [templates, tplKey]);
-    const effBudget = useMemo(() => ({ ...budgetForLevel(budgetLevel), ...budgetCustom }), [budgetLevel, budgetCustom]);
+    const autoSearch = autoSearchPick || recommendedSearch(autoOptions);
+    // every combination: how many of them a structure may have is the limit saved on this server, at every level
+    const autoLimit = limitOf(autoOptions, autoSearch);
+    const effBudget = useMemo(() => budgetOf(budgetForLevel(budgetLevel), budgetCustom, autoLimit), [budgetLevel, budgetCustom, autoLimit]);
 
-    // Rough size/duration estimate for the CURRENT selections at the chosen
-    // level (assumes ~30 backtests/s on a 12-core box; signal-heavy runs vary).
-    const autoEstimate = useMemo(() => {
-        const B = effBudget;
-        const tpls = scanOutlook === 'all' ? templates : templates.filter(t => String(t.outlook).startsWith(scanOutlook));
-        const dir = tpls.filter(t => /^bull|^bear/.test(String(t.outlook))).length;
-        const neu = tpls.length - dir;
-        const nStrat = Math.min(B.maxStrategies || 12, autoStrategies.length || strategies.filter(s => s.optimizable !== false).length || 12);
-        const sizes = estimateStageSizes({ budget: B, symbols: scanSymbols.length, strategies: nStrat, directional: dir, neutral: neu, entryStyle: autoEntryStyle });
-        const total = sizes[1] + sizes[2] + sizes[3] + sizes[4];
-        const secs = total / 30;
-        const dur = secs < 5400 ? `~${Math.max(1, Math.round(secs / 60))} min`
-            : secs < 129600 ? `~${(secs / 3600).toFixed(1)} h`
-            : `~${(secs / 86400).toFixed(1)} days`;
-        return { total, dur };
-    }, [effBudget, templates, strategies, scanSymbols, autoStrategies, autoEntryStyle, scanOutlook]);
+    // how much of this computer the run may use (components/compute): the modes and their numbers are the server's
+    const autoCompute = useCompute({ on: mode === 'auto', bars: barsOf({ from, to, resolution, symbols: scanSymbols }) * Math.min(4, scanSymbols.length) });
+    const autoWorkers = autoCompute.status ? modeOf(autoCompute.status, modeInForce(autoCompute.status, autoComputePick))?.workers : null;
+
+    const autoTemplates = useMemo(() => (scanOutlook === 'all' ? templates : templates.filter(t => String(t.outlook).startsWith(scanOutlook))), [templates, scanOutlook]);
+
+    // Rough size/duration estimate for the CURRENT selections (auto/autoSearchModel.js, with the server's measured costs)
+    const autoEstimate = useMemo(() => estimateText(estimateRun({
+        options: autoOptions?.costs && autoWorkers ? { ...autoOptions, costs: { ...autoOptions.costs, workers: autoWorkers } } : autoOptions, budget: { ...effBudget, ...autoPlan }, symbols: scanSymbols, entryStyle: autoEntryStyle,
+        strategies: Math.min(effBudget.maxStrategies || 12, autoStrategies.length || strategies.filter(s => s.optimizable !== false).length || 12),
+        templates: autoTemplates,
+        windows: autoWindows, search: autoSearch, from, to, resolution,
+    })), [autoOptions, effBudget, autoPlan, autoTemplates, strategies, scanSymbols, autoStrategies, autoEntryStyle, autoWindows, autoSearch, from, to, resolution, autoWorkers]);
 
     // Reset editable params + starter sweep grid for a template. Called from
     // event handlers / fetch callbacks (NOT a render effect — avoids the
@@ -567,10 +591,17 @@ export default function MultiLeg() {
             : {}
     ), [entryMode, signalStrategy, signalParams, useSignalExit]);
 
+    const previewAsk = useRef(0), previewError = useRef(null);
     const fetchPreview = useCallback(() => {
         if (!tpl) return;
+        const ask = ++previewAsk.current;       // a slower answer about the settings before never replaces this one
         axios.get(`${API_URL}/multileg/payoff`, { params: { template: tpl.key, symbol, spot, iv } })
-            .then(r => setPreview(r.data)).catch(e => setError(e.response?.data?.error || e.message));
+            .then(r => {
+                if (ask !== previewAsk.current) return;
+                setPreview(r.data);
+                const old = previewError.current; previewError.current = null;
+                if (old) setError(e => (e === old ? null : e));   // the settings it complained about are gone
+            }).catch(e => { if (ask === previewAsk.current) { previewError.current = e.response?.data?.error || e.message; setError(previewError.current); } });
     }, [tpl, symbol, spot, iv]);
     useEffect(() => { fetchPreview(); }, [fetchPreview]);
     useEffect(() => {
@@ -586,12 +617,13 @@ export default function MultiLeg() {
     const sourceCov = archiveCov && archiveCov.src === chainSource && archiveCov.sym === symbol ? archiveCov : null;
 
     // `spec` = every input named (a caller that has just set state cannot rely on it having landed)
+    const keyOf = (spec) => runKeyOf({ ...spec, priceSource: spec.priceSource || priceSource });
     const runBacktestWith = async (spec) => {
         setRunning(true); setError(null); setResult(null); setResultRun(null);
         try {
             const r = await axios.post(`${API_URL}/multileg/backtest`, { template: spec.template, symbol: spec.symbol, from: spec.from, to: spec.to, resolution: spec.resolution, params: spec.params, chain_source: spec.chainSource, price_source: spec.priceSource || priceSource });
             setResult(r.data);
-            setResultRun({ key: runKeyOf(spec), params: stableJson(spec.params) });
+            setResultRun({ key: keyOf(spec), params: stableJson(spec.params) });
         } catch (e) { setError(e.response?.data?.error || e.message); }
         setRunning(false);
     };
@@ -600,7 +632,7 @@ export default function MultiLeg() {
     });
     // the deployment being edited, with its OWN settings, over `spec`'s days and prices
     const runEditBase = async (spec) => {
-        const key = runKeyOf(spec);
+        const key = keyOf(spec);
         setEditBase({ key, state: 'running' });
         try {
             const r = await axios.post(`${API_URL}/multileg/backtest`, { template: spec.template, symbol: spec.symbol, from: spec.from, to: spec.to, resolution: spec.resolution, params: spec.params, chain_source: spec.chainSource, price_source: spec.priceSource || priceSource });
@@ -615,17 +647,11 @@ export default function MultiLeg() {
         setSymbol(sym);
         const inst = instruments.find(x => x.v === sym);
         if (inst?.spot) setSpot(inst.spot);
+        // the scan measured this structure at its defaults, entered by time: the form says the same
+        setEntryMode('time'); setSignalParams(null); setUseSignalExit(false);
         setMode('backtest');
-        setRunning(true); setError(null); setResult(null);
-        try {
-            const t = templates.find(x => x.key === templateKey);
-            const r = await axios.post(`${API_URL}/multileg/backtest`, {
-                template: templateKey, symbol: sym, from, to, resolution, params: { ...(t?.defaults || {}) }, chain_source: chainSource, price_source: priceSource,
-            });
-            setResult(r.data);
-            scrollPageToTop();
-        } catch (e) { setError(e.response?.data?.error || e.message); }
-        setRunning(false);
+        await runBacktestWith({ template: templateKey, symbol: sym, from, to, resolution, chainSource, params: { ...(templates.find(x => x.key === templateKey)?.defaults || {}) } });
+        scrollPageToTop();
     };
 
     // Apply a sweep row's params on top of Setup and run the full backtest.
@@ -643,7 +669,7 @@ export default function MultiLeg() {
             const grid = JSON.parse(gridText || '{}');
             const r = await axios.post(`${API_URL}/multileg/sweep`, {
                 template: tplKey, symbol, from, to, resolution, grid,
-                split, metric, rounds: refine ? 2 : 1, cap: sweepCap, topN: sweepTopN,
+                split, metric, rounds: refine ? 2 : 1, cap: sweepCap, topN: sweepTopN, price_source: priceSource,
                 // Edited Setup params apply UNDER every combo (backend `base`);
                 // entry fields ride along so signal mode applies to all combos.
                 params: { ...params, ...entryParams },
@@ -654,7 +680,7 @@ export default function MultiLeg() {
     };
 
     const startAuto = async () => {
-        setRunning(true); setError(null); setAutoState(null);
+        setAutoRunning(true); setError(null); setAutoState(null);
         try {
             const templatesArg = scanOutlook === 'all' ? 'all' : scanOutlook;
             const r = await axios.post(`${API_URL}/multileg/optimize`, {
@@ -662,21 +688,25 @@ export default function MultiLeg() {
                 strategies: autoStrategies.length ? autoStrategies : 'all',
                 templates: templatesArg,
                 from, to, resolution, metric, split,
-                budget: effBudget, ai_validate: autoAi,
+                budget: { ...effBudget, ...Object.fromEntries(Object.entries(autoPlan).filter(([, v]) => v !== undefined && v !== '')) }, ai_validate: autoAi,
                 ai_confidence_threshold: aiThreshold,
                 entry_style: autoEntryStyle,
                 consistency: autoConsistency,
                 price_source: priceSource,
+                // a server without the choices is asked as before: every day, every combination
+                ...(autoOptions ? { day_windows: autoWindows, search: autoSearch } : {}),
+                ...(autoCompute.status && autoComputePick ? { compute: autoComputePick } : {}),
             });
             setAutoJob(r.data);
             if (r.data?.deferred) {
-                setRunning(false);
-                pushToast(`Saved but not started — the resource guard is holding research (${guardWords(r.data.reason)}). It starts by itself when that clears.`, 'warning', 10000);
+                setAutoRunning(false);
+                pushToast(`Saved but not started — the resource guard is holding research (${guardWords(r.data.reason)}). It starts by itself when that clears.`, 'warn', 10000);
             }
-        } catch (e) { setError(e.response?.data?.error || e.message); setRunning(false); }
+        } catch (e) { setError(e.response?.data?.error || e.message); setAutoRunning(false); }
     };
     const cancelAuto = async () => {
-        if (autoJob?.jobId) await axios.post(`${API_URL}/multileg/optimize/${autoJob.jobId}/cancel`).catch(() => { /* best effort */ });
+        if (!autoJob?.jobId) return;
+        await axios.post(`${API_URL}/multileg/optimize/${autoJob.jobId}/cancel`).catch(e => pushToast(`Not cancelled: ${e.response?.data?.error || e.message}`, 'error', 8000));
     };
     // recent persisted runs (re-attach after a refresh; see interrupted runs)
     const refreshAutoJobs = useCallback(() =>   // returns the promise → poll skips while in flight
@@ -687,6 +717,16 @@ export default function MultiLeg() {
         const t = pollInterval(refreshAutoJobs, 15000);
         return () => t?.();
     }, [mode, refreshAutoJobs]);
+    useEffect(() => {
+        if (mode !== 'auto' || autoOptions) return;
+        axios.get(`${API_URL}/multileg/optimize/options`, { timeout: 20000 })
+            .then((r) => { if (Array.isArray(r.data?.searches) && r.data.windows?.presets) setAutoOptions(r.data); }).catch(() => { /* an older server: the form works without them */ });
+    }, [mode, autoOptions]);
+    // the limit of a search of every combination: saved on the server for every later run (null = back to its default)
+    const saveAutoLimit = async (sweepCap) => {
+        const r = await axios.put(`${API_URL}/multileg/optimize/options`, { sweepCap }, { timeout: 20000 });
+        setAutoOptions((o) => ({ ...o, limit: r.data.limit }));
+    };
     const attachJob = (j) => {
         // restore the run's CONFIGURATION so the form describes what actually
         // ran (dates, resolution, ranking, entries, symbols, budget)
@@ -704,14 +744,23 @@ export default function MultiLeg() {
         if (Array.isArray(req.symbols) && req.symbols.length) setScanSymbols(req.symbols);
         if (typeof req.templates === 'string') setScanOutlook(req.templates);
         setAutoStrategies(req.strategiesAll ? [] : (Array.isArray(req.strategyKeys) ? req.strategyKeys : []));
-        if (req.budget) setBudgetCustom(req.budget); // exact run budget overrides the level
+        if (req.budget) {                            // exact run budget overrides the level
+            const isPlan = ([k]) => !!autoOptions?.planKeys?.[k];
+            setBudgetCustom(Object.fromEntries(Object.entries(req.budget).filter((x) => !isPlan(x))));
+            setAutoPlan(Object.fromEntries(Object.entries(req.budget).filter(isPlan)));
+        }
+        // a run from before the day windows and the guided search tested every combination, on every day
+        setAutoWindows(req.day_windows?.length ? req.day_windows : [ALL_DAYS]);
+        setAutoSearchPick(req.search || 'full');
+        setAutoComputePick(req.compute || null);
+        setAutoWindow('');
         setAutoState(null);
-        setRunning(j.status === 'running');
+        setAutoRunning(j.status === 'running');
         setAutoJob({ jobId: j.jobId });
     };
 
     // Resume an interrupted/paused marathon from its last stage checkpoint — the
-    // server re-fetches candles, rebuilds the pool, and skips finished stages.
+    // server reads the run's own candles back, rebuilds the pool, and skips finished stages.
     const resumeJob = async (j) => {
         try {
             const r = await axios.post(`${API_URL}/multileg/optimize/${j.jobId}/resume`);
@@ -722,11 +771,11 @@ export default function MultiLeg() {
             // this the button answered OK and the row read 'paused' again, which
             // looked like a Resume that does nothing.
             if (r.data?.deferred) {
-                setRunning(false);
-                pushToast(`Not resumed yet — the resource guard is holding research (${guardWords(r.data.reason)}). It restarts by itself when that clears.`, 'warning', 10000);
+                setAutoRunning(false);
+                pushToast(`Not resumed yet — the resource guard is holding research (${guardWords(r.data.reason)}). It restarts by itself when that clears.`, 'warn', 10000);
                 return;
             }
-            setRunning(true);
+            setAutoRunning(true);
             setAutoJob({ jobId: j.jobId });
         } catch (e) {
             pushToast(`Resume failed: ${e.response?.data?.error || e.message}`, 'error', 8000);
@@ -743,7 +792,7 @@ export default function MultiLeg() {
             const d = r.data || {};
             pushToast(d.note || `Paused — Resume picks up from stage ${d.resumeFromStage}`,
                 d.resumable ? 'success' : 'warn', d.resumable ? 5000 : 9000);
-            if (autoJob?.jobId === j.jobId) setRunning(false);
+            if (autoJob?.jobId === j.jobId) setAutoRunning(false);
             refreshAutoJobs();
         } catch (e) {
             pushToast(`Pause failed: ${e.response?.data?.error || e.message}`, 'error', 8000);
@@ -761,9 +810,19 @@ export default function MultiLeg() {
             : 'Removes the record, its checkpoint and its results. Not recoverable — Resume will no longer be possible.'}</span>,
         onConfirm: () => withPending(`deljob:${j.jobId}`, async () => {
             await axios.delete(`${API_URL}/multileg/optimize/${j.jobId}`);
-            if (autoJob?.jobId === j.jobId) { setAutoJob(null); setAutoState(null); setRunning(false); }
+            if (autoJob?.jobId === j.jobId) { setAutoJob(null); setAutoState(null); setAutoRunning(false); }
             refreshAutoJobs();
         }, 'Run deleted'),
+    });
+
+    // Its next start downloads the candles again instead of reading the copy it keeps
+    const dropCandles = (j) => setConfirmState({
+        title: 'Download this run’s candles again?', confirmLabel: 'Download at the next start',
+        body: <span>Its next start takes 15 to 50 minutes longer: three years of candles are some 300 broker requests per index, and fewer are free in market hours. The tests it has finished were judged on the candles it has now; the ones after that are judged on the new ones.</span>,
+        onConfirm: () => withPending(`candles:${j.jobId}`, async () => {
+            await axios.delete(`${API_URL}/multileg/optimize/${j.jobId}/candles`);
+            refreshAutoJobs();
+        }, 'The next start downloads its candles again'),
     });
 
     const clearFinishedJobs = () => setConfirmState({
@@ -772,7 +831,7 @@ export default function MultiLeg() {
         onConfirm: () => withPending('deljobs', async () => {
             const r = await axios.delete(`${API_URL}/multileg/optimize`);
             const gone = r.data?.removed ?? 0;
-            if (autoJob?.jobId && autoState && autoState.status !== 'running') { setAutoJob(null); setAutoState(null); setRunning(false); }
+            if (autoJob?.jobId && autoState && autoState.status !== 'running') { setAutoJob(null); setAutoState(null); setAutoRunning(false); }
             refreshAutoJobs();
             pushToast(`Cleared ${gone} run${gone === 1 ? '' : 's'}`, 'success');
         }),
@@ -782,14 +841,16 @@ export default function MultiLeg() {
     const watching = mode === 'auto';
     useEffect(() => {
         if (!autoJob?.jobId) return;
+        let left = false;  // another run was opened (or the page left) while an answer was on its way
         let idleTicks = 0; // polls spent stopped — bounds how long we wait for an auto-resume
         // Returns the promise so a slow response is never overlapped by the next 2.5 s tick.
         const t = pollInterval(() => {
             return axios.get(`${API_URL}/multileg/optimize/${autoJob.jobId}`, { timeout: 20000 }).then(r => {
+                if (left) return;
                 const st = r.data.status;
                 setAutoState(r.data);
-                recordAutoProgress(r.data, sizesForRequest(r.data.request, templates, budgetForLevel(3)));
-                setRunning(st === 'running');
+                recordAutoProgress(r.data, sizesForRequest(r.data.request, templates, budgetForLevel(3), autoOptions?.grids));
+                setAutoRunning(st === 'running');
                 // cancelled/done/the operator's pause are final decisions.
                 // 'error', 'interrupted' and a resource-guard park come BACK by
                 // themselves (the server restarts what the machine stopped), so
@@ -802,14 +863,14 @@ export default function MultiLeg() {
                 else if (++idleTicks > (watching ? 72 : 6)) t?.(); // ~3 min either way
             }).catch(() => { /* transient poll failure — keep polling */ });
         }, watching ? 2500 : 30000);   // full speed only while the Auto tab shows it
-        return () => t?.();
-    }, [autoJob, recordAutoProgress, templates, watching]);
+        return () => { left = true; t?.(); };
+    }, [autoJob, recordAutoProgress, templates, watching, autoOptions]);
 
     // Load a champion's FULL config into Setup + Backtest for hand inspection:
     // template + structure params + strategy + its TUNED params + the exact
     // date range/resolution the run used — so the backtest reproduces the
     // champion's Full-net numbers (modulo fresh candles if `to` is today).
-    const loadChampion = (ch) => {
+    const loadChampion = (ch, more = null) => {
         selectTemplate(ch.template);
         setSymbol(ch.symbol);
         const inst = instruments.find(x => x.v === ch.symbol);
@@ -821,9 +882,10 @@ export default function MultiLeg() {
             setUseSignalExit(!!(ch.structure_params || {}).use_signal_exit); // the optimizer may have picked it
         } else { setEntryMode('time'); setSignalParams(null); setUseSignalExit(false); }
         // structure params over defaults
-        setParams(p => ({ ...p, ...(ch.structure_params || {}) }));
+        setParams(p => ({ ...p, ...(ch.structure_params || {}), ...(more || {}) }));
         // run on the SAME window the optimizer used
         const req = autoState?.request;
+        if (req) setPriceSource(req.price_source === 'model' ? 'model' : 'real');
         if (req?.from) setFrom(req.from);
         if (req?.to) setTo(req.to);
         if (req?.resolution) setResolution(String(req.resolution));
@@ -930,6 +992,8 @@ export default function MultiLeg() {
             bookedLabel: r.data?.rule ? bookedSummaryLabel(r.data.rule) : null, error: null,
         }))
         .catch(e => setDepFollows(s => ({ ...s, error: e.response?.data?.error || e.message }))), []);
+    // the strategies of the single-leg engine that buy what this one is losing on (leg-stop buys, 25-Dec-2026)
+    const legStopLinks = useLegStopLinks({ enabled: mode === 'deploy' });
     useEffect(() => {
         if (mode !== 'deploy' || !followByDepAllowed) return undefined;
         const stop = pollInterval(refreshDepFollows, 300000, { immediate: true });
@@ -1015,14 +1079,17 @@ export default function MultiLeg() {
     useEffect(() => { if (mode === 'results') loadResDepList(); }, [mode, loadResDepList]);
 
     // Calibrate the backtest IV proxy to the LIVE chain ATM IV (level parity).
+    const symbolNow = useRef(symbol);
+    useEffect(() => { symbolNow.current = symbol; setIvCalib(null); }, [symbol]);
     const calibrateIv = useCallback(() => {
         setIvCalibBusy(true); setIvCalib(null);
         axios.get(`${API_URL}/multileg/calibrate`, { params: { symbol } })
             .then(r => {
+                if (symbolNow.current !== symbol) return;    // measured on another market
                 setIvCalib(r.data);
                 if (r.data?.iv_mult) setParams(p => ({ ...p, iv_mult: r.data.iv_mult }));
             })
-            .catch(e => setIvCalib({ error: e.response?.data?.error || e.message }))
+            .catch(e => { if (symbolNow.current === symbol) setIvCalib({ error: e.response?.data?.error || e.message }); })
             .finally(() => setIvCalibBusy(false));
     }, [symbol]);
 
@@ -1096,6 +1163,8 @@ export default function MultiLeg() {
         const name = saveName.trim();
         if (!name) { setSaveMsg('Enter a name first'); return; }
         setSaveMsg(null);
+        // the numbers saved with it must be of these settings, days and prices, not of an earlier run
+        const measured = !!result?.metrics && resultRun?.key === keyOf({ template: tplKey, symbol, from, to, resolution, chainSource }) && resultRun.params === stableJson({ ...params, ...entryParams });
         try {
             await axios.post(`${API_URL}/multileg/strategies`, {
                 // use_signal_exit rides in params so the deployment's engine reads it
@@ -1103,9 +1172,9 @@ export default function MultiLeg() {
                 entry_mode: entryMode,
                 signal_strategy: entryMode === 'signal' ? signalStrategy : null,
                 signal_params: entryMode === 'signal' ? signalParams : null, // tuned params — deployments must run them, not defaults
-                backtest: { from, to, resolution, metrics: result?.metrics || null },
+                backtest: { from, to, resolution, metrics: measured ? result.metrics : null },
             });
-            setSaveMsg(`Saved “${name}” ✓ — see Deploy → Start a strategy`);
+            setSaveMsg(`Saved “${name}” ✓ — see Deploy → Start a strategy${result?.metrics && !measured ? '. Without the backtest on the page: the settings changed since it ran.' : ''}`);
             refreshSaved();
         } catch (e) { setSaveMsg(e.response?.data?.error || e.message); }
     };
@@ -1208,7 +1277,7 @@ export default function MultiLeg() {
         return () => { dead = true; clearTimeout(t); };
     }, [editingDep, editBodyJson, editBlock]);
     // the two backtests compare only over the same days and prices; `stale` = the settings changed since the shown one ran
-    const runNowKey = runKeyOf({ template: tplKey, symbol, from, to, resolution, chainSource });
+    const runNowKey = keyOf({ template: tplKey, symbol, from, to, resolution, chainSource });
     const editCompare = editingDep ? {
         base: editBase?.metrics && editBase.key === runNowKey ? editBase.metrics : null,
         next: result?.metrics && resultRun?.key === runNowKey ? result.metrics : null,
@@ -1272,12 +1341,14 @@ export default function MultiLeg() {
 
     // Fetch a live risk preview, then open the modal (LIVE requires type-to-confirm).
     const openPreview = async (s, tradeMode) => {
-        setLivePreview({ strategy: s, tradeMode, loading: true, data: null });
+        const asked = { strategy: s, tradeMode, loading: true, data: null };
+        setLivePreview(asked);
+        const show = (data) => setLivePreview(now => (now === asked ? { strategy: s, tradeMode, loading: false, data } : now));   // closed, or another one opened: dropped
         try {
             const r = await axios.post(`${API_URL}/multileg/preview`, { template: s.template, symbol: s.symbol, params: s.params || {}, lots: deployLots, entry_mode: s.entry_mode });
-            setLivePreview({ strategy: s, tradeMode, loading: false, data: r.data });
+            show(r.data);
         } catch (e) {
-            setLivePreview({ strategy: s, tradeMode, loading: false, data: { error: e.response?.data?.error || e.message } });
+            show({ error: e.response?.data?.error || e.message });
         }
     };
     const deploySaved = (s, tradeMode) => (tradeMode === 'PAPER' ? doDeploy(s, 'PAPER') : openPreview(s, 'LIVE'));
@@ -1480,8 +1551,9 @@ export default function MultiLeg() {
                 const ep = kind === 'stop-all' ? (id) => axios.post(`${API_URL}/multileg/deployments/${id}/stop`, {}) : (id) => axios.post(`${API_URL}/multileg/deployments/${id}/close`, {});
                 const r = await Promise.allSettled(targets.map(d => ep(d._id)));
                 const failed = r.filter(x => x.status === 'rejected').length;
+                const why = [...new Set(r.map((x, i) => (x.status === 'rejected' ? `${targets[i].name}: ${x.reason?.response?.data?.error || x.reason?.message}` : null)).filter(Boolean))];
                 refreshDeployments();
-                pushToast(`${kind === 'stop-all' ? 'Stopped' : 'Closed'} ${targets.length - failed}/${targets.length}${failed ? ` · ${failed} failed` : ''}`, failed ? 'warn' : 'success');
+                pushToast(`${kind === 'stop-all' ? 'Stopped' : 'Closed'} ${targets.length - failed}/${targets.length}${failed ? ` · ${failed} failed — ${why.join(' · ')}` : ''}`, failed ? 'warn' : 'success', failed ? 0 : 5000);
             }),
         });
     };
@@ -1492,7 +1564,7 @@ export default function MultiLeg() {
             const keys = scanOutlook === 'all' ? 'all'
                 : templates.filter(t => String(t.outlook).startsWith(scanOutlook)).map(t => t.key);
             const r = await axios.post(`${API_URL}/multileg/scan`, {
-                templates: keys, symbols: scanSymbols, from, to, resolution, split, metric,
+                templates: keys, symbols: scanSymbols, from, to, resolution, split, metric, price_source: priceSource,
             });
             setScan(r.data);
         } catch (e) { setError(e.response?.data?.error || e.message); }
@@ -1506,7 +1578,7 @@ export default function MultiLeg() {
     }, [result]);
 
     const a = preview?.analysis;
-    const M = (m, key) => m ? (m[key] === Infinity ? '∞' : m[key]) : '—';
+    const M = (m, key) => m ? (key === 'profitFactor' ? pfText(m) : m[key]) : '—';
 
     // ── shared building blocks ───────────────────────────────────────────────
     const inputCls = 'w-full mt-1 bg-slate-800 border border-line rounded p-1.5 text-fg-2';
@@ -1834,7 +1906,7 @@ export default function MultiLeg() {
 
             <div className="text-xs text-fg-4 mt-4 mb-1 font-semibold">Parameters (every one editable + sweepable)</div>
             <div className="grid grid-cols-2 gap-2 text-xs">
-                {Object.entries(params).filter(([k]) => !['lots', 'size_mode', 'risk_per_trade', 'max_lots', 'max_loss_per_day', 'entry_slippage_cap_pct', 'min_ivp', 'max_ivp', 'ivp_lookback', 'delta_alert', 'spread_floor', 'spread_step_pct', 'iv_mult', 'disaster_stop', 'disaster_leg_mult', 'max_dte_entry', 'expiry_entry_time', 'expiry_square_off', 'book_stop_hold_s', 'margin_buffer_pct'].includes(k)).map(([k, v]) => (
+                {Object.entries(params).filter(([k]) => !['lots', 'size_mode', 'risk_per_trade', 'max_lots', 'max_loss_per_day', 'entry_slippage_cap_pct', 'min_ivp', 'max_ivp', 'ivp_lookback', 'delta_alert', 'spread_floor', 'spread_step_pct', 'iv_mult', 'disaster_stop', 'disaster_leg_mult', 'max_dte_entry', 'expiry_entry_time', 'expiry_square_off', 'dte_plan', 'book_stop_hold_s', 'margin_buffer_pct'].includes(k)).map(([k, v]) => (
                     <label key={k} className="text-fg-5">{k}
                         <input value={v ?? ''} onChange={e => {
                             const raw = e.target.value;
@@ -1921,6 +1993,7 @@ export default function MultiLeg() {
                         </>
                     );
                 })()}
+                <DayPlanEditor params={params} setParams={setParams} symbol={symbol} template={tplKey} help={<Help k="day-plan" />} />
             </div>
 
             {preview?.legs && (
@@ -2224,7 +2297,7 @@ export default function MultiLeg() {
                                     <Tile label="Trades" value={result.metrics.n} />
                                     <Tile label="Win rate" help="win-rate" value={`${result.metrics.winRate}%`} />
                                     <Tile label="Net P&L" value={`₹${fmt(result.metrics.netPnl)}`} good={result.metrics.netPnl > 0} bad={result.metrics.netPnl < 0} />
-                                    <Tile label="Profit factor" help="profit-factor" value={result.metrics.profitFactor === Infinity ? '∞' : result.metrics.profitFactor} />
+                                    <Tile label="Profit factor" help="profit-factor" value={pfText(result.metrics)} />
                                     <Tile label="Sharpe" help="sharpe" value={result.metrics.sharpe != null ? result.metrics.sharpe : '—'} good={result.metrics.sharpe >= 1} bad={result.metrics.sharpe < 0} />
                                     <Tile label="Sortino" help="sortino" value={result.metrics.sortino != null ? result.metrics.sortino : '—'} good={result.metrics.sortino >= 1.5} bad={result.metrics.sortino < 0} />
                                     <Tile label="Avg win" value={`₹${fmt(result.metrics.avgWin)}`} good />
@@ -2305,7 +2378,7 @@ export default function MultiLeg() {
                             <div className="grid grid-cols-2 gap-2 text-xs mb-3">{RankingInputs}</div>
                             <div className="grid grid-cols-2 gap-2 text-xs mb-3">
                                 <label className="text-fg-4">Max combos
-                                    <input type="number" value={sweepCap} min={10} max={1000} onChange={e => setSweepCap(Number(e.target.value) || 300)} className={inputCls} />
+                                    <WholeNumberInput value={sweepCap} min={10} max={1000} onChange={setSweepCap} className={inputCls} />
                                 </label>
                                 <label className="text-fg-4">Show top
                                     <select value={sweepTopN} onChange={e => setSweepTopN(Number(e.target.value))} className={inputCls}>
@@ -2319,6 +2392,7 @@ export default function MultiLeg() {
                                 <input type="checkbox" checked={refine} onChange={e => setRefine(e.target.checked)} />
                                 Round 2: refine around the leader (midpoint grid)
                             </label>
+                            <div className="text-xs mb-3">{PriceSourceInput}</div>
                             <label className="text-xs text-fg-4 block mb-3">Grid (JSON — arrays expand; edited Setup params apply under every combo)
                                 <textarea value={gridText} onChange={e => setGridText(e.target.value)} rows={7}
                                     className="w-full mt-1 bg-slate-800 border border-line rounded p-2 font-mono text-2xs text-fg-2" />
@@ -2387,6 +2461,7 @@ export default function MultiLeg() {
                             <div>
                                 <div className="grid grid-cols-3 gap-2 mb-2">{DateRangeInputs}</div>
                                 <div className="grid grid-cols-2 gap-2 mb-3">{RankingInputs}</div>
+                                <div className="mb-3">{PriceSourceInput}</div>
                                 <button onClick={runScan} disabled={running}
                                     className="w-full py-2 bg-primary/20 hover:bg-primary/30 border border-primary/50 text-primary-ink rounded font-semibold text-sm flex items-center justify-center gap-2 disabled:opacity-50">
                                     {running ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Radar className="w-4 h-4" />}
@@ -2399,6 +2474,9 @@ export default function MultiLeg() {
                     {scan?.rows && (
                         <Panel bodyClassName="overflow-x-auto" storageKey="fold:multi-leg|scan-results" title={<>Scan — {scan.templatesScanned} structures × {scan.symbolsScanned} symbols, ranked by {scan.split > 0 ? 'VALIDATION' : 'full-period'} {METRICS.find(m => m.v === scan.metric)?.label}</>}>
                             <div className="text-2xs text-fg-5 mb-2">All at template defaults — ▶ Test runs the full backtest, ⚙ Tune opens it in the Optimizer.</div>
+                            {scan.noCandles?.length > 0 && <div className="text-2xs text-warning mb-1" data-testid="scan-no-candles">Not scanned, no candles for these days: {scan.noCandles.map(shortSym).join(', ')}.</div>}
+                            {scan.rows.some(r => r.error) && <div className="text-2xs text-warning mb-1" data-testid="scan-failed">{scan.rows.filter(r => r.error).length} could not be run: {[...new Set(scan.rows.filter(r => r.error).map(r => `${r.name || r.template} on ${shortSym(r.symbol)} (${r.error})`))].slice(0, 5).join(' · ')}{scan.rows.filter(r => r.error).length > 5 ? ' …' : ''}</div>}
+                            {scan.rows.filter(r => !r.error).length > 60 && <div className="text-2xs text-fg-5 mb-1">The best 60 of {scan.rows.filter(r => !r.error).length} are listed.</div>}
                             <table className="w-full text-2xs text-fg-3">
                                 <thead><tr className="text-fg-5 text-left">
                                     <th>#</th><th>Structure</th><th>Outlook</th><th>Symbol</th>
@@ -2457,6 +2535,11 @@ export default function MultiLeg() {
                                 {OutlookChips}
                                 <div className="text-fg-4 mb-1 mt-3 font-semibold">Symbols (≤4)</div>
                                 {SymbolChips(4)}
+                                {autoOptions && (
+                                    <div className="mt-3">
+                                        <DayWindowsPicker options={autoOptions} windows={autoWindows} onChange={setAutoWindows} symbols={scanSymbols} shortSym={shortSym} />
+                                    </div>
+                                )}
                                 <div className="text-fg-4 mb-1 mt-3 font-semibold">Signal strategies ({autoStrategies.length ? `${autoStrategies.length} selected` : 'all optimizable'})</div>
                                 <div className="flex gap-1 flex-wrap max-h-28 overflow-y-auto">
                                     <button onClick={() => setAutoStrategies([])}
@@ -2493,7 +2576,11 @@ export default function MultiLeg() {
                                         </select>
                                     </label>
                                 </div>
+                                {autoOptions && <div className="mt-2 text-xs"><SearchPicker options={autoOptions} search={autoSearch} onChange={setAutoSearchPick} /></div>}
+                                {autoLimit && <SweepLimit limit={autoLimit} onSave={saveAutoLimit} opened={(autoState?.request?.search || 'full') === 'full' ? Number(autoState?.request?.budget?.sweepCap) || null : null}
+                                    over={overLimit({ options: autoOptions, templates: autoTemplates, density: effBudget.gridDensity, entryStyle: autoEntryStyle, limit: autoLimit })} />}
                                 <div className="mt-2">{PriceSourceInput}</div>
+                                {autoCompute.status && <div className="mt-2"><ComputePicker compute={autoCompute} picked={autoComputePick} onPick={setAutoComputePick} /></div>}
                                 <label className="mt-2 flex items-start gap-2 text-fg-4 cursor-pointer">
                                     <input type="checkbox" className="mt-0.5 accent-sky-500" checked={autoConsistency === 'require'}
                                         onChange={(e) => setAutoConsistency(e.target.checked ? 'require' : 'off')} />
@@ -2507,7 +2594,7 @@ export default function MultiLeg() {
                                 </label>
                                 {autoState?.status !== 'running' && (
                                     <div className="mt-2 text-2xs text-fg-5">
-                                        ≈ {fmt(autoEstimate.total)} backtests · est. {autoEstimate.dur}
+                                        <span data-testid="auto-estimate">{autoEstimate}</span>
                                         {budgetLevel >= 15 && <span className="text-warning"> · survives refresh (re-attach below); a server redeploy interrupts it</span>}
                                     </div>
                                 )}
@@ -2516,15 +2603,15 @@ export default function MultiLeg() {
                                 </button>
                                 {budgetAdv && (
                                     <div className="grid grid-cols-2 gap-2 mt-2">
-                                        {Object.keys(effBudget).map(k => (
+                                        {Object.keys(effBudget).filter(k => !(autoLimit && k === 'sweepCap')).map(k => (
                                             <label key={k} className="text-fg-5" title={BUDGET_HELP[k] || k}>{k}
-                                                <input type="number" value={effBudget[k]}
-                                                    onChange={e => setBudgetCustom(c => ({ ...c, [k]: Number(e.target.value) || 0 }))}
+                                                <DecimalInput value={effBudget[k]} onChange={v => setBudgetCustom(c => ({ ...c, [k]: v }))}
                                                     className="w-full mt-0.5 bg-slate-800 border border-line rounded p-1 text-fg-2" />
                                             </label>
                                         ))}
                                     </div>
                                 )}
+                                {budgetAdv && autoOptions && <SearchNumbers options={autoOptions} search={autoSearch} budget={autoPlan} onChange={(k, v) => setAutoPlan((c) => ({ ...c, [k]: v }))} />}
                             </div>
                             <div>
                                 <label className="text-fg-4 flex items-center gap-2 mb-2">
@@ -2533,16 +2620,15 @@ export default function MultiLeg() {
                                 </label>
                                 {autoAi && (
                                     <label className="text-fg-4 block mb-2">AI confidence threshold
-                                        <input type="number" step="0.05" min="0.3" max="0.9" value={aiThreshold}
-                                            onChange={e => setAiThreshold(Number(e.target.value) || 0.6)} className={inputCls} />
+                                        <DecimalInput step="0.05" min={0.3} max={0.9} value={aiThreshold} onChange={setAiThreshold} className={inputCls} />
                                     </label>
                                 )}
-                                <button onClick={startAuto} disabled={running}
+                                <button onClick={startAuto} disabled={autoRunning}
                                     className="w-full py-2.5 mt-1 bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/60 text-warning rounded font-semibold text-sm flex items-center justify-center gap-2 disabled:opacity-50">
-                                    {running ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Zap className="w-4 h-4" />}
-                                    {running ? 'Running…' : 'Start Auto-Optimize ⚡'}
+                                    {autoRunning ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Zap className="w-4 h-4" />}
+                                    {autoRunning ? 'Running…' : 'Start Auto-Optimize ⚡'}
                                 </button>
-                                {running && autoJob?.jobId && (
+                                {autoRunning && autoJob?.jobId && (
                                     <div className="grid grid-cols-2 gap-2 mt-2">
                                         <button onClick={() => pauseJob({ jobId: autoJob.jobId })}
                                             title="Stop now but keep the checkpoint — Resume continues from where it stopped"
@@ -2555,7 +2641,10 @@ export default function MultiLeg() {
                                 {autoState && (
                                     <div className="mt-3 text-xs">
                                         <AutoRunProgress job={autoState} track={autoTrack}
-                                            sizes={sizesForRequest(autoState.request, templates, budgetForLevel(3))} />
+                                            sizes={sizesForRequest(autoState.request, templates, budgetForLevel(3), autoOptions?.grids)} />
+                                        <RunCompute job={autoState} status={autoCompute.status}
+                                            onSwitched={(c) => { if (c) setAutoState((s) => (s ? { ...s, compute: c, workers: c.workers } : s)); }} />
+                                        <RunCandles job={autoState} />
                                         {['error', 'interrupted'].includes(autoState.status) && (
                                             <div className="mt-2 text-danger">
                                                 {autoState.error}
@@ -2572,7 +2661,9 @@ export default function MultiLeg() {
                                             return (
                                                 <div className="mt-2 text-fg-3">
                                                     {parked
-                                                        ? <>Parked by the resource guard — {autoState.governorReason || 'not enough headroom'}. It restarts by itself as soon as the guard sees room (checked every 30 s); Resume tries now.</>
+                                                        ? waitsForTurn(autoState.governorReason)
+                                                            ? 'Waits for its turn: another Auto run is using this computer. It starts by itself when that ends (checked every 30 s).'
+                                                            : <>Parked by the resource guard — {autoState.governorReason || 'not enough headroom'}. It restarts by itself as soon as the guard sees room (checked every 30 s); Resume tries now.</>
                                                         : autoState.pausedManually ? 'Paused by you — it will NOT auto-resume.' : 'Paused — it will not restart by itself.'}
                                                     {autoState.checkpoint?.stage
                                                         ? <span className="text-success/90"> Resume continues from stage {autoState.checkpoint.stage}.</span>
@@ -2583,12 +2674,7 @@ export default function MultiLeg() {
                                             );
                                         })()}
                                         {autoState.status === 'done' && autoState.result?.stages && (
-                                            <div className="mt-2 text-fg-5">
-                                                {autoState.result.stages.map(s => s.stage === 4
-                                                    ? `S4 ${s.name}: ${s.combos ?? 0} full tests${s.evidence ? ` (${s.evidence.backtests} of them neighbours and finalists for the evidence)` : ''}${s.aiCalls ? ` · ${s.aiCalls} AI calls` : ''}`
-                                                    : `S${s.stage} ${s.name}: ${s.combos ?? 0} combos → kept ${s.kept ?? 0}`).join(' · ')}
-                                                {` · total ${autoState.result.totalCombos} backtests`}
-                                            </div>
+                                            <AutoStages result={autoState.result} shortSym={shortSym} nameOf={(k) => templates.find((t) => t.key === k)?.name || k} />
                                         )}
                                     </div>
                                 )}
@@ -2620,16 +2706,19 @@ export default function MultiLeg() {
                                         <span className={`px-1.5 py-0.5 rounded border text-3xs ${j.status === 'running' ? 'border-amber-600 text-warning' : j.status === 'done' ? 'border-emerald-700 text-success' : j.status === 'paused' ? 'border-line-3 text-fg-3' : 'border-red-800 text-danger'}`}>{j.status}</span>
                                         <span className="text-fg-5" title="IST">{istDateTime(j.startedAt)}</span>
                                         <span className="text-fg-4 flex-1 truncate">
-                                            {(j.request?.symbols || []).map(shortSym).join('+')} · {j.request?.strategies ?? '?'} strategies · {j.request?.entry_style || 'both'}
-                                            {j.status === 'running' ? ` — ${runSummary(j, sizesForRequest(j.request, templates, budgetForLevel(3)), autoTrack)}` : ''}
+                                            {(j.request?.symbols || []).map(shortSym).join('+')} · {j.request?.strategies ?? '?'} strategies · {j.request?.entry_style || 'both'}{runChoiceText(j.request, autoOptions)}{(j.compute?.mode || j.request?.compute) === 'nitro' ? ' · Nitro' : ''}
+                                            {j.status === 'running' ? ` — ${runSummary(j, sizesForRequest(j.request, templates, budgetForLevel(3), autoOptions?.grids), autoTrack)}` : ''}
                                             {j.status !== 'running' && j.status !== 'done' && cp.stage ? (
                                                 cp.phase === 'partial'
                                                     ? ` — checkpoint mid-stage ${cp.stage}${cp.cursor ? ` (${cp.cursor} done)` : ''}`
                                                     : ` — checkpoint after stage ${cp.stage}`) : ''}
                                             {j.status === 'paused' && (parked
-                                                ? <span className="text-sky-300/80" title={j.governorReason || undefined}> · parked by the resource guard ({guardWords(j.governorReason)}) — restarts by itself when that clears</span>
+                                                ? <span className="text-sky-300/80" title={j.governorReason || undefined}>{waitsForTurn(j.governorReason)
+                                                    ? ' · waits for its turn: another Auto run is using this computer — starts by itself when that ends'
+                                                    : ` · parked by the resource guard (${guardWords(j.governorReason)}) — restarts by itself when that clears`}</span>
                                                 : <span className="text-fg-5"> · {j.pausedManually ? 'paused by you' : 'paused'} (no auto-resume)</span>)}
                                             {j.autoResumeCount > 0 && <span className="text-sky-400/80" title="Times the server restarted this run by itself"> · auto-resumed ×{j.autoResumeCount}</span>}
+                                            {canResume && keptCandles(j) && <span className="text-fg-5" title={`Its next start goes on with the candles it began with (${keptCandles(j).size}); nothing is downloaded.`}> · candles kept since {keptCandles(j).when}</span>}
                                         </span>
                                         {autoJob?.jobId !== j.jobId && ['running', 'done'].includes(j.status) && (
                                             <button onClick={() => attachJob(j)}
@@ -2650,6 +2739,10 @@ export default function MultiLeg() {
                                                 {!cp.stage ? 'Start now ▸' : cp.phase === 'partial' ? `Resume ↻ S${cp.stage}` : `Resume ▸ S${cp.stage + 1}`}
                                             </button>
                                         )}
+                                        {canResume && keptCandles(j) && (
+                                            <button onClick={() => dropCandles(j)} disabled={!!pending[`candles:${j.jobId}`]} title="Download this run's candles again at its next start"
+                                                className="px-2 py-0.5 rounded border border-line bg-slate-800 text-fg-4 hover:text-fg disabled:opacity-40">New candles</button>
+                                        )}
                                         <button onClick={() => deleteJob(j)} disabled={!!pending[`deljob:${j.jobId}`]}
                                             title={j.status === 'running' ? 'Kill this run and delete the record' : 'Delete this record (checkpoint + results)'}
                                             className="px-1.5 py-0.5 rounded border border-line bg-slate-800 text-fg-5 hover:text-danger hover:border-red-800 disabled:opacity-40">
@@ -2667,6 +2760,12 @@ export default function MultiLeg() {
                         const measured = !!R.consistency || !!R.consistencyCheck;
                         const champs = orderRows(R.champions, (i) => verdictFor(R, 'champions', i), measured ? autoView : 'ranked');
                         const board = orderRows(R.leaderboard || [], (i) => verdictFor(R, 'leaderboard', i), measured ? autoView : 'ranked');
+                        // day windows: each one's finalists, the best of each marked (a card keeps its place in R.champions)
+                        const wins = resultWindows(R);
+                        const picked = wins?.some((x) => x.w === autoWindow) ? autoWindow : '';
+                        const inWindow = ({ row }) => !picked || windowOf(row) === picked;
+                        const cards = champs.shown.filter(inWindow), rows = board.shown.filter(inWindow);
+                        const leads = (i) => (wins ? R.champions.findIndex((c) => windowOf(c) === windowOf(R.champions[i])) === i : i === 0);
                         return (
                         <div>
                             <div className="mb-3 space-y-1.5">
@@ -2685,13 +2784,14 @@ export default function MultiLeg() {
                                             </span>))}
                                     </div>
                                 )}
+                                {wins && <WindowFilter windows={wins} value={picked} onChange={setAutoWindow} />}
                                 {R.consistency?.mode === 'require' && <div className="text-2xs text-fg-5">Ranked with the consistency check on: consistent strategies first, then partly tested, then the rest.</div>}
                                 {measured && (
                                     <div className="flex flex-wrap items-center gap-2 text-2xs text-fg-4">
                                         <span>Show</span>
                                         <Segmented value={autoView} onChange={setAutoView} size="sm"
                                             options={[{ v: 'ranked', label: 'As ranked' }, { v: 'consistent', label: 'Consistent first' }, { v: 'only', label: 'Consistent only' }]} />
-                                        {champs.hidden > 0 && <span className="text-fg-5">{champs.shown.length} of {R.champions.length} cards shown; hidden: {champs.hiddenWhy}</span>}
+                                        {champs.hidden > 0 && <span className="text-fg-5">{cards.length} of {R.champions.filter((row) => inWindow({ row })).length} cards shown; hidden: {champs.hiddenWhy}</span>}
                                     </div>
                                 )}
                                 {measured && autoView === 'only' && champs.shown.length === 0 && (
@@ -2699,15 +2799,20 @@ export default function MultiLeg() {
                                 )}
                             </div>
                             <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
-                                {champs.shown.map(({ row: ch, i, v: cv }) => (
-                                    <div key={i} className={`bg-surface rounded-xl border p-4 ${i === 0 ? 'border-amber-500/60' : 'border-line'}`}>
+                                {cards.map(({ row: ch, i, v: cv }) => (
+                                    <div key={i} className={`bg-surface rounded-xl border p-4 ${leads(i) ? 'border-amber-500/60' : 'border-line'}`}>
                                         <div className="flex items-center justify-between mb-1">
-                                            <div className="text-sm font-semibold text-fg">{i === 0 ? '🏆 ' : `#${i + 1} `}{ch.name}</div>
+                                            <div className="text-sm font-semibold text-fg">{leads(i) ? '🏆 ' : `#${i + 1} `}{ch.name}</div>
                                             <span className={`text-3xs px-2 py-0.5 rounded border ${OUTLOOK_COLORS[ch.outlook] || 'border-line text-fg-4'}`}>{ch.outlook}</span>
                                         </div>
                                         <div className="text-xs text-fg-4 mb-2">
                                             {shortSym(ch.symbol)} · {ch.signal_strategy ? `signal: ${ch.signal_strategy}` : 'time-based entries'}
                                         </div>
+                                        {wins && (
+                                            <div className="text-2xs mb-2 text-sky-300" data-testid="champion-window">
+                                                {leads(i) ? 'Best for' : 'For'} {ch.windowLabel || daysWords(windowOf(ch))}{windowOf(ch) === ALL_DAYS ? '' : ': enters only on those days'}
+                                            </div>
+                                        )}
                                         {ch.robustness && (
                                             <div className={`text-2xs mb-2 px-2 py-1 rounded border ${ch.robustness.robust === true ? 'text-success border-emerald-800/50 bg-emerald-950/20' : ch.robustness.robust === false ? 'text-danger border-red-800/50 bg-red-950/20' : 'text-fg-4 border-line bg-slate-800/30'}`}
                                                 title="Automatic out-of-sample check: how the validation-window metric held up vs the train window.">
@@ -2739,11 +2844,12 @@ export default function MultiLeg() {
                                             </div>)}
                                         <ConsistencyBadge v={cv} />
                                         <ChampionEvidence evidence={ch.evidence} preStabilityRank={ch.preStabilityRank} />
+                                        <ChampionDays days={ch.expiryDays} onLoadWithout={() => loadChampion(ch, withoutLosingDays(ch))} />
                                         <div className="grid grid-cols-3 gap-1 text-2xs mb-2">
                                             <Tile label="Val net" help="oos-validation" value={`₹${fmt(ch.val?.netPnl)}`} good={ch.val?.netPnl > 0} bad={ch.val?.netPnl < 0} />
                                             <Tile label="Train net" value={`₹${fmt(ch.train?.netPnl)}`} good={ch.train?.netPnl > 0} bad={ch.train?.netPnl < 0} />
                                             <Tile label="Full net" value={`₹${fmt(ch.full?.netPnl)}`} good={ch.full?.netPnl > 0} bad={ch.full?.netPnl < 0} />
-                                            <Tile label="Val PF" help="oos-validation" value={ch.val?.profitFactor === Infinity ? '∞' : ch.val?.profitFactor ?? '—'} />
+                                            <Tile label="Val PF" help="oos-validation" value={pfText(ch.val)} />
                                             <Tile label="Full win%" value={ch.full?.winRate ?? '—'} />
                                             {ch.full?.roiPerYearPct != null
                                                 ? <Tile label="Return/yr on capital" help="roi-per-year" value={`${ch.full.roiPerYearPct}%`} good={ch.full.roiPerYearPct > 0} bad={ch.full.roiPerYearPct < 0}
@@ -2778,20 +2884,21 @@ export default function MultiLeg() {
                             </div>
                             {R.leaderboard?.length > 0 && (
                                 <Panel className="mt-4" bodyClassName="overflow-x-auto" title="Full leaderboard (stage-3 survivors)" docs="multi-leg#auto-tab">
-                                    {board.hidden > 0 && <div className="text-2xs text-fg-5 mb-1">{board.shown.length} of {R.leaderboard.length} rows shown; hidden: {board.hiddenWhy}</div>}
+                                    {board.hidden > 0 && <div className="text-2xs text-fg-5 mb-1">{rows.length} of {R.leaderboard.filter((row) => inWindow({ row })).length} rows shown; hidden: {board.hiddenWhy}</div>}
                                     <table className="w-full text-2xs text-fg-3">
-                                        <thead><tr className="text-fg-5 text-left"><th>#</th><th>Structure</th><th>Symbol</th><th>Signal</th><th className="text-right">Val net ₹</th><th className="text-right">Val PF</th><th className="text-right">Val win%</th><th className="text-right">Train net ₹</th><th className="text-right">OOS</th>
+                                        <thead><tr className="text-fg-5 text-left"><th>#</th><th>Structure</th><th>Symbol</th>{wins && <th>Days to expiry</th>}<th>Signal</th><th className="text-right">Val net ₹</th><th className="text-right">Val PF</th><th className="text-right">Val win%</th><th className="text-right">Train net ₹</th><th className="text-right">OOS</th>
                                             <th className="text-right" title="Consistent across markets and months: ✓ consistent · ◐ partly tested · ✗ not consistent · — not measured">Cons.</th>
                                             <th className="text-right" title="Net over the range by the market each trade was entered in">↑ rising</th><th className="text-right">↓ falling</th><th className="text-right">→ sideways</th></tr></thead>
                                         <tbody>
-                                            {board.shown.map(({ row: r, i, v: rv }) => (
+                                            {rows.map(({ row: r, i, v: rv }) => (
                                                 <tr key={i} className="border-t border-line-0">
                                                     <td className="text-fg-5">{i + 1}</td>
                                                     <td>{r.name || r.template}</td>
                                                     <td>{shortSym(r.symbol)}</td>
+                                                    {wins && <td>{r.windowLabel || daysWords(windowOf(r))}</td>}
                                                     <td className="text-fg-4">{r.signal_strategy || 'time'}</td>
                                                     <td className={`text-right font-semibold ${(r.val?.netPnl ?? 0) > 0 ? 'text-success' : 'text-danger'}`}>₹{fmt(r.val?.netPnl)}</td>
-                                                    <td className="text-right">{r.val?.profitFactor === Infinity ? '∞' : r.val?.profitFactor ?? '—'}</td>
+                                                    <td className="text-right">{pfText(r.val)}</td>
                                                     <td className="text-right">{r.val?.winRate ?? '—'}</td>
                                                     <td className="text-right text-fg-4">₹{fmt(r.train?.netPnl)}</td>
                                                     <td className="text-right" title={r.robustness?.note || ''}>{r.robustness?.robust === true ? <span className="text-success">✓</span> : r.robustness?.robust === false ? <span className="text-danger">⚠</span> : <span className="text-fg-5">—</span>}</td>
@@ -2992,6 +3099,7 @@ export default function MultiLeg() {
                                         {depScores.error
                                             ? <span className="text-warning" data-testid="deploy-scores-error">Consistency could not be read: {depScores.error}. Consistency filters and sorts treat every card as unmeasured.</span>
                                             : !depScores.rows && <span className="text-fg-5">reading consistency…</span>}
+                                        {legStopLinks.error && <span className="text-warning" data-testid="deploy-leg-stop-error">The links to the leg-stop buys could not be read: {legStopLinks.error}</span>}
                                     </div>
                                 );
                             })()}
@@ -3011,7 +3119,8 @@ export default function MultiLeg() {
                                         const st = d.position?.state || 'IDLE';
                                         const open = ['OPEN', 'ENTERING', 'EXITING'].includes(st);
                                         const pos = d.position || {};
-                                        const P = d.params || {};
+                                        // an open structure is managed to TODAY's settings: its day to expiry may have its own (the server's holdingDay)
+                                        const P = { ...(d.params || {}), ...(open ? d.holdingDay?.set : null) };
                                         // expiry + DTE from the structure's legs
                                         const expiry = pos.legs?.map(l => l.expiry).filter(Boolean).sort()[0] || null;
                                         const dte = expiry ? Math.round((new Date(expiry + 'T15:30:00+05:30') - Date.now()) / 86400e3) : null;
@@ -3239,6 +3348,7 @@ export default function MultiLeg() {
                                                             </Link>
                                                         );
                                                     })()}
+                                                    <LegStopLinksChip list={legStopLinks.bySource?.get(String(d._id))} name={d.name} />
                                                     {feed && d.entry_mode === 'signal' && !open && (
                                                         <span className={`ml-1 ${feed.ok ? 'text-success' : 'text-warning'}`} title={`Feed: ${feed.note}${feed.bars != null ? ` · ${feed.bars} bars` : ''} · last check ${istTimeSec(feed.at)} IST`}>
                                                             ● {feed.ok ? 'feed ok' : feed.note}
@@ -3453,7 +3563,7 @@ export default function MultiLeg() {
                                                             <div className="text-fg-5" data-testid="funds-check-line" title="What the LIVE funds check saw before the first order: Fyers' margin calculator, its funds, the spare kept (margin kept spare %) and the room it used — the smaller of the two">{fundsCheckText(pos.fundsCheck)}</div>
                                                         )}
                                                         {expiry && <div>expiry {expiry}{dte != null ? ` · ${dte} DTE` : ''} · {pos.lots || d.lots} lot(s){pos.vegaEst != null ? ` · vega@in ₹${fmt(pos.vegaEst, 0)} (all legs, frozen)` : ''}</div>}
-                                                        {exitBits.length > 0 && <div className="text-fg-5">manages to: {exitBits.join(' · ')}</div>}
+                                                        {exitBits.length > 0 && <div className="text-fg-5">manages to{d.holdingDay ? ` (its settings for ${d.holdingDay.label})` : ''}: {exitBits.join(' · ')}</div>}
                                                     </div>
                                                 )}
                                                 {st === 'OPEN' && d.position?.legs?.length > 0 && (
@@ -3464,7 +3574,7 @@ export default function MultiLeg() {
                                                 {/* IDLE deployments: show what it's waiting for + config summary */}
                                                 {!open && d.status === 'ACTIVE' && (
                                                     <div className="text-3xs font-mono text-fg-5 mb-2 border-t border-line-0 pt-1.5">
-                                                        flat — waiting for {d.entry_mode === 'signal' ? `a ${d.signal_strategy} signal` : `the ${P.entry_time || '09:20'} entry`}{nearExpiryText(P) ? <span data-testid="card-near-expiry"> ({nearExpiryText(P)})</span> : null}
+                                                        flat — waiting for {d.entry_mode === 'signal' ? `a ${d.signal_strategy} signal` : `the ${P.entry_time || '09:20'} entry`}{nearExpiryText(P) ? <span data-testid="card-near-expiry"> ({nearExpiryText(P)})</span> : null}{planWords(P.dte_plan) ? <span data-testid="card-day-plan"> · by day: {planWords(P.dte_plan)}</span> : null}
                                                         {/* `entered` is the one-per-day SLOT; a stand-down (DTE guard, uncapped
                                                             tail, funds) uses it WITHOUT a trade — say which */}
                                                         {/* `entered` is the one-per-day SLOT: say what used it — a failed entry
@@ -3485,6 +3595,7 @@ export default function MultiLeg() {
                                                             <div>Created <span className="text-fg-3">{istDateTime(d.createdAt)}</span></div>
                                                             <div>Mode <span className={d.trade_mode === 'LIVE' ? 'text-danger' : 'text-sky-300'}>{d.trade_mode}</span> · {d.status}</div>
                                                             <div>Entry <span className="text-fg-3">{d.entry_mode === 'signal' ? `${d.signal_strategy}${P.use_signal_exit ? ' +exit' : ''}` : `time ${P.entry_time || '09:20'}`}{nearExpiryText(P) ? ` · ${nearExpiryText(P)}` : ''}</span></div>
+                                                            {planWords(P.dte_plan) && <div className="col-span-2">By day to expiry <span className="text-fg-3">{planWords(P.dte_plan)}</span></div>}
                                                             {open && <><div>Entered <span className="text-fg-3">{istDateTime(pos.entryAt)}</span> · held {fmtDur(pos.entryAt)}{heldSessions != null ? ` (${heldSessions} sess)` : ''}</div>
                                                             <div>Entry spot <span className="text-fg-3">{fmt(pos.entrySpot)}</span>{pos.entryDir ? ` · dir ${pos.entryDir}` : ''}</div></>}
                                                         </div>

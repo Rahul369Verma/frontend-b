@@ -9,6 +9,8 @@ import { inr, pnlTone, istDateTime } from '../viz/tokens';
 import { useChartTheme } from '../../theme/chartTheme.js';
 import useRemWidth from '../../hooks/useRemWidth.js';
 import CollapsibleCard from '../CollapsibleCard';
+import WholeNumberInput from '../WholeNumberInput.jsx';
+import { pfText } from '../multileg/builderFormat.js';
 import CombinerReport from './CombinerReport.jsx';
 import MemberBuilder from './MemberBuilder.jsx';
 import { getDeployments } from './combinerApi.js';
@@ -41,6 +43,8 @@ export default function PortfolioRunPanel({ baseParams, strategyOptions = [], pr
     const [deployments, setDeployments] = useState(null);
     const [capsOn, setCapsOn] = useState(true);
     const [caps, setCaps] = useState({ max_daily_loss: 2000, max_trades_per_day: 0 });
+    const [capsErr, setCapsErr] = useState(null);     // the account's own caps could not be read: said beside the boxes
+    const [depErr, setDepErr] = useState(null);
     const [windowMin, setWindowMin] = useState(15);
     const [running, setRunning] = useState(false);
     const [error, setError] = useState(null);
@@ -51,7 +55,7 @@ export default function PortfolioRunPanel({ baseParams, strategyOptions = [], pr
         axios.get(`${API_URL}/settings`).then(r => {
             const s = r.data || {};
             setCaps({ max_daily_loss: Number(s.max_daily_loss) || 2000, max_trades_per_day: Number(s.max_trades_per_day) || 0 });
-        }).catch(() => { /* defaults stay */ });
+        }).catch((e) => setCapsErr(e.response?.data?.error || e.message));
     }, []);
 
     const update = (key, patch) => setRows(rs => rs.map(r => (r.key === key ? { ...r, ...patch } : r)));
@@ -119,7 +123,7 @@ export default function PortfolioRunPanel({ baseParams, strategyOptions = [], pr
         { key: 'trades', header: 'Trades', align: 'right', render: d => d.metrics?.totalTrades ?? '—' },
         { key: 'net', header: 'Net', align: 'right', render: d => <span className={pnlTone(d.metrics?.totalPnL)}>{inr(d.metrics?.totalPnL, { sign: true })}</span> },
         { key: 'win', header: 'Win %', align: 'right', render: d => (d.metrics?.winRate != null ? `${Number(d.metrics.winRate).toFixed(1)}%` : '—') },
-        { key: 'pf', header: 'PF', align: 'right', render: d => (Number.isFinite(Number(d.metrics?.profitFactor)) ? Number(d.metrics.profitFactor).toFixed(2) : '—') },
+        { key: 'pf', header: 'PF', align: 'right', render: d => pfText(d.metrics) },
         { key: 'cons', header: 'Consistency', align: 'right', render: d => <span title={consistencyVerdict(d.metrics?.consistency?.score)}>{consistencyText(d.metrics?.consistency?.score)}</span> },
         ...(wide ? [
             { key: 'dd', header: 'Max DD', align: 'right', render: d => (d.metrics?.maxDrawdown != null ? `${Number(d.metrics.maxDrawdown).toFixed(1)}%` : '—') },
@@ -181,11 +185,12 @@ export default function PortfolioRunPanel({ baseParams, strategyOptions = [], pr
                         <button type="button" onClick={() => setRows(rs => [...rs, newRow(strategyOptions[0]?.id || 'smc_ob')])}
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-line text-xs text-fg-3 hover:bg-card-2"><Plus className="w-3.5 h-3.5" aria-hidden="true" /> Add a strategy</button>
                         <select aria-label="Add a deployment" className="bg-slate-900 border border-line rounded p-1.5 text-xs text-fg" value=""
-                            onFocus={() => { if (!deployments) getDeployments().then(setDeployments).catch(() => setDeployments([])); }}
+                            onFocus={() => { if (!deployments) getDeployments().then((d) => { setDeployments(d); setDepErr(null); }).catch((e) => setDepErr(e.response?.data?.error || e.message)); }}
                             onChange={e => addDeployment(e.target.value)}>
-                            <option value="">{deployments ? 'Add one of your deployments…' : 'Add one of your deployments (loading)…'}</option>
+                            <option value="">Add one of your deployments…</option>
                             {(deployments || []).map(d => <option key={d._id} value={d._id}>{d.name} · {d.strategyName} · {d.symbol}</option>)}
                         </select>
+                        {depErr && <span className="text-3xs text-danger" role="alert">Your deployments could not be read: {depErr}. Open the list to try again.</span>}
                     </div>
                 </div>
                 <div className="mt-4 flex flex-wrap items-end gap-4 text-xs">
@@ -196,13 +201,14 @@ export default function PortfolioRunPanel({ baseParams, strategyOptions = [], pr
                     {capsOn && (
                         <>
                             <label className="flex flex-col gap-0.5"><span className="text-3xs text-fg-5">Max daily loss (₹)</span>
-                                <input type="number" min="0" className="w-[7rem] bg-slate-900 border border-line rounded p-1.5 text-fg" value={caps.max_daily_loss} onChange={e => setCaps(c => ({ ...c, max_daily_loss: Number(e.target.value) || 0 }))} /></label>
+                                <WholeNumberInput min={1} className="w-[7rem] bg-slate-900 border border-line rounded p-1.5 text-fg" value={caps.max_daily_loss} onChange={n => setCaps(c => ({ ...c, max_daily_loss: n }))} /></label>
                             <label className="flex flex-col gap-0.5"><span className="text-3xs text-fg-5">Max entries per day (0 = none)</span>
-                                <input type="number" min="0" className="w-[7rem] bg-slate-900 border border-line rounded p-1.5 text-fg" value={caps.max_trades_per_day} onChange={e => setCaps(c => ({ ...c, max_trades_per_day: Number(e.target.value) || 0 }))} /></label>
+                                <WholeNumberInput min={0} className="w-[7rem] bg-slate-900 border border-line rounded p-1.5 text-fg" value={caps.max_trades_per_day} onChange={n => setCaps(c => ({ ...c, max_trades_per_day: n }))} /></label>
+                            {capsErr && <span className="text-3xs text-warning max-w-[14rem]" role="alert">Your account's own caps could not be read ({capsErr}). Check these before you run.</span>}
                         </>
                     )}
                     <label className="flex flex-col gap-0.5"><span className="text-3xs text-fg-5">Overlap window (minutes)</span>
-                        <input type="number" min="0" className="w-[6rem] bg-slate-900 border border-line rounded p-1.5 text-fg" value={windowMin} onChange={e => setWindowMin(Number(e.target.value) || 0)} /></label>
+                        <WholeNumberInput min={0} className="w-[6rem] bg-slate-900 border border-line rounded p-1.5 text-fg" value={windowMin} onChange={setWindowMin} /></label>
                     <button type="button" disabled={running || rows.length < 1} onClick={run}
                         className="ml-auto inline-flex items-center gap-2 bg-primary hover:bg-blue-600 text-on-primary font-bold py-2 px-4 rounded-lg disabled:opacity-60">
                         <Play className="w-4 h-4" aria-hidden="true" /> {running ? 'Running…' : `Run ${rows.length} together`}
@@ -220,7 +226,7 @@ export default function PortfolioRunPanel({ baseParams, strategyOptions = [], pr
                 <div className="space-y-6">
                     <StatRow cols={4}>
                         <StatTile label="All together — net" value={inr(pm.totalPnL, { sign: true })} tone={pm.totalPnL > 0 ? 'positive' : pm.totalPnL < 0 ? 'negative' : 'neutral'} hint={`${pm.totalTrades} trades · win ${pm.winRate ?? '—'}%`} />
-                        <StatTile label="Profit factor" value={pm.profitFactor ?? '—'} hint={`return ${pm.roiPct ?? '—'}% of ${inr(result.capital, { compact: true })}`} />
+                        <StatTile label="Profit factor" value={pfText(pm)} hint={`return ${pm.roiPct ?? '—'}% of ${inr(result.capital, { compact: true })}`} />
                         {cm ? <StatTile label="With account caps — net" value={inr(cm.totalPnL, { sign: true })} tone={cm.totalPnL > 0 ? 'positive' : cm.totalPnL < 0 ? 'negative' : 'neutral'} hint={`${cm.totalTrades} trades · ${result.withSharedCaps.dropped.length} entries refused`} />
                             : <StatTile label="Account caps" value="off" hint="each strategy ran unconstrained" />}
                         <StatTile label="Data loads" value={result.dataLoads ? `${result.dataLoads.distinct} for ${result.dataLoads.requests} requests` : '—'} hint="one load per series, shared" />

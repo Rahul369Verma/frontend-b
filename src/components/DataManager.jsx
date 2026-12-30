@@ -10,7 +10,9 @@ import QuoteTapePanel from './QuoteTapePanel.jsx';
 import DataHealthPanel from './DataHealthPanel.jsx';
 import DataInventoryPanel from './data/DataInventoryPanel.jsx';
 import MarketDataHomePanel from './data/MarketDataHomePanel.jsx';
+import ExpiryCoveragePanel from './data/ExpiryCoveragePanel.jsx';
 import { keepText } from './data/downloadControls.js';
+import { istDayLabel } from './viz/tokens.js';
 
 /**
  * Archive repair: fill the recorder's missing minutes from the broker's 1-minute candles
@@ -90,8 +92,9 @@ const MultiSelect = ({ options, selectedValues, onChange, placeholder = "Select.
         onChange(newSelected);
     };
 
+    const allVisible = filteredOptions.length > 0 && filteredOptions.every(o => selectedValues.includes(o.value));
     const handleSelectAll = () => {
-        if (selectedValues.length === filteredOptions.length) {
+        if (allVisible) {
             // Deselect all visible
             const visibleValues = filteredOptions.map(o => o.value);
             onChange(selectedValues.filter(v => !visibleValues.includes(v)));
@@ -144,27 +147,30 @@ const MultiSelect = ({ options, selectedValues, onChange, placeholder = "Select.
                         </div>
                         <div className="flex justify-between mt-2 text-xs">
                             <button onClick={handleSelectAll} className="text-blue-400 hover:text-blue-300">
-                                {selectedValues.length === filteredOptions.length && filteredOptions.length > 0 ? "Deselect All" : "Select All"}
+                                {allVisible ? "Deselect All" : "Select All"}
                             </button>
                             <button onClick={handleClear} className="text-danger hover:text-danger">Clear</button>
                         </div>
                     </div>
                     
-                    <div className="overflow-y-auto flex-1 p-1">
+                    <div className="overflow-y-auto flex-1 p-1" role="listbox" aria-multiselectable="true" aria-label={label}>
                         {filteredOptions.length === 0 ? (
                             <div className="p-2 text-center text-fg-5 text-xs">No matches</div>
                         ) : (
                             filteredOptions.map(opt => (
-                                <div 
-                                    key={opt.value} 
+                                <button
+                                    key={opt.value}
+                                    type="button"
+                                    role="option"
+                                    aria-selected={selectedValues.includes(opt.value)}
                                     onClick={() => toggleOption(opt.value)}
-                                    className="flex items-center gap-2 p-2 hover:bg-gray-700 rounded cursor-pointer text-sm"
+                                    className="w-full text-left flex items-center gap-2 p-2 hover:bg-gray-700 rounded cursor-pointer text-sm"
                                 >
                                     <div className={`w-4 h-4 rounded border flex items-center justify-center ${selectedValues.includes(opt.value) ? 'bg-blue-600 border-blue-600' : 'border-line-3'}`}>
                                         {selectedValues.includes(opt.value) && <FaCheck className="text-3xs text-fg" />}
                                     </div>
                                     <span className="truncate">{opt.label}</span>
-                                </div>
+                                </button>
                             ))
                         )}
                     </div>
@@ -174,19 +180,58 @@ const MultiSelect = ({ options, selectedValues, onChange, placeholder = "Select.
     );
 };
 
+/** What one download came to: null when it worked, else why not. A batch of timeframes answers "success" even when some of them failed. */
+function downloadProblem(data) {
+    if (!data || data.error) return (data && data.error) || 'no answer';
+    if (Array.isArray(data.results)) {
+        const bad = data.results.filter(r => r.status !== 'success');
+        return bad.length ? bad.map(r => `${r.resolution}: ${r.error || (r.status === 'no_data' ? 'no data' : r.status)}`).join(', ') : null;
+    }
+    return data.status === 'success' ? null : data.status === 'no_data' ? 'the broker gave no data' : data.message || data.status || 'no answer';
+}
+
+/** One download per symbol, one after the other (the broker's request limit). Every failure is named with its reason and stays on the page. */
+async function downloadEach(symbols, path, bodyOf, say) {
+    const failed = [], answers = [];
+    for (let i = 0; i < symbols.length; i++) {
+        say(`Archiving ${i + 1}/${symbols.length}: ${symbols[i]}...`);
+        try {
+            const res = await fetch(`${API_URL}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(bodyOf(symbols[i])) });
+            const data = await res.json(), why = downloadProblem(data);
+            if (why) failed.push(`${symbols[i]} (${why})`); else answers.push(data);
+        } catch (e) { failed.push(`${symbols[i]} (${e.message})`); }
+    }
+    return { answers, failed, words: failed.length ? `Error: ${failed.length} of ${symbols.length} failed: ${failed.join(' · ')}` : null };
+}
+/** Today where the exchange is. */
+const istDate = (msAgo = 0) => new Date(Date.now() - msAgo).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+
+/** A line that goes away by itself after `ms` (stays when none is given). A newer line is never taken away by an older one's clock. */
+function useNote() {
+    const [text, setText] = useState(null);
+    const timer = useRef(null);
+    useEffect(() => () => clearTimeout(timer.current), []);
+    const say = useCallback((words, ms) => {
+        clearTimeout(timer.current); setText(words);
+        if (ms) timer.current = setTimeout(() => setText(null), ms);
+    }, []);
+    return [text, say];
+}
+
 const DataManager = () => {
     const [instruments, setInstruments] = useState({});
     const [archives, setArchives] = useState({});
+    const [archivesError, setArchivesError] = useState(null);
     const [loading, setLoading] = useState(false);
-    const [archiveStatus, setArchiveStatus] = useState(null);
+    const [archiveStatus, setArchiveStatus] = useNote();
 
     // Form - Futures
     const [selectedSymbols, setSelectedSymbols] = useState(['NSE:NIFTYBANK-INDEX']);
     const [resolution, setResolution] = useState('5');
 
     // Dates for SPOT
-    const todayStr = new Date().toISOString().split('T')[0];
-    const pastStr = new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+    const todayStr = istDate();
+    const pastStr = istDate(5 * 24 * 60 * 60 * 1000);
 
     // Form - SPOT
     const [spotSymbols, setSpotSymbols] = useState(['NSE:NIFTYBANK-INDEX']);
@@ -194,17 +239,18 @@ const DataManager = () => {
     const [spotFromDate, setSpotFromDate] = useState(pastStr);
     const [spotToDate, setSpotToDate] = useState(todayStr);
     const [spotLoading, setSpotLoading] = useState(false);
-    const [spotStatus, setSpotStatus] = useState(null);
+    const [spotStatus, setSpotStatus] = useNote();
 
     // Form - Options
     // Live option-chain archive (continuous prod recorder)
     const [optArchive, setOptArchive] = useState(null);
+    const [optArchError, setOptArchError] = useState(null);
     const [optArchBusy, setOptArchBusy] = useState(false);
-    const [optArchMsg, setOptArchMsg] = useState(null);
+    const [optArchMsg, setOptArchMsg] = useNote();
 
     const [optRange, setOptRange] = useState(10);
     const [optLoading, setOptLoading] = useState(false);
-    const [optStatus, setOptStatus] = useState(null);
+    const [optStatus, setOptStatus] = useNote();
     const [expiryDates, setExpiryDates] = useState([]);
     const [selectedExpiry, setSelectedExpiry] = useState('');
 
@@ -225,6 +271,7 @@ const DataManager = () => {
 
         const symbol = selectedSymbols[0];
         let cancelled = false;
+        setExpiryDates([]); setSelectedExpiry('');   // the last symbol's expiries are not this one's
 
         const loadExpiries = async () => {
             const expiries = await fetchExpiriesForSymbol(symbol, 4, 1);
@@ -248,9 +295,10 @@ const DataManager = () => {
         try {
             const res = await fetch(`${API_URL}/data/archives`);
             const data = await res.json();
-            setArchives(data);
+            if (!res.ok || data.error) throw new Error(data.error || `HTTP ${res.status}`);
+            setArchives(data); setArchivesError(null);
         } catch (e) {
-            console.error("Failed to fetch archives", e);
+            setArchivesError(e.message);
         }
     };
 
@@ -258,8 +306,10 @@ const DataManager = () => {
     const fetchOptArchive = async () => {
         try {
             const res = await fetch(`${API_URL}/data/option-archive/status`);
-            setOptArchive(await res.json());
-        } catch { /* panel shows its own loading state */ }
+            const data = await res.json();
+            if (!res.ok || data.error) throw new Error(data.error || `HTTP ${res.status}`);
+            setOptArchive(data); setOptArchError(null);
+        } catch (e) { setOptArchError(e.message); }
     };
     useEffect(() => {
         fetchOptArchive();
@@ -268,6 +318,7 @@ const DataManager = () => {
     }, []);
 
     const archiveControl = async (action) => {
+        const say = (words) => setOptArchMsg(words, 8000);
         setOptArchBusy(true); setOptArchMsg(null);
         try {
             const res = await fetch(`${API_URL}/data/option-archive/control`, {
@@ -275,161 +326,74 @@ const DataManager = () => {
                 body: JSON.stringify({ action }),
             });
             const data = await res.json();
-            if (data.error) setOptArchMsg(`❌ ${data.error}`);
+            if (data.error) say(`❌ ${data.error}`);
             else if (action === 'snapshot') {
                 const r = data.result || {};
-                setOptArchMsg(r.skipped ? `⏭️ skipped — ${r.skipped}` : `✅ captured ${r.wrote ?? 0} index snapshot(s) in ${r.ms ?? '?'}ms`);
-            } else setOptArchMsg(`✅ ${action}ed`);
+                say(r.skipped ? `⏭️ skipped — ${r.skipped}` : `✅ captured ${r.wrote ?? 0} index snapshot(s) in ${r.ms ?? '?'}ms`);
+            } else say(action === 'stop' ? '✅ stopped' : '✅ started');
             if (data.status) setOptArchive(prev => ({ ...(prev || {}), ...data.status }));
             fetchOptArchive();
-        } catch (e) { setOptArchMsg(`❌ ${e.message}`); }
-        finally { setOptArchBusy(false); setTimeout(() => setOptArchMsg(null), 8000); }
+        } catch (e) { say(`❌ ${e.message}`); }
+        finally { setOptArchBusy(false); }
     };
 
     // --- Handlers ---
 
     const handleArchive = async () => {
         if (selectedSymbols.length === 0) {
-            setArchiveStatus("Error: No symbols selected.");
-            setTimeout(() => setArchiveStatus(null), 3000);
+            setArchiveStatus("Error: No symbols selected.", 3000);
             return;
         }
 
         setLoading(true);
-        let successes = 0;
-        let errors = 0;
-
-        for (let i = 0; i < selectedSymbols.length; i++) {
-            const sym = selectedSymbols[i];
-            setArchiveStatus(`Archiving ${i + 1}/${selectedSymbols.length}: ${sym}...`);
-            
-            try {
-                const res = await fetch(`${API_URL}/data/archive`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ symbol: sym, resolution: resolution })
-                });
-                const data = await res.json();
-                if (data.status === 'success' || data.batch) successes++;
-                else errors++;
-            } catch (e) {
-                console.error(e);
-                errors++;
-            }
-        }
-
+        const { failed, words } = await downloadEach(selectedSymbols, '/data/archive', (symbol) => ({ symbol, resolution }), setArchiveStatus);
         setLoading(false);
-        setArchiveStatus(`Batch Complete! Success: ${successes}, Failed: ${errors}`);
-        setTimeout(() => setArchiveStatus(null), 5000);
+        setArchiveStatus(words || `Batch Complete! Success: ${selectedSymbols.length}`, failed.length ? 0 : 5000);
         fetchArchives();
     };
 
     const handleSpotArchive = async () => {
         if (spotSymbols.length === 0) {
-            setSpotStatus("Error: No symbols selected.");
-            setTimeout(() => setSpotStatus(null), 3000);
+            setSpotStatus("Error: No symbols selected.", 3000);
             return;
         }
 
         // Validation
         const start = new Date(spotFromDate);
         const end = new Date(spotToDate);
-        const now = new Date();
-        const todayStr = now.toISOString().split('T')[0];
-
         if (start > end) {
-            setSpotStatus('Error: From Date cannot be after To Date');
-            setTimeout(() => setSpotStatus(null), 3000);
+            setSpotStatus('Error: From Date cannot be after To Date', 3000);
             return;
         }
         if (spotFromDate > todayStr) {
-             setSpotStatus('Error: From Date cannot be in the future');
-             setTimeout(() => setSpotStatus(null), 3000);
+             setSpotStatus('Error: From Date cannot be in the future', 3000);
              return;
         }
 
         setSpotLoading(true);
-        let successes = 0;
-        let errors = 0;
-
-        for (let i = 0; i < spotSymbols.length; i++) {
-            const sym = spotSymbols[i];
-            setSpotStatus(`Archiving ${i + 1}/${spotSymbols.length}: ${sym} (${spotFromDate} to ${spotToDate})...`);
-            
-            try {
-                const res = await fetch(`${API_URL}/data/archive/spot`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        symbol: sym,
-                        resolution: spotResolution,
-                        fromDate: spotFromDate,
-                        toDate: spotToDate
-                    })
-                });
-                const data = await res.json();
-                if (data.status === 'success' || data.batch) successes++;
-                else errors++;
-            } catch (e) {
-                console.error(e);
-                errors++;
-            }
-        }
-
+        const { failed, words } = await downloadEach(spotSymbols, '/data/archive/spot', (symbol) => ({ symbol, resolution: spotResolution, fromDate: spotFromDate, toDate: spotToDate }), setSpotStatus);
         setSpotLoading(false);
-        setSpotStatus(`Batch Complete! Success: ${successes}, Failed: ${errors}`);
-        setTimeout(() => setSpotStatus(null), 5000);
+        setSpotStatus(words || `Batch Complete! Success: ${spotSymbols.length}`, failed.length ? 0 : 5000);
         fetchArchives(); // Refresh list
     };
 
     const handleOptionsArchive = async () => {
         if (selectedSymbols.length === 0) {
-            setOptStatus("Error: No symbols selected.");
-            setTimeout(() => setOptStatus(null), 3000);
+            setOptStatus("Error: No symbols selected.", 3000);
             return;
         }
 
         setOptLoading(true);
-        let totalFiles = 0;
-        let errors = 0;
-
-        for (let i = 0; i < selectedSymbols.length; i++) {
-            const sym = selectedSymbols[i];
-            setOptStatus(`Archiving ${i + 1}/${selectedSymbols.length}: ${sym}...`);
-
-            // If multiple symbols, force usage of default/current expiry
-            const shouldUseDefaultExpiry = selectedSymbols.length > 1;
-            const expiryToSend = shouldUseDefaultExpiry ? null : selectedExpiry;
-
-            try {
-                const res = await fetch(`${API_URL}/data/archive/options`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        symbol: sym,
-                        range: parseInt(optRange),
-                        expiryStr: expiryToSend
-                    })
-                });
-                const data = await res.json();
-                
-                if (data.status === 'success') {
-                    totalFiles += (data.stats?.fetched || 0);
-                } else {
-                    errors++;
-                }
-            } catch (e) {
-                console.error(e);
-                errors++;
-            }
-        }
-
+        // If multiple symbols, force usage of default/current expiry
+        const { answers, words } = await downloadEach(selectedSymbols, '/data/archive/options', (symbol) => ({
+            symbol, range: parseInt(optRange), expiryStr: selectedSymbols.length > 1 ? null : selectedExpiry,
+        }), setOptStatus);
+        const sum = (k) => answers.reduce((n, d) => n + (d.stats?.[k] || 0), 0), files = sum('fetched'), lost = sum('failed'), empty = sum('skipped');
+        // a commodity is picked by its future's expiry; its options end some days before: say whose files these are
+        const expiries = [...new Set(answers.map((d) => d.contract?.expiry).filter(Boolean))].map((d) => istDayLabel(d)).join(', ');
+        const saved = `${files} files${expiries ? ` (expiry ${expiries})` : ''}`, rest = `${empty ? ` ${empty} contracts have no candles at the broker.` : ''}${lost ? ` ${lost} contracts could not be read.` : ''}`;
         setOptLoading(false);
-        setOptStatus(selectedSymbols.length > 1 
-            ? `Batch Complete! Fetched ~${totalFiles} files. Failed: ${errors}`
-            : `Success! Archived ${totalFiles} files.`
-        );
-        setTimeout(() => setOptStatus(null), 5000);
+        setOptStatus(words ? `${words}${files ? ` · Archived ${saved}.${rest}` : ''}` : `${rest || !files ? 'Done.' : 'Success!'} Archived ${saved}.${rest}`, words || rest ? 0 : 5000);
         // fetchArchives(); // Skipped as it might check too many files
     };
 
@@ -487,7 +451,8 @@ const DataManager = () => {
                 This is the dataset that makes backtesting on <em>actual</em> option prices (with skew) possible; spot-based Black-Scholes can't model it.
             </p>
 
-            {!oa ? <div className="text-sm text-fg-5">Loading archive status…</div> : (<>
+            {optArchError && <div className="text-xs mb-3 text-danger" role="alert">The archive&apos;s status could not be read: {optArchError}{oa ? ' (below: the last one read)' : ''}</div>}
+            {!oa ? (!optArchError && <div className="text-sm text-fg-5">Loading archive status…</div>) : (<>
                 {!oa.active && (
                     <div className="text-xs mb-4 p-2 rounded border border-yellow-800/60 bg-yellow-900/15 text-warning">
                         ⚠ Not recording — {oa.reason}. Environment: <strong>{oa.environment}</strong>.
@@ -554,7 +519,7 @@ const DataManager = () => {
                                     <td className="text-right">{fmtNum(c.tradingDays)}</td>
                                     <td className="text-right">{c.avgStrikes ?? '—'}</td>
                                     <td className="text-right">{c.lastSpot ?? '—'}</td>
-                                    <td className="text-right text-fg-5">{c.firstAt ? new Date(c.firstAt).toLocaleDateString('en-IN') : '—'}</td>
+                                    <td className="text-right text-fg-5">{c.firstAt ? new Date(c.firstAt).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }) : '—'}</td>
                                     <td className="text-right text-fg-4">{ago(c.lastAt)}</td>
                                 </tr>
                             ))}
@@ -575,6 +540,7 @@ const DataManager = () => {
             </h1>
 
             <DataInventoryPanel />
+            <ExpiryCoveragePanel />
             <MarketDataHomePanel />
             <DataHealthPanel />
             {OptionArchivePanel}
@@ -727,7 +693,7 @@ const DataManager = () => {
                             <DocLink to="data-manager#options" />
                         </h2>
                          <p className="text-sm text-fg-4 mb-4">
-                             Fetches 1-minute history for <b>Current Month</b> Options (CE/PE) around the ATM.
+                             Fetches the 1-minute history of the <b>chosen expiry</b>&apos;s options (CE and PE) around today&apos;s price.
                             <br/><span className="text-xs text-warning">⚠️ Rate Limited: Takes ~30s for 20 strikes.</span>
                         </p>
 
@@ -743,13 +709,13 @@ const DataManager = () => {
                              </div>
 
                              <div>
-                                <label className="block text-sm text-fg-4 mb-1">Expiry Date</label>
+                                <label htmlFor="datamanager-expiry" className="block text-sm text-fg-4 mb-1">Expiry Date</label>
                                 {selectedSymbols.length > 1 ? (
                                     <div className="w-full bg-gray-900 border border-line p-2 rounded text-fg-5 italic text-sm">
                                         Auto-Select (Current Month) for Batch
                                     </div>
                                 ) : (
-                                    <select 
+                                    <select id="datamanager-expiry"
                                         value={selectedExpiry}
                                         onChange={(e) => setSelectedExpiry(e.target.value)}
                                         className="w-full bg-gray-900 border border-line p-2 rounded text-fg"
@@ -801,7 +767,8 @@ const DataManager = () => {
                         <DocLink to="data-manager#archives" />
                     </h2>
                     
-                    {Object.keys(archives).length === 0 ? (
+                    {archivesError && <div className="text-xs mb-3 text-danger" role="alert">The archives could not be read: {archivesError}</div>}
+                    {Object.keys(archives).length === 0 ? !archivesError && (
                         <div className="text-center text-fg-5 py-10 italic">
                             No archives found.
                         </div>

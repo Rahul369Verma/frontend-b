@@ -157,3 +157,26 @@ describe('Fyers accounts for downloads: the daily pause', () => {
         expect(screen.queryByTestId('quiet-control')).toBeNull();
     });
 });
+
+describe('Fyers accounts for downloads: an error is not a refusal (25-Dec-2026)', () => {
+    beforeEach(() => { vi.clearAllMocks(); });
+    const raw = '{"code":-99,"message":"Something went wrong. Please contact support","s":"error"}';
+    it('Fyers\' own server failure: in words, with its time, that it does not hold the account back, and today\'s count', async () => {
+        axios.get.mockResolvedValue({ data: { rules: [], rows: [row({ lastError: raw,
+            lastErrorInfo: { kind: 'server', code: -99, message: 'Something went wrong. Please contact support', plain: "Fyers' own server failed on that request", holdsAccount: false, at: '2026-12-25T16:29:30Z' },
+            today: { requests: 394, strikes: 0, retired: null, backAt: null, refusals: [], errors: [{ kind: 'server', code: -99, message: 'Something went wrong. Please contact support', plain: "Fyers' own server failed on that request", n: 97, lastAt: '2026-12-25T16:29:30Z', example: 'BSE:SENSEX25805FUT at 5S' }] } })] } });
+        render(<FyersDownloadAccounts />);
+        const last = await screen.findByTestId('last-error');
+        expect(last.textContent).toMatch(/last error 25 Dec 2026, 21:59: Fyers' own server failed on that request \(code -99\)\. It does not hold this account back\./);
+        expect(last.textContent).not.toMatch(/refusal/);
+        const log = screen.getByTestId('error-log');
+        expect(log.textContent).toMatch(/today's other errors \(97\)/);
+        expect(log.textContent).toMatch(/97 times, last 21:59.*for example BSE:SENSEX25805FUT at 5S/);
+    });
+    it('an older server sends only the text: shown as an error from Fyers', async () => {
+        axios.get.mockResolvedValue({ data: { rules: [], rows: [row({ lastError: raw })] } });
+        render(<FyersDownloadAccounts />);
+        expect((await screen.findByTestId('last-error')).textContent).toMatch(/^last error from Fyers: \{"code":-99/);
+        expect(screen.queryByTestId('error-log')).toBeNull();
+    });
+});

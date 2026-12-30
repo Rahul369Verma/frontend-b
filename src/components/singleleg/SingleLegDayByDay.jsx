@@ -14,7 +14,7 @@ import axios from 'axios';
 import { API_URL } from '../../config/api.js';
 import { Spinner } from '../viz/primitives';
 import DayEquityCurves from '../viz/DayEquityCurves';
-import { normalizeSingleLegTrade, buildDayCurves, istDayOf, singleLegVoidReason } from '../../utils/dayCurves';
+import { normalizeSingleLegTrade, buildDayCurves, istDayOf, istDayStartMs, singleLegVoidReason } from '../../utils/dayCurves';
 
 /** The window's start (ms) — "All" is capped at 90 days here, and says so. */
 const ALL_CAP_DAYS = 90;
@@ -39,7 +39,8 @@ export default function SingleLegDayByDay({ days = 30, deploymentId = null }) {
     const [res, setRes] = useState({ key: null, trades: null, coverage: null, err: null, fromMs: null });
     useEffect(() => {
         let dead = false;
-        const fromMs = Date.now() - span * 86400e3;     // the window starts when it is asked for
+        // from IST midnight: a cut at this time of day would lose that day's morning trades and still draw it as a whole day
+        const fromMs = istDayStartMs(Date.now() - span * 86400e3);
         const params = { withPath: 1, limit: 2000, page: 1, from: new Date(fromMs).toISOString() };
         if (deploymentId) params.deploymentId = deploymentId;
         axios.get(`${API_URL}/trades`, { params, timeout: 120000 })

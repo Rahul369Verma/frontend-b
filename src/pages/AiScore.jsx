@@ -13,7 +13,7 @@
  * clean A/B (reviews applied vs refused) is called what it is. A dashboard that
  * flatters the feature it measures is worse than no dashboard.
  */
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
 import { Brain, RefreshCw, AlertTriangle } from 'lucide-react';
 import { API_URL } from '../config/api.js';
@@ -32,7 +32,7 @@ const n = (v) => { const x = Number(v); return Number.isFinite(x) ? x : null; };
 const inr = (v) => (n(v) == null ? '—' : inrShared(v, { dp: 0 }));
 const toneOf = (v) => ((n(v) ?? 0) > 0 ? 'positive' : (n(v) ?? 0) < 0 ? 'negative' : 'neutral');
 
-const RANGES = [{ label: '30d', value: 30 }, { label: '90d', value: 90 }, { label: '180d', value: 180 }, { label: '1y', value: 365 }];
+const RANGES = [{ v: 30, label: '30d' }, { v: 90, label: '90d' }, { v: 180, label: '180d' }, { v: 365, label: '1y' }];
 
 /** One arm of a comparison, with its n always visible — a mean without its n is not a result. */
 function Arm({ title, arm, hint }) {
@@ -69,13 +69,15 @@ export default function AiScore() {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
 
+    const seq = useRef(0);      // only the window asked for last is shown: a slow 1y answer must not replace 30d
     const load = useCallback(async (d) => {
+        const mine = ++seq.current;
         setLoading(true); setError(null);
         try {
             const res = await axios.get(`${API_URL}/ai/score`, { params: { days: d } });
-            setData(res.data);
-        } catch (e) { setError(e?.response?.data?.error || e.message); setData(null); }
-        finally { setLoading(false); }
+            if (mine === seq.current) setData(res.data);
+        } catch (e) { if (mine === seq.current) { setError(e?.response?.data?.error || e.message); setData(null); } }
+        finally { if (mine === seq.current) setLoading(false); }
     }, []);
 
     useEffect(() => { load(days); }, [days, load]);
@@ -134,7 +136,7 @@ export default function AiScore() {
                         right={
                             <Chip tone={
                                 data.calibration?.correlation == null ? 'neutral'
-                                    : data.calibration.correlation > 0.1 ? 'positive'
+                                    : data.calibration.correlation > 0.1 ? 'good'
                                         : data.calibration.correlation < -0.1 ? 'critical' : 'warning'
                             }>
                                 correlation {data.calibration?.correlation ?? '—'}

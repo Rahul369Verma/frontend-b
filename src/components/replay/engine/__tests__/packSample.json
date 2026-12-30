@@ -1,0 +1,159 @@
+{
+ "note": "written by backend/scripts/writeReplayPackSample.js; do not edit",
+ "base64": "UlRQMUYCAAB7InYiOjEsInUiOiJURVNUIiwiZGF5IjoiMjAyNi0xMi0yMyIsInBhcnQiOiJzYW1wbGUiLCJzdGVwTXMiOjUwMDAsInQwIjoxNzgxODQwNzAwMDAwLCJuIjo0LCJtaW51dGVzIjoyLCJub3RlcyI6W10sInN5bXMiOlt7InN5bSI6Ik5TRTpURVNUMjZERUMxMDBDRSIsImtpbmQiOiJvcHRpb24iLCJ0eXBlIjoiQ0UiLCJrIjoxMDAsImV4cCI6IjIwMjYtMTItMjkiLCJmaXJzdCI6MCwibGFzdCI6MywiY29scyI6eyJvIjpbMCw2XSwiYyI6WzYsNl0sImgiOlsxMiw0XSwibCI6WzE2LDRdLCJ2IjpbMjAsN10sImJpZCI6WzI3LDEwXSwiYXNrIjpbMzcsOF0sImJxIjpbNDUsN10sImFxIjpbNTIsN119LCJtaW4iOnsiaXYiOls1OSw0XSwiZGVsdGEiOls2Myw1XSwiZ2FtbWEiOls2OCw0XSwidGhldGEiOls3MiwzXSwidmVnYSI6Wzc1LDNdLCJocyI6Wzc4LDNdLCJvcyI6WzgxLDRdLCJvaSI6Wzg1LDhdfX0seyJzeW0iOiJOU0U6VEVTVC1JTkRFWCIsImtpbmQiOiJpbmRleCIsImZpcnN0IjoxLCJsYXN0IjozLCJjb2xzIjp7Im8iOls5Myw3XSwiYyI6WzEwMCw4XSwiaCI6WzEwOCw1XSwibCI6WzExMyw2XSwidiI6WzExOSw0XX19XX2gnAEAAB20nAEAADIeAAAKFAAARrgXAADwkwkK/v///we0nAEKCv7///8HFACWAcIDAIgOrAKrApYBAKQToxOGUJ+cAeDzARPDEwHYDAHgEjGQTvABoMuYAaHLmAEAwJaxAgAAANSWsQIAtAEAUADIAQDIAQCkAwAAAAA=",
+ "header": {
+  "v": 1,
+  "u": "TEST",
+  "day": "2026-12-23",
+  "part": "sample",
+  "stepMs": 5000,
+  "t0": 1781840700000,
+  "n": 4,
+  "minutes": 2,
+  "notes": []
+ },
+ "symbols": [
+  {
+   "meta": {
+    "sym": "NSE:TEST26DEC100CE",
+    "kind": "option",
+    "type": "CE",
+    "k": 100,
+    "exp": "2026-12-29",
+    "first": 0,
+    "last": 3
+   },
+   "cols": {
+    "o": [
+     10000,
+     10010,
+     10010,
+     9995
+    ],
+    "h": [
+     10025,
+     10010,
+     10010,
+     10040
+    ],
+    "l": [
+     9990,
+     10010,
+     10010,
+     9960
+    ],
+    "c": [
+     10010,
+     10010,
+     10010,
+     10035
+    ],
+    "v": [
+     1500,
+     0,
+     0,
+     75000
+    ],
+    "bid": [
+     10005,
+     -1,
+     0,
+     10030
+    ],
+    "ask": [
+     10015,
+     -1,
+     10020,
+     10035
+    ],
+    "bq": [
+     75,
+     300,
+     300,
+     1200
+    ],
+    "aq": [
+     150,
+     0,
+     75,
+     75
+    ]
+   },
+   "min": {
+    "iv": [
+     1234,
+     0
+    ],
+    "delta": [
+     5123,
+     -4877
+    ],
+    "gamma": [
+     15600,
+     15590
+    ],
+    "theta": [
+     -1250,
+     -1251
+    ],
+    "vega": [
+     812,
+     811
+    ],
+    "hs": [
+     1200,
+     1175
+    ],
+    "os": [
+     5000,
+     5120
+    ],
+    "oi": [
+     1250000,
+     -1
+    ]
+   }
+  },
+  {
+   "meta": {
+    "sym": "NSE:TEST-INDEX",
+    "kind": "index",
+    "first": 1,
+    "last": 3
+   },
+   "cols": {
+    "o": [
+     0,
+     2500000,
+     2500010,
+     2500010
+    ],
+    "h": [
+     0,
+     2500050,
+     2500010,
+     2500200
+    ],
+    "l": [
+     0,
+     2499900,
+     2500010,
+     2499800
+    ],
+    "c": [
+     0,
+     2500010,
+     2500010,
+     2500100
+    ],
+    "v": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "min": null
+  }
+ ]
+}

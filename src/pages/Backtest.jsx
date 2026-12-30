@@ -20,6 +20,7 @@ import { stateMeta } from '../components/market/marketStateFormat';
 import StopLossSweepPanel from '../components/viz/StopLossSweepPanel';
 import { GATE_DEFAULTS, gateParams, DECISION_TONE, pct0 as gatePct } from '../components/viz/directionGateFormat.js';
 import { useChartTheme } from '../theme/chartTheme.js';
+import { ModelSelect, ModelVotes } from '../components/rl/ModelPicker.jsx';
 
 
 // ── Enum params → dropdown options ───────────────────────────────────────
@@ -69,6 +70,9 @@ const COUNCIL_MEMBER_OPTIONS = [
 import { useLocation } from 'react-router-dom';
 import { INSTRUMENT_CONFIG, MARKET_TIMINGS } from '../constants';
 import { fetchExpiriesForSymbol } from '../utils/expiryUtils';
+import { toDelta, fromDelta } from '../utils/venueSwitch.js';
+import ExpiryPick, { RealOptionNote } from '../components/ExpiryPick.jsx';
+import WholeNumberInput from '../components/WholeNumberInput.jsx';
 import { API_URL } from '../config/api.js';
 import { useEscapeKey } from '../hooks/useEscapeKey.js';
 import { useConfirm } from '../components/confirmContext.js';
@@ -94,6 +98,7 @@ import { effectiveSettings, runSettings } from '../utils/backtestSettings.js';
 import { sizesByLots, currentLot } from '../utils/lots.js';
 import StrategyJsonControls from '../components/backtest/StrategyJsonControls.jsx';
 import { STRATEGY_CLASS_TO_ID } from '../utils/strategyJson.js';
+import { splitDeployments } from '../components/singleleg/legstop/legStopFormat.js';
 
 // Fallback model list — used only if /api/ai-confirmation/models fails.
 // Live list comes from Python's MODEL_REGISTRY via the API.
@@ -192,6 +197,9 @@ const SYSTEM_KEYS = [
     'lots', 'holding_enabled', 'delta_leverage', 'delta_mode', 'delta_option_min_hours', 'delta_option_iv', 'delta_slippage_ticks',
 ];
 
+/** What the server said, else what went wrong on the way to it. */
+const serverWords = (err) => err?.response?.data?.error || err?.message || 'unknown error';
+
 // Helper: Get only system params from current state
 const getSystemParams = (currentParams) => {
     const sys = {};
@@ -200,6 +208,12 @@ const getSystemParams = (currentParams) => {
     });
     return sys;
 };
+
+/**
+ * The form with a saved config or a deployment loaded into it: the page's own settings, then the loaded ones.
+ * What the strategy before it had set must not ride along into the run (the rule Import JSON follows too).
+ */
+const withLoaded = (prev, { strategy, symbol, params }) => ({ ...getSystemParams(prev), strategy, symbol: symbol || prev.symbol, ...params });
 
 export default function Backtest() {
   const confirm = useConfirm();
@@ -246,13 +260,17 @@ export default function Backtest() {
   const [marketTimings, setMarketTimings] = useState({});
   const [expiryDates, setExpiryDates] = useState([]); // For Futures Expiry Selection
   const [aiPanelOpen, setAiPanelOpen] = useState(true);
-  // Backtest cancellation: jobId set on /engine/backtest/run response, AbortController
-  // gates the axios call so the browser side aborts immediately on Stop click.
-  const [backtestJobId, setBacktestJobId] = useState(null);
+  // Backtest cancellation: the page names its run (?job=), so Stop can tell the server which one;
+  // the AbortController ends the request in the browser at once.
+  const backtestJobRef = useRef(null);
   const backtestAbortRef = useRef(null);
   const [stopping, setStopping] = useState(false);
-  const [aiJobId, setAiJobId] = useState(null);
-  const [aiPolling, setAiPolling] = useState(false);
+  const [runError, setRunError] = useState(null);   // why the last run gave no result
+  // The result outlives this page (it is kept when you go to another one): an AI job that was still
+  // judging its trades is followed again.
+  const [aiJobId, setAiJobId] = useState(() => result?.ai_job_id || null);
+  const [aiPolling, setAiPolling] = useState(() => !!result?.ai_job_id && (result.trades || []).some(t => !t.ai_decision));
+  const [aiNote, setAiNote] = useState(null);       // { text, waiting } — why the AI's judging stopped, or what it waits for
   const aiPollActiveJobRef = useRef(null); // prevents duplicate poll loops (StrictMode / HMR)
   const [aiProgress, setAiProgress] = useState({ done: 0, total: 0 });
   const [showSpotView, setShowSpotView] = useState(false);
@@ -278,42 +296,52 @@ export default function Backtest() {
   const [askTuning, setAskTuning] = useState({ id: null, data: null });
   // "Apply & re-test": the run before the AI's settings, kept to compare against.
   const [aiTrial, setAiTrial] = useState(null);
-  // Escape closes the Ask-AI modal. The hook has to live at the component's top
-  // level — the `onClose` used by the markup is defined inside a render block,
-  // where a hook call would be conditional and illegal.
-  useEscapeKey(
-      () => setAskAiModal(m => ({ ...m, open: false, step: 'config', mode: 'params', model: '', result: null, applyMap: {}, error: null, elapsedMs: 0, sent: null })),
-      askAiModal.open,
-  );
+  const stopAiJob = (id) => axios.post(`${API_URL}/ai-confirmation/cancel/${id}`)
+      .catch(err => console.warn('Failed to cancel the AI job; it may still be running server-side:', err));
+  // The question being waited for. Closing the window (or asking again) drops the answer of the one before
+  // and stops its job: a late answer used to replace the window the next time it was opened.
+  const askRef = useRef({ no: 0, jobId: null });
+  const dropAsk = () => { const { no, jobId } = askRef.current; askRef.current = { no: no + 1, jobId: null }; if (jobId) stopAiJob(jobId); };
+  const closeAskAi = () => {
+      dropAsk();
+      setAskAiModal(m => ({ ...m, open: false, step: 'config', mode: 'params', model: '', result: null, applyMap: {}, error: null, elapsedMs: 0, sent: null }));
+  };
+  useEscapeKey(closeAskAi, askAiModal.open);
   useEffect(() => {
-      if (!askAiModal.open || askAiModal.mode !== 'review' || askTuning.id === params.strategy) return undefined;
+      if (!askAiModal.open || askTuning.id === params.strategy) return undefined;
       let alive = true;
       const id = params.strategy;
       axios.get(`${API_URL}/strategies/${encodeURIComponent(id)}/tuning-space`)
           .then(r => { if (alive) setAskTuning({ id, data: r.data }); })
           .catch(() => { if (alive) setAskTuning({ id, data: null }); });
       return () => { alive = false; };
-  }, [askAiModal.open, askAiModal.mode, params.strategy, askTuning.id]);
+  }, [askAiModal.open, params.strategy, askTuning.id]);
   const [showAiSim, setShowAiSim] = useState(false);
-  const [backtestResultId, setBacktestResultId] = useState(null);
+  const backtestResultId = result?.resultId || null;
+  const onScreenRef = useRef(null);   // the result being looked at: an answer about another one is dropped
+  useEffect(() => { onScreenRef.current = backtestResultId; }, [backtestResultId]);
   // ── Per-trade candle chart ────────────────────────────────────────────────
   // The engine already builds every trade's candles and its spot SL/TP; they are
   // cached server-side and stripped from the bulk response so a 500-trade result
   // does not OOM this tab. This fetches ONE trade's worth on demand.
   const [tradeChart, setTradeChart] = useState(null);   // { idx, loading, error, data }
+  const chartAsk = useRef(0);   // a chart asked for later, or closed, wins over an answer still on its way
+  const closeTradeChart = () => { chartAsk.current += 1; setTradeChart(null); };
   const openTradeChart = async (idx) => {
     if (!backtestResultId) return;
-    setTradeChart({ idx, loading: true, error: null, data: null });
+    const no = ++chartAsk.current;
+    const show = (v) => { if (no === chartAsk.current) setTradeChart({ idx, loading: false, error: null, data: null, ...v }); };
+    show({ loading: true });
     try {
       const res = await axios.get(`${API_URL}/backtest/${backtestResultId}/trade/${idx}/candles`);
-      setTradeChart({ idx, loading: false, error: null, data: res.data });
+      show({ data: res.data });
     } catch (e) {
       // A 422 here is not a failure — it means this backtest mode never recorded
       // candles. Say which, rather than showing an empty chart.
-      const d = e?.response?.data;
-      setTradeChart({ idx, loading: false, error: d?.why || d?.error || e.message, data: null });
+      show({ error: e?.response?.data?.why || serverWords(e) });
     }
   };
+  useEscapeKey(closeTradeChart, !!tradeChart);
   // Cache of resims keyed by mode. Modes:
   //   'strategy' = strategy SL + strategy TP (no AI levels)
   //   'ai_sl'    = AI SL + strategy TP
@@ -321,6 +349,7 @@ export default function Backtest() {
   //   'ai_both'  = AI SL + AI TP
   const [resimVariants, setResimVariants] = useState({}); // { mode: Map<tradeIdx, simTrade> }
   const [resimVariantLoading, setResimVariantLoading] = useState(null);
+  const [resimNote, setResimNote] = useState(null); // { mode, text } — why a view has no re-simulation
   // Active view shown on the equity chart and trade table
   const [aiSlTpView, setAiSlTpView] = useState('ai_both');
   // Derived: existing renders read `aiResimMap`; point it at the active variant.
@@ -341,7 +370,8 @@ export default function Backtest() {
     if (!hasAiData) return null;
 
     const allPnl = trades.reduce((s, t) => s + (t.pnl || 0), 0);
-    const startBal = (result.finalBalance || 0) - allPnl;
+    // the run's last balance is on its metrics (there is no result.finalBalance: the curve used to start below zero)
+    const startBal = (result.metrics?.finalBalance || 0) - allPnl;
 
     // aiResimMap is already a derived view (resimVariants[aiSlTpView]).
     const activeResimMap = aiResimMap;
@@ -427,7 +457,7 @@ export default function Backtest() {
       maxDrawdown: +maxDD.toFixed(1),
       sharpe,
     };
-  }, [result, showAiSim, aiResimMap, aiSlTpView, params.ai_confidence_threshold]);
+  }, [result, showAiSim, aiResimMap, params.ai_confidence_threshold]);
 
   // Map a view mode to the resim flags the server expects.
   const _modeToFlags = (mode) => ({
@@ -438,66 +468,57 @@ export default function Backtest() {
     ai_fve:   { followAiSl: true,  followAiTp: true,  useFairEntry: true  },
   }[mode] || { followAiSl: true, followAiTp: true, useFairEntry: false });
 
-  // Fetch a resim variant for a given mode and cache it. Used both by the initial
-  // resim (right after AI completes) and by the chart view-toggle buttons.
+  // Re-run the AI-confirmed trades at one view's levels and cache the answer. ONE path, for the first
+  // view (right after the AI finishes) and for the view buttons. `decisions` are keyed in time order
+  // (0 = oldest); result.trades is newest first. The run's own exit setting, not the form's of now.
+  const requestResim = async (mode, decisions, resultId, totalTrades) => {
+    if (!resultId) return;
+    const needs = {
+      strategy: () => true,
+      ai_sl: d => d.suggested_sl,
+      ai_tp: d => d.suggested_tp,
+      ai_fve: d => d.suggested_sl && d.suggested_tp && d.suggested_entry_spot != null,
+    }[mode] || (d => d.suggested_sl && d.suggested_tp);
+    const aiDecisions = Object.entries(decisions)
+      .filter(([, d]) => d.decision === 'CONFIRM' && needs(d))
+      .map(([ci, d]) => ({
+        tradeIdx: totalTrades - 1 - parseInt(ci, 10),
+        suggested_sl: d.suggested_sl,
+        suggested_tp: d.suggested_tp,
+        suggested_entry_spot: d.suggested_entry_spot ?? null,
+        suggested_entry_premium: d.suggested_entry_premium ?? null,
+      }));
+    if (!aiDecisions.length) {
+      setResimNote({ mode, text: 'the AI confirmed no trade with the levels this view needs' });
+      return;
+    }
+    setResimVariantLoading(mode);
+    setResimNote(null);
+    try {
+      const res = await axios.post(`${API_URL}/backtest/ai-resim`, {
+        resultId, aiDecisions,
+        ..._modeToFlags(mode),
+        followStrategyExits: (lastRunParams || params)?.ai_follow_strategy_exits === true,
+      });
+      if (onScreenRef.current !== resultId) return;   // another run is on screen now
+      setResimVariants(prev => ({ ...prev, [mode]: new Map(res.data.simTrades.map(x => [x.tradeIdx, x])) }));
+    } catch (err) {
+      if (onScreenRef.current === resultId) setResimNote({ mode, text: `the server could not re-run the trades (${serverWords(err)})` });
+    } finally {
+      if (onScreenRef.current === resultId) setResimVariantLoading(null);
+    }
+  };
+
   const fetchResimVariant = async (mode) => {
     if (resimVariants[mode] || resimVariantLoading === mode || !backtestResultId) return;
-    const decisions = allAiDecisionsRef.current;
-    // If ref is empty (page reload after AI ran), rebuild from result.trades.aiConfirmation
-    if (!Object.keys(decisions).length && result?.trades?.length) {
-      const n = result.trades.length;
-      result.trades.forEach((trade, displayIdx) => {
-        if (trade.aiConfirmation && trade.ai_decision) {
-          decisions[String(n - 1 - displayIdx)] = trade.aiConfirmation;
-        }
-      });
-      if (Object.keys(decisions).length) allAiDecisionsRef.current = decisions;
+    const trades = result?.trades || [];
+    // Nothing collected here (the page was left while the AI worked): the decisions are on the trades.
+    if (!Object.keys(allAiDecisionsRef.current).length) {
+      allAiDecisionsRef.current = Object.fromEntries(trades
+        .map((t, i) => [String(trades.length - 1 - i), t.ai_decision && t.aiConfirmation])
+        .filter(([, d]) => d));
     }
-    if (!Object.keys(decisions).length) return;
-    setResimVariantLoading(mode);
-    try {
-      const flags = _modeToFlags(mode);
-      const followStrategyExits = params?.ai_follow_strategy_exits === true;
-      const totalTrades = result?.trades?.length ?? 0;
-      const chronIdx = (displayIdx) => totalTrades - 1 - displayIdx;
-      // For pure-strategy mode, include any CONFIRMed decision (we still want to plot
-      // the strategy outcome on the AI-confirmed subset). For AI-side modes, include
-      // decisions that have the AI level on that side.
-      const aiDecisions = Object.entries(decisions)
-        .filter(([, d]) => {
-          if (mode === 'strategy') return d.decision === 'CONFIRM';
-          if (mode === 'ai_sl')    return d.decision === 'CONFIRM' && d.suggested_sl;
-          if (mode === 'ai_tp')    return d.decision === 'CONFIRM' && d.suggested_tp;
-          if (mode === 'ai_fve')   return d.decision === 'CONFIRM' && d.suggested_sl && d.suggested_tp && d.suggested_entry_spot != null;
-          return d.decision === 'CONFIRM' && d.suggested_sl && d.suggested_tp;
-        })
-        .map(([ci, d]) => ({
-          tradeIdx: chronIdx(parseInt(ci)),
-          suggested_sl: d.suggested_sl,
-          suggested_tp: d.suggested_tp,
-          suggested_entry_spot: d.suggested_entry_spot ?? null,
-          suggested_entry_premium: d.suggested_entry_premium ?? null,
-        }));
-      if (!aiDecisions.length) {
-        setResimVariantLoading(null);
-        return;
-      }
-      const res = await axios.post(`${API_URL}/backtest/ai-resim`, {
-        resultId: backtestResultId,
-        aiDecisions,
-        followAiSl: flags.followAiSl,
-        followAiTp: flags.followAiTp,
-        followStrategyExits,
-        useFairEntry: flags.useFairEntry,
-      });
-      const map = new Map();
-      for (const s of res.data.simTrades) map.set(s.tradeIdx, s);
-      setResimVariants(prev => ({ ...prev, [mode]: map }));
-    } catch (err) {
-      console.error(`Resim mode ${mode} failed:`, err.message);
-    } finally {
-      setResimVariantLoading(null);
-    }
+    await requestResim(mode, allAiDecisionsRef.current, backtestResultId, trades.length);
   };
 
   // Click handler for the chart view-toggle buttons.
@@ -513,10 +534,7 @@ export default function Backtest() {
     const loadExpiries = async () => {
       const expiries = await fetchExpiriesForSymbol(params.symbol, 4, 1);
       if (cancelled) return;
-      setExpiryDates(expiries);
-      if (expiries.length > 0) {
-        setParams(p => ({ ...p, futures_expiry: expiries.find(e => !e.isPast)?.date || expiries[0].date }));
-      }
+      setExpiryDates(expiries);   // offered, never picked for the user: a contract forced on past dates has no prices there
     };
 
     loadExpiries();
@@ -582,7 +600,8 @@ export default function Backtest() {
       // unavailable (older backend image) or returns nothing.
       axios.get(`${API_URL}/deployments`)
          .then(res => {
-             const deps = Array.isArray(res.data) ? res.data : [];
+             // (a leg-stop buy has no candles to test: its past data is the leg-stop study, on its own card)
+             const deps = splitDeployments(res.data).own;
              if (deps.length > 0) {
                  setLiveConfigs(deps.map(d => ({
                      _key: d._id,
@@ -633,7 +652,7 @@ export default function Backtest() {
                   : { ...prevParams };
 
               if (location.state.symbol) newParams.symbol = location.state.symbol;
-              newParams.strategy = strategyId;
+              newParams.strategy = strategyId || prevParams.strategy;
 
               if (location.state.params) {
                   Object.keys(location.state.params).forEach(key => {
@@ -754,7 +773,7 @@ export default function Backtest() {
               totalTrades: result.metrics.totalTrades,
               maxDrawdown: result.metrics.maxDrawdown,
               sharpeRatio: result.metrics.sharpeRatio,
-              finalBalance: result.finalBalance,
+              finalBalance: result.metrics.finalBalance,
           },
           exit_breakdown,
           best_trades: sorted.slice(0, 5).map(slim),
@@ -772,7 +791,7 @@ export default function Backtest() {
   const buildReviewPayload = (useHoldout) => {
       const trades = Array.isArray(result?.trades) ? result.trades : [];
       const split = useHoldout ? holdoutSplit(trades) : null;
-      const shown = split ? split.seen : trades;
+      const seen = split ? split.seen : trades;   // the trades the AI is shown (`shown` is the form's settings)
       const tunable = buildAskAiPayload();
       const tuning = askTuning.id === params.strategy ? askTuning.data : null;
       const catalog = settingsCatalog(tunable, tuning);
@@ -780,8 +799,8 @@ export default function Backtest() {
           split,
           catalog,
           fields: {
-              results_summary: buildStrategyReviewSummary(split ? shown : null),
-              evidence: buildEvidence(shown),
+              results_summary: buildStrategyReviewSummary(split ? seen : null),
+              evidence: buildEvidence(seen),
               settings_catalog: catalog.map(({ _space, _options, ...c }) => c),
               assumptions: assumptionsOf(shown),
               strategy_profile: tuning ? { label: tuning.label, edge: tuning.profile?.edge || null, fails_when: tuning.profile?.fails_when || null } : null,
@@ -818,6 +837,8 @@ export default function Backtest() {
       const isReview = mode === 'review';
       const review = isReview ? buildReviewPayload(askAiModal.holdout) : null;
       const reviewSummary = review ? review.fields.results_summary : null;
+      // What the answer is checked against, in both modes: the settings the AI was shown.
+      const catalog = review ? review.catalog : settingsCatalog(currentTunable, askTuning.id === params.strategy ? askTuning.data : null);
 
       if (Object.keys(currentTunable).length === 0) {
           setAskAiModal(m => ({ ...m, error: 'No tunable parameters found for this strategy.' }));
@@ -829,9 +850,12 @@ export default function Backtest() {
       }
       setAskAiModal(m => ({
           ...m, step: 'running', model: modelId, error: null, result: null, elapsedMs: 0,
-          sent: review ? { catalog: review.catalog, cutoffMs: review.split?.cutoffMs ?? null, cutoffDate: review.split?.cutoffDate ?? null } : null,
+          sent: { catalog, cutoffMs: review?.split?.cutoffMs ?? null, cutoffDate: review?.split?.cutoffDate ?? null },
       }));
       const startedAt = Date.now();
+      dropAsk();
+      const { no } = askRef.current;
+      const mine = () => askRef.current.no === no;
 
       // Build the "signal" payload — phase tells Python which prompt to build.
       // 'strategy_review' additionally carries the on-screen backtest results.
@@ -865,15 +889,20 @@ export default function Backtest() {
           });
           const jobId = startRes.data?.job_id;
           if (!jobId) throw new Error('No job_id returned from server');
+          if (!mine()) { stopAiJob(jobId); return; }
+          askRef.current.jobId = jobId;
 
           // Poll status until done (max 5 min — covers Claude thinking)
           const POLL_INTERVAL = 3000;
           const MAX_POLLS = 100;
-          let finalResult = null;
+          let finalResult = null, missed = 0;
           for (let i = 0; i < MAX_POLLS; i++) {
               await new Promise(r => setTimeout(r, POLL_INTERVAL));
-              const statusRes = await axios.get(`${API_URL}/ai-confirmation/status/${jobId}`);
-              const data = statusRes.data || {};
+              if (!mine()) return;
+              let data;
+              try { data = (await axios.get(`${API_URL}/ai-confirmation/status/${jobId}`)).data || {}; missed = 0; }
+              catch (err) { if (++missed >= 3) throw err; continue; }   // one lost reply is not a lost answer
+              if (!mine()) return;
               const decisions = data.decisions || {};
               const firstKey = Object.keys(decisions)[0];
               if (firstKey) {
@@ -923,14 +952,10 @@ export default function Backtest() {
                   : 'AI returned no parameter suggestions. Try a different model.');
           }
 
-          // Pre-populate applyMap: default = all keys ON (so "Apply All" works
-          // and the user can de-select rows they don't trust)
+          // Ticked: every change that can be applied as it is. Outside the range, or no change: shown, unticked.
           const applyMap = {};
-          if (hasSuggested && review) {
-              checkSuggestions(suggested, review.catalog).forEach(c => { if (c.status !== 'invalid') applyMap[c.key] = c.status === 'ok'; });
-          } else if (hasSuggested) {
-              Object.keys(suggested).forEach(k => { applyMap[k] = true; });
-          }
+          checkSuggestions(suggested, catalog).forEach(c => { if (c.status !== 'invalid') applyMap[c.key] = c.status === 'ok'; });
+          askRef.current.jobId = null;
 
           setAskAiModal(m => ({
               ...m,
@@ -945,46 +970,21 @@ export default function Backtest() {
               elapsedMs: Date.now() - startedAt,
           }));
       } catch (err) {
+          if (!mine()) return;
           setAskAiModal(m => ({
               ...m,
               step: 'config',
-              error: err?.response?.data?.error || err.message || 'Unknown error',
+              error: serverWords(err),
               elapsedMs: Date.now() - startedAt,
           }));
       }
   };
 
-  /**
-   * Apply the selected suggestions back to `params`. Only rows the user has
-   * toggled ON in applyMap are pushed; rest are skipped. Preserves the type
-   * of the current value when the AI sent a string number / int vs float.
-   */
-  /** The ticked suggestions as { key: value } — checked against the settings the AI was shown (review) or type-coerced (params mode). */
+  /** The ticked suggestions as { key: value }, checked against the settings the AI was shown. */
   const selectedAskAiUpdates = () => {
       const { result: aiRes, applyMap, sent } = askAiModal;
-      if (!aiRes?.suggested_params) return {};
-      const updates = {};
-      if (sent?.catalog) {
-          checkSuggestions(aiRes.suggested_params, sent.catalog).forEach((c) => {
-              if (c.status !== 'invalid' && applyMap[c.key]) updates[c.key] = c.value;
-          });
-          return updates;
-      }
-      Object.entries(aiRes.suggested_params).forEach(([k, v]) => {
-          if (!applyMap[k]) return;
-          const cur = params[k];
-          // Type-coerce to match current type. Catches AI mistakes like
-          // returning "1.5" (string) when current is 1.5 (number).
-          if (typeof cur === 'number' && typeof v !== 'number') {
-              const parsed = parseFloat(v);
-              if (!isNaN(parsed)) updates[k] = parsed;
-          } else if (typeof cur === 'boolean' && typeof v !== 'boolean') {
-              updates[k] = !!(v && v !== 'false' && v !== 0);
-          } else {
-              updates[k] = v;
-          }
-      });
-      return updates;
+      return Object.fromEntries(checkSuggestions(aiRes?.suggested_params, sent?.catalog)
+          .filter(c => c.status !== 'invalid' && applyMap[c.key]).map(c => [c.key, c.value]));
   };
 
   const applyAskAiSuggestions = () => {
@@ -1000,9 +1000,11 @@ export default function Backtest() {
   /**
    * Apply the ticked suggestions and re-run the backtest straight away, keeping
    * the current run to compare against (AiTrialCard). The new settings are passed
-   * to runBacktest directly — setParams has not landed yet when it starts.
+   * to runBacktest directly — setParams has not landed yet when it starts. A re-test that
+   * fails or is stopped puts the settings and the results back: the page would otherwise be
+   * left with the AI's settings and no way to undo them.
    */
-  const applyAndRetest = () => {
+  const applyAndRetest = async () => {
       const updates = selectedAskAiUpdates();
       if (Object.keys(updates).length === 0) {
           toast.warning('No suggestions selected — nothing to test.');
@@ -1014,13 +1016,15 @@ export default function Backtest() {
           beforeTrades: Array.isArray(result?.trades) ? result.trades : [],
           cutoffMs: askAiModal.sent?.cutoffMs ?? null,
           cutoffDate: askAiModal.sent?.cutoffDate ?? null,
-          changes: Object.entries(updates).map(([key, to]) => ({ key, from: params[key], to })),
+          changes: Object.entries(updates).map(([key, to]) => ({ key, from: shown[key], to })),
           prevParams: params,
           model: askAiModal.model,
       });
       setParams(next);
       setAskAiModal(m => ({ ...m, open: false }));
-      runBacktest(next);
+      if (await runBacktest(next)) return;
+      setAiTrial(null); setParams(params); setResult(result);
+      toast.info('The re-test gave no result, so your settings and the results before it are back.');
   };
 
   const handleSaveDefault = async () => {
@@ -1037,15 +1041,15 @@ export default function Backtest() {
     });
 
     try {
-        await axios.post(`${API_URL}/config/strategies/defaults`, {
+        const res = await axios.post(`${API_URL}/config/strategies/defaults`, {
             strategy: params.strategy,
             params: strategyParams
         });
         toast.success("✅ Global Defaults Saved!");
-        // Update local state to reflect new defaults
-        setStrategyDefaults(prev => ({ ...prev, [params.strategy]: strategyParams }));
+        // What the server kept: without this run's own symbol, dates, capital and lot
+        setStrategyDefaults(prev => ({ ...prev, [params.strategy]: { ...prev[params.strategy], ...(res.data?.data?.params || {}) } }));
     } catch (err) {
-        toast.error("❌ Save Failed: " + (err.response?.data?.error || err.message));
+        toast.error("❌ Save Failed: " + serverWords(err));
     }
   };
 
@@ -1074,7 +1078,7 @@ export default function Backtest() {
           toast.success("✅ Configuration Saved!");
           setSavedConfigs(prev => [res.data, ...prev.filter(c => c._id !== res.data._id)]);
       } catch (err) {
-          toast.error("❌ Save Failed: " + (err.response?.data?.error || err.message));
+          toast.error("❌ Save Failed: " + serverWords(err));
       }
   };
 
@@ -1125,7 +1129,7 @@ export default function Backtest() {
         }
         toast.success(`Deployed on PAPER for ${params.symbol}. Promote it to LIVE on the Go-Live page when it has earned it.`);
     } catch (err) {
-        toast.error("❌ Deploy Failed: " + (err.response?.data?.error || err.message));
+        toast.error("❌ Deploy Failed: " + serverWords(err));
     }
   };
 
@@ -1151,7 +1155,8 @@ export default function Backtest() {
       await navigator.clipboard.writeText(data.prompt);
       setPromptCopyState(s => ({ ...s, [key]: 'done' }));
       setTimeout(() => setPromptCopyState(s => { const n = { ...s }; delete n[key]; return n; }), 2000);
-    } catch {
+    } catch (err) {
+      toast.error(`The prompt was not copied: ${serverWords(err)}`);
       setPromptCopyState(s => ({ ...s, [key]: 'error' }));
       setTimeout(() => setPromptCopyState(s => { const n = { ...s }; delete n[key]; return n; }), 2000);
     }
@@ -1164,79 +1169,74 @@ export default function Backtest() {
   // the exact request of the backtest on screen — the stop-loss sweep re-runs THAT one
   const [lastRunParams, setLastRunParams] = useState(null);
 
+  /** @returns {Promise<boolean>} a result is on screen */
   const runBacktest = async (overrideParams = null) => {
+    if (aiPolling && aiJobId) stopAiJob(aiJobId);   // it judges trades that leave the screen now
     setLoading(true);
     setResult(null);
-    setBacktestJobId(null);
+    setRunError(null);
     setStopping(false);
     setAiJobId(null);
     setAiPolling(false);
+    setAiNote(null);
     setAiProgress({ done: 0, total: 0 });
     setShowAiSim(false);
-    setBacktestResultId(null);
     setResimVariants({});
     setResimVariantLoading(null);
+    setResimNote(null);
     setAiSlTpView('ai_both');
+    closeTradeChart();
     allAiDecisionsRef.current = {};
 
     const aborter = new AbortController();
     backtestAbortRef.current = aborter;
+    backtestJobRef.current = `btjob_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
     try {
       const cleanParams = { ...(overrideParams ? runSettings(overrideParams, { strategyDefaults }) : sendable), ...gateParams(dirGate) };   // gate OFF adds nothing
       setLastRunParams(null);
-      const res = await axios.post(`${API_URL}/engine/backtest/run`, cleanParams, { signal: aborter.signal });
-      if (!res.data.cancelled && !res.data.error) setLastRunParams(cleanParams);
-      if (res.data.cancelled) {
-        // Server confirmed clean cancel — no error, just bail.
-        setResult(null);
-      } else if (res.data.error) {
+      const res = await axios.post(`${API_URL}/engine/backtest/run?job=${backtestJobRef.current}`, cleanParams, { signal: aborter.signal });
+      if (res.data.cancelled) return false;   // stopped, as asked
+      if (res.data.error) {
+        setRunError(res.data.error);
         toast.error("Backtest Error: " + res.data.error);
-        setResult(null);
-      } else {
-        setResult(res.data);
-        if (res.data.backtest_job_id) setBacktestJobId(res.data.backtest_job_id);
-        if (res.data.resultId) setBacktestResultId(res.data.resultId);
-        if (res.data.ai_job_id) {
-          setAiJobId(res.data.ai_job_id);
-          setAiPolling(true);
-        }
+        return false;
       }
+      setLastRunParams(cleanParams);
+      setResult(res.data);
+      if (res.data.ai_job_id) {
+        setAiJobId(res.data.ai_job_id);
+        setAiPolling(true);
+      }
+      return true;
     } catch (err) {
       // Don't alert on user-initiated cancel.
-      if (axios.isCancel(err) || err.name === 'CanceledError' || err.name === 'AbortError') {
-        setResult(null);
-      } else {
-        toast.error("Backtest failed: " + err.message);
+      if (!(axios.isCancel(err) || err.name === 'CanceledError' || err.name === 'AbortError')) {
+        setRunError(serverWords(err));
+        toast.error("Backtest failed: " + serverWords(err));
       }
+      return false;
     } finally {
       backtestAbortRef.current = null;
-      setBacktestJobId(null);
+      backtestJobRef.current = null;
       setStopping(false);
       setLoading(false);
     }
   };
 
-  const stopBacktest = async () => {
+  const stopBacktest = () => {
     if (stopping) return;
     setStopping(true);
-    // 1. Tell the server to abort the engine loop (also cancels the AI confirmation job server-side).
-    if (backtestJobId) {
-      try { await axios.post(`${API_URL}/engine/backtest/cancel/${backtestJobId}`); }
-      catch { /* server may have just finished — ignore */ }
+    // The server first (it stops the engine), then the request: that ends runBacktest here at once.
+    if (backtestJobRef.current) {
+      axios.post(`${API_URL}/engine/backtest/cancel/${backtestJobRef.current}`).catch(() => { /* it had just finished */ });
     }
-    // 2. Belt-and-braces: cancel AI confirmation directly in case the run/response already returned an ai_job_id.
-    if (aiJobId) {
-      try { await axios.post(`${API_URL}/ai-confirmation/cancel/${aiJobId}`); }
-      catch (err) { console.warn('Failed to cancel the AI confirmation job; it may still be running server-side:', err); }
-    }
-    // 3. Stop frontend polling immediately so the UI reflects the cancel.
-    setAiPolling(false);
-    // 4. Abort the axios POST itself — also kicks runBacktest's finally block.
-    if (backtestAbortRef.current) {
-      backtestAbortRef.current.abort();
-    }
+    backtestAbortRef.current?.abort();
   };
+
+  // What the poll below reads when the job ends, without starting over on every keystroke in the form.
+  const runParamsRef = useRef(null), requestResimRef = useRef(null);
+  useEffect(() => { runParamsRef.current = lastRunParams || params; requestResimRef.current = requestResim; });
 
   // Poll for async AI confirmation results — delta-aware incremental updates
   useEffect(() => {
@@ -1249,10 +1249,7 @@ export default function Backtest() {
     let cancelled = false;
     const abortCtrl = new AbortController();
 
-    // decisions keys are 0,1,2... in CHRONOLOGICAL order (oldest=0).
-    // result.trades is REVERSED (newest=0). Map: display idx → chronological idx = (N-1-idx).
     const totalTrades = result?.trades?.length ?? 0;
-    const chronIdx = (displayIdx) => totalTrades - 1 - displayIdx;
 
     // Track what we've already seen so we skip no-op polls and only send delta to state.
     let lastDone = 0;                // last known completed count
@@ -1282,98 +1279,47 @@ export default function Backtest() {
       });
     };
 
-    // After all AI decisions arrive, ask Node to re-simulate using Black-Scholes.
-    // The user's `ai_follow_sl` / `ai_follow_tp` checkbox state determines the initial
-    // view mode; other modes are computed lazily when the user clicks the chart toggle.
-    const runAccurateResim = async (decisions, resultId) => {
-      try {
-        allAiDecisionsRef.current = decisions;
-        // Parity with the live engine (liveEngine.js _followAiSl/_followAiTp):
-        // an UNDEFINED flag means OFF, not on. Only an explicit `true` follows AI
-        // levels. (Previously `!== false` treated undefined as ON, which made the
-        // backtest follow AI SL/TP while live did not — same params, opposite behavior.)
-        const followAiSl = params?.ai_follow_sl === true;
-        const followAiTp = params?.ai_follow_tp === true;
-        const followStrategyExits = params?.ai_follow_strategy_exits === true;
-        const useFairEntryInitial = params?.use_ai_fair_entry === true;
-        const initialMode = useFairEntryInitial
-          ? 'ai_fve'
-          : (followAiSl && followAiTp) ? 'ai_both'
-          : (followAiSl && !followAiTp) ? 'ai_sl'
-          : (!followAiSl && followAiTp) ? 'ai_tp'
-          : 'strategy';
-        setAiSlTpView(initialMode);
-        const aiDecisions = Object.entries(decisions)
-          .filter(([, d]) => {
-            if (initialMode === 'strategy') return d.decision === 'CONFIRM';
-            if (initialMode === 'ai_sl')    return d.decision === 'CONFIRM' && d.suggested_sl;
-            if (initialMode === 'ai_tp')    return d.decision === 'CONFIRM' && d.suggested_tp;
-            if (initialMode === 'ai_fve')   return d.decision === 'CONFIRM' && d.suggested_sl && d.suggested_tp && d.suggested_entry_spot != null;
-            return d.decision === 'CONFIRM' && d.suggested_sl && d.suggested_tp;
-          })
-          .map(([ci, d]) => ({
-            tradeIdx: chronIdx(parseInt(ci)),
-            suggested_sl: d.suggested_sl,
-            suggested_tp: d.suggested_tp,
-            suggested_entry_spot: d.suggested_entry_spot ?? null,
-            suggested_entry_premium: d.suggested_entry_premium ?? null,
-          }));
-        if (!aiDecisions.length) return;
-        const initialFlags = _modeToFlags(initialMode);
-        const res = await axios.post(`${API_URL}/backtest/ai-resim`, {
-          resultId, aiDecisions,
-          followAiSl: initialFlags.followAiSl,
-          followAiTp: initialFlags.followAiTp,
-          followStrategyExits,
-          useFairEntry: initialFlags.useFairEntry,
-        });
-        const map = new Map();
-        for (const s of res.data.simTrades) map.set(s.tradeIdx, s);
-        setResimVariants(prev => ({ ...prev, [initialMode]: map }));
-      } catch (err) {
-        console.error('AI resim failed:', err.message);
-      }
+    // The job is over, for whatever reason: re-run what was decided with the option prices of each trade's own
+    // candles. The first view is the one the RUN's own settings follow, as live does: only an explicit
+    // `true` follows an AI level (live/entry.js _followAiSl / _followAiTp). The others on a click.
+    const finish = (why) => {
+      setAiPolling(false);
+      setAiNote(why ? { text: `${why}. ${Object.keys(allDecisions).length} of ${totalTrades} trades were judged` } : null);
+      allAiDecisionsRef.current = allDecisions;
+      const p = runParamsRef.current || {};
+      const sl = p.ai_follow_sl === true, tp = p.ai_follow_tp === true;
+      const mode = p.use_ai_fair_entry === true ? 'ai_fve' : sl && tp ? 'ai_both' : sl ? 'ai_sl' : tp ? 'ai_tp' : 'strategy';
+      setAiSlTpView(mode);
+      if (Object.values(allDecisions).some(d => d.decision === 'CONFIRM')) requestResimRef.current(mode, allDecisions, backtestResultId, totalTrades);
     };
 
     const poll = async () => {
       try {
-        // Pass `since` so the server only returns decisions we haven't seen yet.
-        const res = await axios.get(`${API_URL}/ai-confirmation/status/${aiJobId}?since=${lastDone}`, {
-          signal: abortCtrl.signal,
-        });
+        const res = await axios.get(`${API_URL}/ai-confirmation/status/${aiJobId}`, { signal: abortCtrl.signal });
         if (cancelled) return;
-        const { status, decisions: newDecisions = {}, done = 0, total = 0 } = res.data;
-
+        const { status, decisions = {}, done = 0, total = 0 } = res.data;
+        setAiNote(null);
         if (done > lastDone) {
-          // New decisions arrived — merge into accumulator and update state.
-          Object.assign(allDecisions, newDecisions);
+          Object.assign(allDecisions, decisions);
           lastDone = done;
-          applyDelta(newDecisions, done, total);
+          applyDelta(decisions, done, total);
         } else {
-          // No progress — just keep the progress bar in sync, skip state clone.
-          setAiProgress({ done, total });
+          setAiProgress({ done, total });   // nothing new: only the bar
         }
 
-        if (status === 'complete') {
-          setAiPolling(false);
-          if (backtestResultId) {
-            runAccurateResim(allDecisions, backtestResultId);
-          }
-        } else if (status === 'error') {
-          setAiPolling(false);
-          console.error('AI job failed:', res.data.error);
-        } else {
+        if (status === 'complete') finish(null);
+        else if (status === 'error') finish(`The AI stopped with an error: ${res.data.error || 'no reason given'}`);
+        else if (status === 'cancelled') finish('The AI job was stopped');
+        else {
           // Adaptive interval: 3 s for the first 2 min, 5 s after that.
           const elapsed = Date.now() - pollStartTime;
-          const interval = elapsed > 2 * 60 * 1000 ? 5000 : 3000;
-          setTimeout(poll, interval);
+          setTimeout(poll, elapsed > 2 * 60 * 1000 ? 5000 : 3000);
         }
       } catch (err) {
-        if (err.name === 'CanceledError' || err.name === 'AbortError') return;
-        if (!cancelled) {
-          console.error('AI status poll failed:', err.message);
-          setTimeout(poll, 8000);
-        }
+        if (cancelled || err.name === 'CanceledError' || err.name === 'AbortError') return;
+        if (err.response?.status === 404) { finish('The AI service no longer knows this job (it was restarted)'); return; }
+        setAiNote({ waiting: true, text: `The AI service does not answer (${serverWords(err)}): trying again every 8 s` });
+        setTimeout(poll, 8000);
       }
     };
     poll();
@@ -1382,25 +1328,21 @@ export default function Backtest() {
       abortCtrl.abort();
       if (aiPollActiveJobRef.current === aiJobId) aiPollActiveJobRef.current = null;
     };
-  }, [aiPolling, aiJobId, backtestResultId, setResult, params]);
+    // `result` changes with every decision that lands; the count of trades read above does not.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aiPolling, aiJobId, backtestResultId, setResult]);
 
-  // Auto-fetch defaults on mount if strategy is set but empty params
-  // Or handle change
   const handleStrategyChange = (e) => {
-    const newStrategy = e.target.value;
-    
-    // Fetch Best Defaults
-    fetch(`${API_URL}/engine/defaults?strategy=${newStrategy}`)
-        .then(res => res.json())
-        .then(data => {
-            // RESET Logic: Keep System Params, Replace Strategy Params with Defaults.
-            // From the CURRENT state (an edit made while this was loading is kept).
-            setParams(prev => ({ ...getSystemParams(prev), strategy: newStrategy, ...data }));
-        })
-        .catch(err => console.error("Failed to load strategy defaults:", err));
-
-    // Optimistic Update (will be overwritten by fetch)
-    setParams(prev => ({ ...getSystemParams(prev), strategy: newStrategy }));
+    const strategy = e.target.value;
+    // At once: the page's own settings only; the strategy's defaults when they arrive.
+    setParams(prev => ({ ...getSystemParams(prev), strategy }));
+    axios.get(`${API_URL}/engine/defaults`, { params: { strategy } })
+        .then(({ data }) => setParams(prev => {
+            if (prev.strategy !== strategy) return prev;   // another one was chosen, or loaded, meanwhile
+            const edits = Object.fromEntries(Object.entries(prev).filter(([k]) => !SYSTEM_KEYS.includes(k)));   // typed while this was loading
+            return { ...getSystemParams(prev), ...data, ...edits };
+        }))
+        .catch(err => toast.error(`The saved defaults of ${strategy} could not be loaded (${serverWords(err)}). The form shows the built-in ones.`));
   };
 
   return (
@@ -1461,12 +1403,7 @@ export default function Backtest() {
                          onChange={(e) => {
                              const cfg = savedConfigs.find(c => c._id === e.target.value);
                              if (cfg) {
-                                  setParams(prev => ({
-                                      ...prev,
-                                      strategy: cfg.strategyId,
-                                      symbol: cfg.symbol || prev.symbol,
-                                      ...cfg.params
-                                  }));
+                                  setParams(prev => withLoaded(prev, { strategy: cfg.strategyId, symbol: cfg.symbol, params: cfg.params }));
                               }
                          }}
                          defaultValue=""
@@ -1503,13 +1440,10 @@ export default function Backtest() {
                                           computedLotSize = instrumentConfig[cfg.symbol].lotSize;
                                       }
 
-                                      return {
-                                          ...prev,
-                                          symbol: cfg.symbol,
-                                          strategy: cfg.strategyName || 'mta_ema_crossover',
-                                          ...cfg.params,
-                                          lot_size: computedLotSize
-                                      };
+                                      return withLoaded(prev, {
+                                          strategy: cfg.strategyName || 'mta_ema_crossover', symbol: cfg.symbol,
+                                          params: { ...cfg.params, lot_size: computedLotSize },
+                                      });
                                   });
                               }
                          }}
@@ -1588,11 +1522,11 @@ export default function Backtest() {
                 return (
                     <div>
                         <div className="flex items-center justify-between mb-1">
-                            <label className="block text-sm font-medium text-fg-4">⭐ Load Best Params</label>
+                            <label htmlFor="backtest-preset" className="block text-sm font-medium text-fg-4">⭐ Load Best Params</label>
                             <button type="button" onClick={reloadPresets} title="Reload presets from backend"
                                 className="text-2xs px-1.5 py-0.5 rounded border border-line text-fg-4 hover:text-fg hover:border-line-3">↻</button>
                         </div>
-                        <select
+                        <select id="backtest-preset"
                             className="w-full bg-slate-900 border border-amber-700/50 rounded p-2 text-fg disabled:opacity-60"
                             value={appliedId}
                             disabled={list.length === 0}
@@ -1676,14 +1610,14 @@ export default function Backtest() {
                         onChange={e => setParams({...params, use_ai_confirmation: e.target.checked})}
                      />
                  </div>
-                 {params.use_ai_confirmation && (
+                 {shown.use_ai_confirmation && (
                      <div className="mt-2 flex items-center justify-between">
                          <label htmlFor="backtest-min-conf-6" className="text-xs text-fg-4">Min Conf (%)</label>
                          <input id="backtest-min-conf-6"
                             type="number"
                             step="5"
                             className="w-16 bg-slate-900 border border-line rounded p-1 text-xs text-fg text-right"
-                            value={(params.ai_confidence_threshold || 0.60) * 100}
+                            value={Math.round((shown.ai_confidence_threshold || 0.60) * 1000) / 10}
                             onChange={e => setParams({...params, ai_confidence_threshold: parseFloat(e.target.value) / 100})}
                          />
                      </div>
@@ -1693,7 +1627,7 @@ export default function Backtest() {
                  <div className="border-t border-purple-800/20 pt-2 flex items-center justify-between">
                      <div>
                          <label htmlFor="backtest-gemini-risk-filter" className="text-sm text-purple-200">✨ Gemini Risk Filter</label>
-                         <p className="text-3xs text-fg-5 leading-tight">Batch confirms signals via Gemma 3 27B</p>
+                         <p className="text-3xs text-fg-5 leading-tight">The models you pick below judge every signal</p>
                      </div>
                      <input
                         id="backtest-gemini-risk-filter"
@@ -1713,11 +1647,11 @@ export default function Backtest() {
                 onChange={(v) => {
                   if (v === 'DELTA' && !isDeltaSymbol(params.symbol)) {
                     // 24×7 venue: no session window, positional by default, one contract to start.
-                    setParams({ ...params, symbol: 'DELTA:BTCUSD', trade_start_time: '00:00', trade_end_time: '23:59', holding_enabled: true, lots: params.lots || 1, delta_leverage: params.delta_leverage ?? 10 });
+                    setParams(toDelta(params));
                   } else if (v === 'FYERS' && isDeltaSymbol(params.symbol)) {
                     const first = Object.keys(instrumentConfig).find(k => k.endsWith('-INDEX')) || 'NSE:NIFTY50-INDEX';
-                    setParams({ ...params, symbol: first, lot_size: instrumentConfig[first]?.lotSize || params.lot_size,
-                      trade_start_time: marketTimings['NSE']?.strategyStart || '09:30', trade_end_time: marketTimings['NSE']?.strategyEnd || '15:15' });
+                    setParams(fromDelta(params, first, { lotSize: instrumentConfig[first]?.lotSize || params.lot_size,
+                      session: { start: marketTimings['NSE']?.strategyStart || '09:30', end: marketTimings['NSE']?.strategyEnd || '15:15' } }));
                   }
                 }}
               />
@@ -1727,8 +1661,8 @@ export default function Backtest() {
               <div className="space-y-3">
                 <DeltaInstrumentPicker id="backtest-delta-symbol" value={params.symbol} onChange={(sym) => setParams({ ...params, symbol: sym })} />
                 <label htmlFor="backtest-delta-contracts" className="block text-xs text-fg-4">Contracts
-                  <input id="backtest-delta-contracts" type="number" min="1" step="1" className="w-full bg-slate-900 border border-line rounded p-2 text-fg text-sm"
-                    value={shown.lots} onChange={e => setParams({ ...params, lots: Math.max(1, parseInt(e.target.value, 10) || 1) })} />
+                  <WholeNumberInput id="backtest-delta-contracts" className="w-full bg-slate-900 border border-line rounded p-2 text-fg text-sm"
+                    value={shown.lots} onChange={lots => setParams({ ...params, lots })} />
                 </label>
                 <DeltaParams symbol={params.symbol} params={params} onChange={setParams} idPrefix="backtest-delta" />
               </div>
@@ -1810,14 +1744,14 @@ export default function Backtest() {
                 onChange={e => setParams({...params, broker: e.target.value})}
               >
                 <option value="fyers">🔵 Fyers (NSE/BSE/MCX)</option>
-                <option value="angel_one">🟠 Angel One (Free — Recommended for MCX)</option>
+                <option value="angel_one">🟠 Angel One (another vendor's bars)</option>
               </select>
-              <p className="text-3xs mt-1 leading-relaxed" style={{color: params.symbol?.startsWith('MCX:') ? ct.status.warning : ct.text.secondary}}>
-                {params.symbol?.startsWith('MCX:')
-                  ? '⚡ MCX symbol auto-routes to Angel One (contract rolling + tvDatafeed fallback)'
-                  : (params.broker || 'fyers') === 'angel_one'
-                    ? '✅ Angel One SmartAPI — free, no gaps, MCX supported'
-                    : '🔵 Fyers API — requires active subscription'}
+              <p className="text-3xs mt-1 leading-relaxed" style={{color: shown.broker === 'angel_one' ? ct.status.warning : ct.text.secondary}}>
+                {shown.broker === 'angel_one'
+                  ? `Angel One SmartAPI: another vendor's bars, so they can differ from what live reads${params.symbol?.startsWith('MCX:') ? ' (MCX included)' : ''}`
+                  : params.symbol?.startsWith('MCX:')
+                    ? "Fyers' continuous front-month future — the MCX candles the live engine reads"
+                    : '🔵 Fyers API — the candles the live engine reads'}
               </p>
             </div>}
 
@@ -1852,7 +1786,7 @@ export default function Backtest() {
                         value={shown.backtest_mode}
                         onChange={e => setParams({...params, backtest_mode: e.target.value})}
                     >
-                        <option value="Simulated Premium">Simulated Premium (Fast & Approx - 0.5 Delta)</option>
+                        <option value="Simulated Premium">Simulated Premium (fast — Black-Scholes prices)</option>
                         <option value="Real Option Data">Real Option Data (Slow & Accurate)</option>
                     </select>
                     {shown.backtest_mode === 'Real Option Data' && (
@@ -1868,7 +1802,7 @@ export default function Backtest() {
                     <label htmlFor="backtest-data-source-indices-12" className="block text-sm font-medium text-blue-400 mb-1">Data Source (Indices)</label>
                     <select id="backtest-data-source-indices-12" 
                         className="w-full bg-slate-900 border border-blue-900 rounded p-2 text-fg"
-                        value={params.dataSource || 'AUTO'}
+                        value={shown.dataSource}
                         onChange={e => setParams({...params, dataSource: e.target.value})}
                     >
                         <option value="AUTO">Auto (Smart Switch)</option>
@@ -1880,28 +1814,11 @@ export default function Backtest() {
                     </select>
                 </div>
                 
-                {/* Expiry Selection (Futures / Real Option Data) */}
-                {(params.dataSource === 'FUT' || params.backtest_mode === 'Real Option Data') && (
-                     <div className="mt-4">
-                         <label className="block text-sm font-medium text-purple-400 mb-1">
-                             {params.backtest_mode === 'Real Option Data' ? 'Options Expiry Date' : 'Futures Expiry Date'}
-                         </label>
-                         <select 
-                             className="w-full bg-slate-900 border border-purple-900 rounded p-2 text-fg"
-                             value={params.futures_expiry || ''}
-                             onChange={e => setParams({...params, futures_expiry: e.target.value})}
-                         >
-                             <option value="">-- Auto (Match Start Date) --</option>
-                             {expiryDates.map((exp) => (
-                                 <option key={exp.date} value={exp.date}>{exp.label}</option>
-                             ))}
-                         </select>
-                         <div className="text-3xs text-fg-5 mt-1">
-                             Force a specific contract (e.g. 26FEB) regardless of backtest dates.
-                         </div>
-                     </div>
+                {shown.dataSource === 'FUT' && (
+                     <div className="mt-4"><ExpiryPick id="backtest-expiry" value={params.futures_expiry} expiries={expiryDates} onChange={v => setParams({...params, futures_expiry: v})} /></div>
                 )}
-                
+                {shown.backtest_mode === 'Real Option Data' && <RealOptionNote />}
+
                 {/* OPTION SIDE — BUY or SELL the option (backend src/domain/risk/optionSide; was trade_mode) */}
                 <div>
                      <label htmlFor="backtest-trading-mode-13" className="block text-sm font-medium text-purple-400 mb-1">Option side</label>
@@ -1922,7 +1839,7 @@ export default function Backtest() {
                     const isMcx = cfg.exchange === 'MCX';
                     const isDelta = String(params.symbol || '').startsWith('DELTA:');
                     const isHedged = shown.option_side === 'HEDGE_SELL';
-                    const hedgeWidth = Math.max(1, parseInt(params.hedge_width) || 2);
+                    const hedgeWidth = Math.max(1, parseInt(shown.hedge_width) || 2);
                     const tradesOptions = !isDelta && !(isMcx && params.mcx_mode !== 'OPTIONS');
                     return (
                         <div className="bg-slate-800/50 p-3 rounded border border-purple-500/30 space-y-2">
@@ -2101,7 +2018,7 @@ export default function Backtest() {
                         </select>
                     </div>
                     {/* SL/TP Reference Chart — Spot ATR vs Swing Structure */}
-                    {params.strategy !== 'rl_agent' && params.backtest_mode !== 'Real Option Data' && (
+                    {params.strategy !== 'rl_agent' && shown.backtest_mode !== 'Real Option Data' && (
                       <div className="col-span-2">
                         <label htmlFor="backtest-sl-tp-reference-chart-26" className="block text-xs text-fg-4 mb-1">SL/TP Reference Chart</label>
                         <select id="backtest-sl-tp-reference-chart-26"
@@ -2113,7 +2030,7 @@ export default function Backtest() {
                           <option value="SPOT_SWING">Spot Index — Swing Structure</option>
                         </select>
                         <p className="text-3xs text-fg-5 mt-0.5">
-                          {params.sl_tp_type === 'SPOT_SWING'
+                          {shown.sl_tp_type === 'SPOT_SWING'
                             ? 'SL at last swing low/high; TP at R:R multiple — all prices in index terms'
                             : 'SL & TP set via ATR multiplier on the underlying index chart'}
                         </p>
@@ -2121,7 +2038,7 @@ export default function Backtest() {
                     )}
 
                     {/* Swing SL parameters */}
-                    {params.sl_tp_type === 'SPOT_SWING' && params.strategy !== 'rl_agent' && (
+                    {shown.sl_tp_type === 'SPOT_SWING' && params.strategy !== 'rl_agent' && (
                       <>
                         <div>
                           <label htmlFor="backtest-swing-lookback-candles-27" className="block text-xs text-fg-4 mb-1">Swing Lookback (candles)</label>
@@ -2141,7 +2058,7 @@ export default function Backtest() {
                     )}
 
                     {/* Conditional Inputs */}
-                    {params.sl_type === 'FIXED' && !params.use_dynamic_sl && (
+                    {shown.sl_type === 'FIXED' && !shown.use_dynamic_sl && (
                         <>
                             <div>
                                 <label htmlFor="backtest-fixed-sl-pts-29" className="block text-xs text-fg-4 mb-1">Fixed SL (Pts)</label>
@@ -2159,7 +2076,7 @@ export default function Backtest() {
                     )}
 
                     {/* Only show the ATR inputs if Dynamic SL is ticked for RL, or if it's generic ATR mode */}
-                    {(params.strategy === 'rl_agent' || params.sl_type === 'ATR' || params.use_dynamic_sl) && (
+                    {(params.strategy === 'rl_agent' || shown.sl_type === 'ATR' || shown.use_dynamic_sl) && (
                       <>
                         <div>
                             <label htmlFor="backtest-atr-period-31" className="block text-xs text-fg-4 mb-1">ATR Period</label>
@@ -2168,18 +2085,18 @@ export default function Backtest() {
                                 onChange={e => setParams({...params, atr_period: parseInt(e.target.value) || 14})} />
                         </div>
                             <div>
-                                <label className="block text-xs text-fg-4 mb-1">
+                                <label htmlFor="backtest-atr-tp" className="block text-xs text-fg-4 mb-1">
                                     {params.strategy === 'rl_agent' ? 'ATR TP Mult (Legacy Fallback)' : 'ATR TP Multiplier'}
                                 </label>
-                                <input type="number" step="0.1" className="w-full bg-slate-900 border border-line rounded p-2 text-fg text-sm"
+                                <input id="backtest-atr-tp" type="number" step="0.1" className="w-full bg-slate-900 border border-line rounded p-2 text-fg text-sm"
                                     value={shown.atr_tp_mult}
                                     onChange={e => setParams({...params, atr_tp_mult: parseFloat(e.target.value)})} />
                             </div>
                             <div>
-                                <label className="block text-xs text-fg-4 mb-1">
-                                    {params.strategy === 'rl_agent' ? 'ATR SL Mult (Legacy Fallback)' : params.sl_type === 'STRATEGY' ? 'ATR SL Mult (Fallback)' : 'ATR SL Multiplier'}
+                                <label htmlFor="backtest-atr-sl" className="block text-xs text-fg-4 mb-1">
+                                    {params.strategy === 'rl_agent' ? 'ATR SL Mult (Legacy Fallback)' : shown.sl_type === 'STRATEGY' ? 'ATR SL Mult (Fallback)' : 'ATR SL Multiplier'}
                                 </label>
-                                <input type="number" step="0.1" className="w-full bg-slate-900 border border-line rounded p-2 text-fg text-sm"
+                                <input id="backtest-atr-sl" type="number" step="0.1" className="w-full bg-slate-900 border border-line rounded p-2 text-fg text-sm"
                                     value={shown.atr_sl_mult}
                                     onChange={e => setParams({...params, atr_sl_mult: parseFloat(e.target.value)})} />
                             </div>
@@ -2199,26 +2116,26 @@ export default function Backtest() {
                             Minimum SL Points
                         </label>
                         <input id="backtest-minimum-sl-points-33" type="number" className="w-full bg-slate-900 border border-line rounded p-2 text-fg text-sm"
-                            value={params.min_sl_points !== undefined ? params.min_sl_points : 5}
+                            value={shown.min_sl_points}
                             onChange={e => setParams({...params, min_sl_points: parseInt(e.target.value)})} />
                     </div>
 
                     {/* Trailing SL Control */}
                     <div className="col-span-2 flex items-center justify-between mt-2 bg-slate-800/50 p-2 rounded border border-line/50">
                          <div className="flex flex-col">
-                             <label className="text-xs text-fg-3 font-medium">Trailing Stop-Loss</label>
+                             <label htmlFor="backtest-trailing-sl" className="text-xs text-fg-3 font-medium">Trailing Stop-Loss</label>
                              <span className="text-3xs text-fg-5">Move SL to Break-even & Trail</span>
                          </div>
                          <div className="flex items-center gap-3">
-                             <input type="checkbox"
+                             <input id="backtest-trailing-sl" type="checkbox"
                                  checked={!!shown.use_trailing_sl}
                                  onChange={e => setParams({...params, use_trailing_sl: e.target.checked})}
                                  className="w-4 h-4 accent-blue-500"
                              />
-                             {params.use_trailing_sl && (
+                             {shown.use_trailing_sl && (
                                  <div className="flex items-center gap-1">
                                      <span className="text-3xs text-fg-4">Mult:</span>
-                                     <input type="number" step="0.1"
+                                     <input type="number" step="0.1" aria-label="Trailing multiple"
                                          className="w-16 bg-slate-900 border border-line rounded p-1 text-xs text-fg"
                                          value={shown.trailing_sl_mult}
                                          onChange={e => setParams({...params, trailing_sl_mult: parseFloat(e.target.value)})}
@@ -2250,7 +2167,7 @@ export default function Backtest() {
                         />
                     </div>
 
-                    {params.use_ai_confirmation && (
+                    {shown.use_ai_confirmation && (
                         <div className="bg-slate-800/50 p-3 rounded border border-purple-900/30 space-y-3">
                              <div>
                                  <label htmlFor="backtest-select-ai-model-34" className="block text-xs text-fg-4 mb-1">Select AI Model</label>
@@ -2277,7 +2194,7 @@ export default function Backtest() {
                                     type="number"
                                     step="5"
                                     className="w-16 bg-slate-900 border border-line rounded p-1 text-xs text-fg text-right"
-                                    value={(params.ai_confidence_threshold || 0.60) * 100}
+                                    value={Math.round((shown.ai_confidence_threshold || 0.60) * 1000) / 10}
                                     onChange={e => setParams({...params, ai_confidence_threshold: parseFloat(e.target.value) / 100})}
                                  />
                              </div>
@@ -2308,7 +2225,7 @@ export default function Backtest() {
                         />
                     </div>
 
-                    {params.enable_ai_confirmation && (
+                    {shown.enable_ai_confirmation && (
                         <div className="mt-2 pt-2 border-t border-purple-900/30 space-y-3">
                             <div className="flex items-center gap-1.5 text-3xs text-warning/80">
                                 <span>⚠</span>
@@ -2318,7 +2235,7 @@ export default function Backtest() {
                             {/* Model multi-select */}
                             <div>
                                 <div className="flex items-center justify-between mb-1.5">
-                                    <label className="text-3xs text-fg-3 font-medium">Select Models</label>
+                                    <span className="text-3xs text-fg-3 font-medium">Select Models</span>
                                     {(params.ai_models || []).length > 1 && (
                                         <span className="text-3xs text-success">
                                             ⚡ Parallel — signals split across {(params.ai_models || []).length} models
@@ -2406,8 +2323,8 @@ export default function Backtest() {
                                         onChange={e => setParams({...params, ai_concurrency: Math.max(1, parseInt(e.target.value) || 1)})}
                                     />
                                     <p className="text-3xs text-fg-5 mt-0.5">
-                                        {(params.ai_concurrency || 1) > 1
-                                            ? <span className="text-warning/80">⚡ {params.ai_concurrency}× faster — use only for Claude/unlimited models</span>
+                                        {shown.ai_concurrency > 1
+                                            ? <span className="text-warning/80">⚡ {shown.ai_concurrency}× faster — use only for Claude/unlimited models</span>
                                             : 'Safe for all models. Increase for Claude (no quota).'}
                                     </p>
                                 </div>
@@ -2478,11 +2395,11 @@ export default function Backtest() {
                                         </div>
                                         {/* Batched-call control — only meaningful for Claude.ai web (serial-only path) */}
                                         <div>
-                                            <label className="block text-3xs text-warning mb-1">
+                                            <label htmlFor="backtest-claude-batch" className="block text-3xs text-warning mb-1">
                                                 Batch size <span className="text-fg-5">(signals per request, 1–10)</span>
                                             </label>
                                             <div className="flex items-center gap-2">
-                                                <input
+                                                <input id="backtest-claude-batch"
                                                     type="range"
                                                     min="1"
                                                     max="10"
@@ -2576,11 +2493,11 @@ export default function Backtest() {
                                             </div>
                                         </div>
                                         <div>
-                                            <label className="block text-3xs text-cyan-300 mb-1">
+                                            <label htmlFor="backtest-gemini-batch" className="block text-3xs text-cyan-300 mb-1">
                                                 Batch size <span className="text-fg-5">(signals per request, 1–10)</span>
                                             </label>
                                             <div className="flex items-center gap-2">
-                                                <input
+                                                <input id="backtest-gemini-batch"
                                                     type="range"
                                                     min="1"
                                                     max="10"
@@ -2748,7 +2665,7 @@ export default function Backtest() {
                                 {!!params.ai_inflight_review_enabled && (
                                     <>
                                         <p className="ml-6 text-3xs text-fg-4 leading-snug">
-                                            Every <b>{params.ai_inflight_review_interval_min || 15} min</b> the AI re-evaluates each
+                                            Every <b>{shown.ai_inflight_review_interval_min} min</b> the AI re-evaluates each
                                             ACTIVE position and may auto-tighten SL, extend TP, or close early.
                                             Telegram fires on every action so you stay informed.
                                             Doesn't run in backtest.
@@ -2957,36 +2874,15 @@ export default function Backtest() {
                                  <option value="DYNAMIC">Dynamic (Donchian / Recent High-Low)</option>
                              </select>
                              <div className="text-3xs text-fg-5 mt-1">
-                                 {params.breakout_mode === 'ORB' ? 'Trades breakouts of the initial market range (e.g. first 30m).' : 'Trades breakouts of dynamic High/Low channels (Donchian).'}
+                                 {shown.breakout_mode === 'ORB' ? 'Trades breakouts of the initial market range (e.g. first 30m).' : 'Trades breakouts of dynamic High/Low channels (Donchian).'}
                              </div>
                         </div>
                     )}
 
                     {/* RL Agent Target Model Dropdown — hidden when Ensemble Mode is active */}
-                    {params.strategy === 'rl_agent' && !params.use_ensemble && (
+                    {params.strategy === 'rl_agent' && !shown.use_ensemble && (
                         <div className="col-span-2">
-                             <label htmlFor="backtest-target-rl-model-45" className="block text-xs text-blue-300 mb-1 font-bold">Target RL Model</label>
-                             <select id="backtest-target-rl-model-45" 
-                                 className="w-full bg-slate-900 border border-line rounded p-2 text-fg text-sm"
-                                 value={params.model_file || ''}
-                                 onChange={e => setParams({...params, model_file: e.target.value})}
-                             >
-                                 <option value="">-- Select RL Model --</option>
-                                 {rlModels.flatMap((m, idx) => {
-                                     const finalFile = m.model_file || `${m.model_name || m.symbol}_ppo_final.zip`;
-                                     const label = m.model_name ? `${m.model_name} (${m.symbol})` : m.symbol;
-                                     const opts = [
-                                         <option key={`${idx}_f`} value={finalFile}>{label} — Final</option>
-                                     ];
-                                     if (m.best_model) opts.push(
-                                         <option key={`${idx}_b`} value={m.best_model}>{label} — Best (Val)</option>
-                                     );
-                                     return opts;
-                                 })}
-                             </select>
-                             <div className="text-3xs text-fg-5 mt-1">
-                                 Select the specific AI model weights to trade natively. Stop Losses are managed purely by the Neural Network.
-                             </div>
+                            <ModelSelect models={rlModels} resolution={shown.resolution} value={params.model_file || ''} onChange={(file) => setParams({...params, model_file: file})} />
                         </div>
                     )}
 
@@ -3046,7 +2942,7 @@ export default function Backtest() {
                                             onChange={e => setParams({...params, enable_daily_profit_lock: e.target.checked})}
                                         />
                                     </div>
-                                    {(params.enable_daily_profit_lock ?? true) && (
+                                    {shown.enable_daily_profit_lock && (
                                         <div>
                                             <label htmlFor="backtest-lock-after-gain-48" className="block text-xs text-fg-4 mb-1">Lock After Gain (%)</label>
                                             <input id="backtest-lock-after-gain-48" type="number" step="0.1" min="0.1" max="10"
@@ -3068,7 +2964,7 @@ export default function Backtest() {
                                             onChange={e => setParams({...params, enable_daily_loss_filter: e.target.checked})}
                                         />
                                     </div>
-                                    {(params.enable_daily_loss_filter ?? true) && (
+                                    {shown.enable_daily_loss_filter && (
                                         <div>
                                             <label htmlFor="backtest-max-losses-before-block-49" className="block text-xs text-fg-4 mb-1">Max Losses Before Block</label>
                                             <select id="backtest-max-losses-before-block-49"
@@ -3101,46 +2997,8 @@ export default function Backtest() {
                                         onChange={e => setParams({...params, use_ensemble: e.target.checked})}
                                     />
                                 </div>
-                                {params.use_ensemble && (
-                                    <div>
-                                        <label className="block text-xs text-fg-4 mb-1">Select 2+ Models for Majority Vote</label>
-                                        <div className="max-h-40 overflow-y-auto bg-slate-900 border border-line rounded p-2 space-y-1">
-                                            {rlModels.length === 0 && (
-                                                <div className="text-xs text-fg-5 italic">No models available. Train or upload models first.</div>
-                                            )}
-                                            {rlModels.flatMap((m, idx) => {
-                                                const variants = [
-                                                    { file: m.model_file || `${m.model_name || m.symbol}_ppo_final.zip`, tag: 'Final' },
-                                                    ...(m.best_model ? [{ file: m.best_model, tag: 'Best' }] : []),
-                                                ];
-                                                return variants.map(({ file, tag }) => {
-                                                    const selected = (params.ensemble_models || []).includes(file);
-                                                    return (
-                                                        <label key={`${idx}_${tag}`} className={`flex items-center gap-2 text-xs p-1 rounded cursor-pointer hover:bg-slate-800 ${selected ? 'bg-purple-900/30 text-purple-300' : 'text-fg-3'}`}>
-                                                            <input type="checkbox"
-                                                                checked={selected}
-                                                                onChange={e => {
-                                                                    const current = params.ensemble_models || [];
-                                                                    const updated = e.target.checked
-                                                                        ? [...current, file]
-                                                                        : current.filter(f => f !== file);
-                                                                    setParams({...params, ensemble_models: updated});
-                                                                }}
-                                                            />
-                                                            <span>{m.model_name || m.symbol} <span className="text-fg-5">({tag})</span></span>
-                                                            <span className="text-fg-5 ml-auto text-3xs">{file}</span>
-                                                        </label>
-                                                    );
-                                                });
-                                            })}
-                                        </div>
-                                        {(params.ensemble_models || []).length > 0 && (params.ensemble_models || []).length < 2 && (
-                                            <div className="text-3xs text-warning mt-1">⚠ Select at least 2 models for ensemble voting to work.</div>
-                                        )}
-                                        <div className="text-3xs text-fg-5 mt-1">
-                                            Ensemble runs all selected models on the same candles, then takes a majority vote on direction. Improves accuracy by reducing single-model bias.
-                                        </div>
-                                    </div>
+                                {shown.use_ensemble && (
+                                    <ModelVotes models={rlModels} resolution={shown.resolution} value={params.ensemble_models || []} onChange={(files) => setParams({...params, ensemble_models: files})} />
                                 )}
                             </div>
                         </div>
@@ -3190,7 +3048,7 @@ export default function Backtest() {
                             };
                             return (
                                 <div key={key} className="col-span-2">
-                                    <label className="block text-xs text-fg-4 mb-1">{label} <span className="text-fg-5">({selected.length} voting)</span></label>
+                                    <span className="block text-xs text-fg-4 mb-1">{label} <span className="text-fg-5">({selected.length} voting)</span></span>
                                     <div className="flex flex-wrap gap-1.5">
                                         {COUNCIL_MEMBER_OPTIONS.map(id => {
                                             const on = selected.includes(id);
@@ -3209,12 +3067,12 @@ export default function Backtest() {
 
                         return (
                             <div key={key} className={isBool ? "col-span-2 flex items-center justify-between" : ""}>
-                                <label className={isBool ? "text-sm text-fg-4" : "block text-xs text-fg-4 mb-1"}>{label}</label>
+                                <label htmlFor={`backtest-param-${key}`} className={isBool ? "text-sm text-fg-4" : "block text-xs text-fg-4 mb-1"}>{label}</label>
                                 {isBool ? (
-                                    <input type="checkbox" checked={params[key] ?? val}
+                                    <input id={`backtest-param-${key}`} type="checkbox" checked={params[key] ?? val}
                                         onChange={e => setParams({...params, [key]: e.target.checked})} />
                                 ) : enumOpts ? (
-                                    <select className="w-full bg-slate-900 border border-line rounded p-2 text-fg text-sm"
+                                    <select id={`backtest-param-${key}`} className="w-full bg-slate-900 border border-line rounded p-2 text-fg text-sm"
                                         value={params[key] ?? val}
                                         onChange={e => setParams({...params, [key]: e.target.value})}>
                                         {enumOpts.map((opt, i) => (
@@ -3222,7 +3080,7 @@ export default function Backtest() {
                                         ))}
                                     </select>
                                 ) : (
-                                    <input type={typeof val === 'string' ? "text" : "number"} step="0.1" className="w-full bg-slate-900 border border-line rounded p-2 text-fg text-sm"
+                                    <input id={`backtest-param-${key}`} type={typeof val === 'string' ? "text" : "number"} step="0.1" className="w-full bg-slate-900 border border-line rounded p-2 text-fg text-sm"
                                         value={params[key] ?? val}
                                         onChange={e => {
                                             let v = e.target.value;
@@ -3520,17 +3378,19 @@ export default function Backtest() {
                   <button
                     className="ml-1 px-2.5 py-1 text-xs bg-red-800/60 hover:bg-red-800 text-danger rounded border border-red-600/50 transition-colors whitespace-nowrap"
                     title="Stop AI processing — keeps decisions received so far"
-                    onClick={async () => {
+                    onClick={() => {
                       setAiPolling(false);
-                      if (aiJobId) {
-                        try { await axios.post(`${API_URL}/ai-confirmation/cancel/${aiJobId}`); }
-                        catch (err) { console.warn('Failed to cancel the AI confirmation job; it may still be running server-side:', err); }
-                      }
+                      setAiNote({ text: `You stopped the AI. ${result.trades.filter(t => t.ai_decision).length} of ${result.trades.length} trades were judged` });
+                      if (aiJobId) stopAiJob(aiJobId);
                     }}
                   >
                     ⛔ Stop
                   </button>
                 </div>
+              )}
+
+              {aiNote && (
+                <p data-testid="ai-note" className="bg-amber-500/10 border border-amber-500/40 text-warning rounded-lg px-4 py-2 text-sm">{aiNote.text}.</p>
               )}
 
               {/* AI Summary Panel */}
@@ -3678,7 +3538,10 @@ export default function Backtest() {
                   })()}
                   {isComparison && (
                     <p className="text-3xs text-fg-5 mb-2">
-                      Est. using delta ~0.5. Actual premium moves may differ due to IV & time decay.
+                      {resimNote?.mode === aiSlTpView && !aiResimMap && <b className="text-warning">Not re-run: {resimNote.text}. </b>}
+                      {aiResimMap
+                        ? 'Trades re-run by the server on their own candles at these levels, option prices by Black-Scholes. Rejected trades count as ₹0.'
+                        : "Not re-run at these levels yet: a confirmed trade still shows the strategy's own P&L. Rejected trades count as ₹0."}
                     </p>
                   )}
 
@@ -3813,6 +3676,8 @@ export default function Backtest() {
                                   ? <><Check size={9} className="text-success" /> Copied</>
                                   : promptCopyState[`first_${idx}`] === 'copying'
                                   ? <><Copy size={9} className="animate-pulse" /> …</>
+                                  : promptCopyState[`first_${idx}`] === 'error'
+                                  ? <><X size={9} className="text-danger" /> Not copied</>
                                   : <><Copy size={9} /> Prompt</>}
                               </button>
                               {trade.aiConfirmation?.raw_response && (
@@ -3823,6 +3688,8 @@ export default function Backtest() {
                                 >
                                   {responseCopyState[idx] === 'done'
                                     ? <><Check size={9} className="text-success" /> Copied</>
+                                    : responseCopyState[idx] === 'error'
+                                    ? <><X size={9} className="text-danger" /> Not copied</>
                                     : <><Copy size={9} /> Response</>}
                                 </button>
                               )}
@@ -4120,7 +3987,9 @@ export default function Backtest() {
             </div>
           ) : (
             <div className="flex items-center justify-center h-full text-fg-5">
-              Run a backtest to see results
+              {loading ? 'Running the backtest…' : runError
+                ? <p className="text-danger text-sm px-6" data-testid="run-error">The backtest gave no result: {runError}</p>
+                : 'Run a backtest to see results'}
             </div>
           )}
         </div>
@@ -4134,7 +4003,7 @@ export default function Backtest() {
 
       {/* ─── Ask AI for Parameter Suggestions Modal ──────────────────── */}
       {askAiModal.open && (() => {
-          const onClose = () => setAskAiModal(m => ({ ...m, open: false, step: 'config', mode: 'params', model: '', result: null, applyMap: {}, error: null, elapsedMs: 0, sent: null }));
+          const onClose = closeAskAi;
           const isReviewMode = askAiModal.mode === 'review';
           const reviewPreview = isReviewMode && askAiModal.step === 'config' ? buildReviewPayload(askAiModal.holdout) : null;
           const canHoldout = isReviewMode && !!holdoutSplit(result?.trades || []);
@@ -4305,11 +4174,9 @@ export default function Backtest() {
                           const reasoning = askAiModal.result.reasoning || '';
                           const analysis = askAiModal.result.analysis || null;
                           const asArr = v => Array.isArray(v) ? v.filter(Boolean) : (v ? [v] : []);
-                          const catalog = askAiModal.sent?.catalog || null;
-                          const labelOf = Object.fromEntries((catalog || []).map(c => [c.key, c.label]));
-                          const checks = catalog
-                              ? checkSuggestions(suggested, catalog)
-                              : Object.keys(suggested).map(k => ({ key: k, value: suggested[k], current: params[k], status: 'ok', note: null }));
+                          const catalog = askAiModal.sent?.catalog || [];
+                          const labelOf = Object.fromEntries(catalog.map(c => [c.key, c.label]));
+                          const checks = checkSuggestions(suggested, catalog);
                           const why = Object.fromEntries(asArr(analysis && analysis.changes).filter(c => c && c.param).map(c => [c.param, c]));
                           const keys = checks.filter(c => c.status !== 'invalid').map(c => c.key);
                           const selectedCount = keys.filter(k => askAiModal.applyMap[k]).length;
@@ -4443,7 +4310,7 @@ export default function Backtest() {
                                       </details>
                                   )}
 
-                                  {keys.length > 0 && (
+                                  {isReviewMode && keys.length > 0 && (
                                       <p className="text-3xs text-fg-5">
                                           {askAiModal.sent?.cutoffDate
                                               ? <>The AI did not see trades from {askAiModal.sent.cutoffDate} on. <b>Apply &amp; re-test</b> re-runs the backtest with the ticked settings and shows whether they helped on that hidden period.</>
@@ -4502,7 +4369,7 @@ export default function Backtest() {
           role="dialog"
           aria-modal="true"
           aria-label={`Trade ${tradeChart.idx + 1} chart`}
-          onClick={() => setTradeChart(null)}
+          onClick={closeTradeChart}
         >
           {/* Presentational: exists only to stop the click bubbling to the
               backdrop — it is not itself an control. */}
@@ -4520,7 +4387,7 @@ export default function Backtest() {
                     : 'Entry candle through the end of the exit day.'}
                 </div>
               </div>
-              <button type="button" onClick={() => setTradeChart(null)} className="p-1 rounded text-fg-5 hover:text-fg-2 hover:bg-slate-700/60" aria-label="Close">
+              <button type="button" onClick={closeTradeChart} className="p-1 rounded text-fg-5 hover:text-fg-2 hover:bg-slate-700/60" aria-label="Close">
                 <X className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>

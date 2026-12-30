@@ -39,7 +39,7 @@
  * only draws. `perTrade` is total ÷ n and is rendered as-is — never recomposed
  * from win rate, which would charge every scratch trade as an average loss.
  */
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import axios from 'axios';
 import {
@@ -415,17 +415,20 @@ export default function TickResults() {
         try { localStorage.setItem(BASIS_STORAGE, basis); } catch { /* private mode — the choice just won't persist */ }
     }, [basis]);
 
+    const lastAsk = useRef(0);
     const fetchAll = useCallback(async () => {
+        const ask = ++lastAsk.current;   // a slow answer about the last window or basis never replaces this one's
         setLoading(true); setErr(null);
         try {
             const params = { basis };
             if (days !== 'all') params.days = days;
             const res = await axios.get(`${API_URL}/analytics/tick-portfolio`, { params });
-            setData(res.data);
+            if (ask === lastAsk.current) setData({ ...res.data, shown: { basis, days } });
         } catch (e) {
+            if (ask !== lastAsk.current) return;
             setErr(e.response?.data?.error || e.message);
             setData(null);
-        } finally { setLoading(false); }
+        } finally { if (ask === lastAsk.current) setLoading(false); }
     }, [basis, days]);
 
     useEffect(() => { fetchAll(); }, [fetchAll]);
@@ -505,6 +508,9 @@ export default function TickResults() {
     const axisTick = { fontSize: ct.type['5xs'], fill: ct.text.secondary };
 
     const basisMeta = BASES.find((b) => b.id === basis) || BASES[0];
+    // What the figures on the page belong to: the last pick's until this one's arrive.
+    const shown = data?.shown || { basis, days };
+    const behind = shown.basis !== basis || shown.days !== days;
     const basisTotals = data?.bases || {};
 
     const stratCols = [
@@ -569,6 +575,7 @@ export default function TickResults() {
                 subtitle="Every tick strategy's realised book. The management page shows what is running; this shows what it earned."
                 badges={[
                     <ModeChip key="mode" mode="PAPER" title="The tick engine places no broker orders — every fill here is simulated" />,
+                    behind ? <Chip key="behind" tone="warning" title="The new figures are being read">still {BASES.find((b) => b.id === shown.basis)?.label}, {DAY_OPTS.find((o) => o.v === shown.days)?.label}</Chip> : null,
                     data ? <Chip key="n" tone="neutral" title="Closed trades in this window on the selected basis">{int(summary.trades)} trades</Chip> : null,
                     data && n(cov.open) > 0 ? <StatusBadge key="open" level="info" title="Still running — no realised P&L yet, so excluded from every series">{int(cov.open)} open</StatusBadge> : null,
                 ].filter(Boolean)}
@@ -643,7 +650,7 @@ export default function TickResults() {
 
             {loading && !data ? (
                 <div className="space-y-3"><SkeletonTiles count={6} cols={6} /><Skeleton lines={8} /></div>
-            ) : !data || !summary.trades ? (
+            ) : err ? null : !data || !summary.trades ? (
                 <EmptyState
                     icon={Zap}
                     title="No closed tick trades in this window"
@@ -673,7 +680,7 @@ export default function TickResults() {
                         />
                     </StatRow>
 
-                    <CostReality cost={data.costModel} basis={basis} />
+                    <CostReality cost={data.costModel} basis={shown.basis} />
 
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
                         <Card docs="tick-results#summary" title="Daily net P&L" subtitle="By exit day IST. Drag to zoom.">
@@ -792,6 +799,7 @@ export default function TickResults() {
                         {int(cov.closed)} closed · {int(cov.priced)} priced on this basis
                         {n(cov.missingOptionEstimate) > 0 ? ` · ${int(cov.missingOptionEstimate)} excluded` : ''}
                         {n(cov.open) > 0 ? ` · ${int(cov.open)} still open` : ''}
+                        {n(cov.capped) > 0 ? ` · only the newest ${int(cov.capped)} are read` : ''}
                         {' · '}all figures are PAPER — the tick engine places no broker orders.
                     </p>
                 </>

@@ -68,7 +68,7 @@ export const INSTRUMENT_CONFIG = {
     "BSE:SENSEX-INDEX": {
         underlying: "SENSEX",
         exchange: "BSE",
-        lotSize: 20,      // SEBI Nov 2024 Revision
+        lotSize: 20,      // for expiries up to 31-Dec-2026; 25 from the 7-Jan-2027 one. Orders ask the contract itself (backend tradedLot).
         strikeStep: 100,
         expiryDay: 4,      // Thursday
         expiryType: "WEEKLY", // Both Weekly and Monthly
@@ -90,12 +90,12 @@ export const INSTRUMENT_CONFIG = {
     // backend/logic/constants.js, which tests/engine/marketFacts.test.js pins to
     // the exchange evidence (and pins THIS file to the backend's).
     "NSE:RELIANCE-EQ": { underlying: "RELIANCE", exchange: "NSE", lotSize: 500, strikeStep: 10, expiryDay: 2, expiryType: "MONTHLY", min_sl_range: [1, 5], marginPct: 0.22 },
-    "NSE:HDFCBANK-EQ": { underlying: "HDFCBANK", exchange: "NSE", lotSize: 650, strikeStep: 10, expiryDay: 2, expiryType: "MONTHLY", min_sl_range: [1, 5], marginPct: 0.22 },
+    "NSE:HDFCBANK-EQ": { underlying: "HDFCBANK", exchange: "NSE", lotSize: 750, strikeStep: 10, expiryDay: 2, expiryType: "MONTHLY", min_sl_range: [1, 5], marginPct: 0.22 },
     "NSE:ICICIBANK-EQ": { underlying: "ICICIBANK", exchange: "NSE", lotSize: 700, strikeStep: 10, expiryDay: 2, expiryType: "MONTHLY", min_sl_range: [1, 5], marginPct: 0.22 },
     "NSE:SBIN-EQ": { underlying: "SBIN", exchange: "NSE", lotSize: 750, strikeStep: 10, expiryDay: 2, expiryType: "MONTHLY", min_sl_range: [0.5, 3], marginPct: 0.22 },
-    "NSE:INFY-EQ": { underlying: "INFY", exchange: "NSE", lotSize: 400, strikeStep: 20, expiryDay: 2, expiryType: "MONTHLY", min_sl_range: [1, 5], marginPct: 0.22 },
-    "NSE:TCS-EQ": { underlying: "TCS", exchange: "NSE", lotSize: 225, strikeStep: 20, expiryDay: 2, expiryType: "MONTHLY", min_sl_range: [2, 8], marginPct: 0.22 },
-    "NSE:TMPV-EQ": { underlying: "TMPV", exchange: "NSE", lotSize: 1600, strikeStep: 5, expiryDay: 2, expiryType: "MONTHLY", marginPct: 0.22 },
+    "NSE:INFY-EQ": { underlying: "INFY", exchange: "NSE", lotSize: 500, strikeStep: 20, expiryDay: 2, expiryType: "MONTHLY", min_sl_range: [1, 5], marginPct: 0.22 },
+    "NSE:TCS-EQ": { underlying: "TCS", exchange: "NSE", lotSize: 250, strikeStep: 20, expiryDay: 2, expiryType: "MONTHLY", min_sl_range: [2, 8], marginPct: 0.22 },
+    "NSE:TMPV-EQ": { underlying: "TMPV", exchange: "NSE", lotSize: 1750, strikeStep: 2.5, expiryDay: 2, expiryType: "MONTHLY", marginPct: 0.22 },
     "NSE:MARUTI-EQ": { underlying: "MARUTI", exchange: "NSE", lotSize: 50, strikeStep: 100, expiryDay: 2, expiryType: "MONTHLY", marginPct: 0.22 },
     "NSE:AXISBANK-EQ": { underlying: "AXISBANK", exchange: "NSE", lotSize: 625, strikeStep: 10, expiryDay: 2, expiryType: "MONTHLY", marginPct: 0.22 },
     "NSE:BAJFINANCE-EQ": { underlying: "BAJFINANCE", exchange: "NSE", lotSize: 750, strikeStep: 10, expiryDay: 2, expiryType: "MONTHLY", marginPct: 0.22 },

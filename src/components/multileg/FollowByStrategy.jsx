@@ -32,6 +32,8 @@ import {
     verdictTone, holdText, bestTimeOf, howToProfit, roleText, buyState, sortStrategies, bookedLabelOf, bookedSummaryLabel, pfText,
 } from './legStopFollowFormat.js';
 import FollowResults from './FollowResults.jsx';
+import { LegStopBuyLink, LegStopBuysLine } from '../singleleg/legstop/LegStopLinks.jsx';
+import useLegStopLinks from '../singleleg/legstop/useLegStopLinks.js';
 
 export const FOLLOW_BY_DEP_PATH = '/api/multileg/follows/by-deployment';
 const EXIT_ORDER = ['tp15', 'm15', 'm30', 'm60', 'eod', 'tp30sl20', 'tp50sl25'];
@@ -181,8 +183,8 @@ function AllStrategies({ data, rule, onPick, narrow }) {
 
 // ── one strategy ────────────────────────────────────────────────────────────────────────────────────
 
-/** The past-data answer per trigger: the sentence, the hold, the best time, the verdict. */
-function HowToProfit({ sec, rule, study }) {
+/** The past-data answer per trigger: the sentence, the hold, the best time, the verdict. `ownLink(trigger)` = its leg-stop buy. */
+function HowToProfit({ sec, rule, study, ownLink = null }) {
     const trig = (rule.triggers || []).map((t) => t.key).filter((k) => sec?.triggers?.[k]);
     if (!sec) {
         return (
@@ -206,6 +208,7 @@ function HowToProfit({ sec, rule, study }) {
                             <span className="text-xs font-medium text-fg-2">{triggerPlain(k)}</span>
                             <VerdictChip v={t.verdict} />
                             <span className="text-fg-5">{t.priced} buy{t.priced === 1 ? '' : 's'} over {t.days} day{t.days === 1 ? '' : 's'}{t.first < t.n ? ` · ${t.n - t.first} joined another strategy's` : ''}</span>
+                            {ownLink && <span className="ml-auto">{ownLink(k)}</span>}
                         </div>
                         {best ? (
                             <>
@@ -245,8 +248,10 @@ function ExitTable({ rule, rows, cell, testid }) {
     );
 }
 
-function OneStrategy({ data, id, rule, narrow }) {
+function OneStrategy({ data, id, rule, narrow, links = null }) {
     const row = (data.rows || []).find((r) => r.deploymentId === id) || null;
+    const canFollow = !!links && row?.exists !== false;              // a deleted strategy gives no signal any more
+    const own = canFollow ? links.get(id) || [] : [];
     const sec = data.deployment?.study || null;
     const L = row?.live || null;
     const trig = (rule.triggers || []).map((t) => t.key);
@@ -263,9 +268,10 @@ function OneStrategy({ data, id, rule, narrow }) {
                 {row && !row.exists && <Chip tone="muted">deleted</Chip>}
                 {L ? <span className="text-2xs text-fg-4">{L.follows} paper buy{L.follows === 1 ? '' : 's'} in {data.days} days{L.joined ? ` (${L.joined} joined another strategy's)` : ''}{L.open ? ` · ${L.open} being followed now` : ''}</span> : null}
             </div>
+            {canFollow && <LegStopBuysLine sourceId={id} list={own} />}
             <Card variant="inset" title="How this strategy's losing legs could make money (past data)" storageKey="fold:multi-leg|follow-by-strategy-how"
                 summary={sec?.best ? `${triggerPlain(sec.best.trigger)} → ${gridLabel(sec.best.key)}` : 'no past data'}>
-                <HowToProfit sec={sec} rule={rule} study={data.study} />
+                <HowToProfit sec={sec} rule={rule} study={data.study} ownLink={canFollow ? (k) => <LegStopBuyLink sourceId={id} trigger={k} list={own} /> : null} />
             </Card>
             <Card variant="inset" title={`New paper buys (${data.days} days): every way of selling`} storageKey="fold:multi-leg|follow-by-strategy-live"
                 summary={L?.booked?.n ? `booked ${inr(L.booked.total, { sign: true })} over ${L.booked.n}` : 'none closed yet'}>
@@ -354,7 +360,8 @@ function VerdictRules({ rule }) {
     );
 }
 
-export function FollowByStrategyView({ data, one = null, days, onDays, onPick = null, onStudy = null, busy = false, narrow = false }) {
+/** `links`: a Map (strategy id → its leg-stop buys) shows the way to them; null hides it (not allowed, or not read). */
+export function FollowByStrategyView({ data, one = null, days, onDays, onPick = null, onStudy = null, busy = false, narrow = false, links = null }) {
     if (!data) return null;
     const rule = data.rule || {};
     const study = data.study;
@@ -382,7 +389,7 @@ export function FollowByStrategyView({ data, one = null, days, onDays, onPick = 
             )}
             {job.error && <StatusBadge level="critical">Last study failed: {job.error}</StatusBadge>}
             {data.noSource > 0 && <p className="text-3xs text-fg-5">{data.noSource} follow record{data.noSource === 1 ? '' : 's'} name no strategy and are left out.</p>}
-            {one ? <OneStrategy data={data} id={one} rule={rule} narrow={narrow} /> : <AllStrategies data={data} rule={rule} onPick={onPick} narrow={narrow} />}
+            {one ? <OneStrategy data={data} id={one} rule={rule} narrow={narrow} links={links} /> : <AllStrategies data={data} rule={rule} onPick={onPick} narrow={narrow} />}
             <VerdictRules rule={rule} />
         </div>
     );
@@ -399,6 +406,7 @@ export default function FollowByStrategy({ deploymentId = 'all', onPickDeploymen
     const [days, setDays] = useLocalStorage('ml.followByStrategy.days', 30, { validate: (v) => DAY_OPTIONS.includes(v) });
     const [state, setState] = useState({ key: null, data: null, err: null });
     const [busy, setBusy] = useState(false);
+    const buys = useLegStopLinks();
     const one = deploymentId && deploymentId !== 'all' ? String(deploymentId) : null;
     const key = `${days}|${one || 'all'}`;
     const load = useCallback(async () => {
@@ -423,7 +431,7 @@ export default function FollowByStrategy({ deploymentId = 'all', onPickDeploymen
             {state.data && (
                 <div className={fresh ? '' : 'opacity-60'}>
                     <FollowByStrategyView data={state.data} one={fresh ? one : (state.data.deployment?.deploymentId || null)} days={days} onDays={setDays}
-                        onPick={onPickDeployment} onStudy={onStudy} busy={busy} narrow={narrow} />
+                        onPick={onPickDeployment} onStudy={onStudy} busy={busy} narrow={narrow} links={buys.bySource} />
                 </div>
             )}
         </div>

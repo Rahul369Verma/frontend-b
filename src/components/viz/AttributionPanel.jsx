@@ -4,6 +4,7 @@ import {
     Findings, StatusBadge, Placeholder,
 } from './primitives';
 import { inr, num, useChartTheme } from './tokens';
+import { strategyLabel } from '../singleleg/legstop/legStopFormat.js';
 
 /**
  * P&L attribution + transaction-cost analysis.
@@ -58,7 +59,7 @@ export default function AttributionPanel({ data, context = 'live' }) {
     const attributionCoverage = o.trades > 0 ? o.fullAttribution / o.trades : 0;
 
     const strategyRows = Object.entries(data.byStrategy || {})
-        .map(([name, s]) => ({ _key: name, name, ...s }))
+        .map(([name, s]) => ({ _key: name, name: strategyLabel(name), ...s }))
         .sort((a, b) => a.netPnl - b.netPnl);
 
     const hourRows = Object.entries(data.byHour || {})

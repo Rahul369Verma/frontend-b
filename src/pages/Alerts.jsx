@@ -30,6 +30,7 @@ import { useConfirm } from '../components/confirmContext.js';
 import { toast } from '../components/toastStore.js';
 import { pollInterval, usePolling } from '../hooks/usePolling.js';
 import useRemWidth from '../hooks/useRemWidth.js';
+import WholeNumberInput from '../components/WholeNumberInput.jsx';
 import DocLink from '../components/DocLink.jsx';
 import {
     LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, Cell,
@@ -684,6 +685,7 @@ function BatchReplayResult({ job, api }) {
     const [open, setOpen] = useState(null);   // { key, loading } | { key, item } | { key, error } | { key, replay: true }
     // A large batch keeps summaries only; one screen's full view is then a replay of it alone.
     const [alone, setAlone] = useReplayJob(api);
+    const openKey = useRef(null);   // the screen whose own replay was asked for last
     const ref = useRef(null);
     const rem = useRemWidth(ref);
     const layout = rem == null || rem >= WIDE_REM ? 'wide' : rem >= MEDIUM_REM ? 'medium' : 'cards';
@@ -726,14 +728,16 @@ function BatchReplayResult({ job, api }) {
     const anyResult = ran.find(r => r.result)?.result;
     const lucky = Math.round(ran.length / 20);
     const toggle = async (r) => {
+        openKey.current = null;
         if (open?.key === r.key) { setOpen(null); return; }
         if (r.error) { setOpen({ key: r.key, error: r.error }); return; }
         if (r.result?.detail === 'summary') {
-            setOpen({ key: r.key, replay: true });
+            setOpen({ key: r.key, replay: true }); setAlone(null);   // not the last screen's result under this one's name
+            openKey.current = r.key;
             try {
                 const d = await api.post('/replay', { query: r.query, universe: r.universe, minTurnoverCr: r.minTurnoverCr, sortBy: r.sortBy, sortDir: r.sortDir, maxPerDay: r.maxPerDay, newOnly: r.newOnly, sessions: job.params?.sessions, horizons: job.params?.horizons });
-                setAlone({ id: d.jobId, status: 'running', progress: {} });
-            } catch (e) { setOpen({ key: r.key, error: e?.response?.data?.error || errText(e) }); }
+                if (openKey.current === r.key) setAlone({ id: d.jobId, status: 'running', progress: {} });
+            } catch (e) { setOpen(o => (o?.key === r.key ? { key: r.key, error: errText(e) } : o)); }
             return;
         }
         setOpen({ key: r.key, loading: true });
@@ -861,6 +865,7 @@ function ScreenerTab({ api, fields, presets, universes, draft, setDraft, onSaveA
     };
 
     const run = async () => {
+        if (running || !draft.query.trim()) return;   // Ctrl+Enter is not a disabled button
         setRunning(true); setQErr(null);
         try {
             const r = await api.post('/scan', { query: draft.query, universe: draft.universe, minTurnoverCr: Number(draft.minTurnoverCr) || 0, sortBy: draft.sortBy || null, sortDir: draft.sortDir, limit: 200, live: draft.live });
@@ -915,7 +920,7 @@ function ScreenerTab({ api, fields, presets, universes, draft, setDraft, onSaveA
                         {tickedPresets.length > 0 && <button type="button" onClick={() => setTicked(new Set())} className="text-2xs text-fg-4 underline hover:text-fg-2">clear</button>}
                         <span className="inline-flex items-center gap-1.5">
                             <label className="text-3xs text-fg-5" htmlFor="sp-sessions">Sessions</label>
-                            <input id="sp-sessions" type="number" min="20" max={maxReplay} value={replaySessions} onChange={(e) => setReplaySessions(Math.min(maxReplay, Number(e.target.value) || 200))}
+                            <WholeNumberInput id="sp-sessions" min={20} max={maxReplay} value={replaySessions} onChange={setReplaySessions}
                                 title={`How many past sessions to replay — up to ${maxReplay} (≈${Math.round(maxReplay / 250)} years), as far back as the stored history allows`}
                                 className="w-20 bg-surface-2 border border-line rounded px-1.5 py-1 text-xs text-fg-2" />
                         </span>
@@ -1052,7 +1057,7 @@ function ScreenerTab({ api, fields, presets, universes, draft, setDraft, onSaveA
                             </button>
                             <span className="inline-flex items-center gap-1.5 ml-auto">
                                 <label className="text-3xs text-fg-5" htmlFor="replay-sessions">Replay sessions</label>
-                                <input id="replay-sessions" type="number" min="20" max={maxReplay} value={replaySessions} onChange={(e) => setReplaySessions(Math.min(maxReplay, Number(e.target.value) || 200))}
+                                <WholeNumberInput id="replay-sessions" min={20} max={maxReplay} value={replaySessions} onChange={setReplaySessions}
                                     title={`Up to ${maxReplay} sessions (≈${Math.round(maxReplay / 250)} years) — as far back as the stored history allows. A longer backfill on the Data tab adds history.${limits?.replayThreads > 1 ? ` Runs on up to ${limits.replayThreads} CPU threads.` : ''}`}
                                     className="w-20 bg-surface-2 border border-line rounded px-1.5 py-1 text-xs text-fg-2" />
                                 <label className="text-3xs text-fg-5" htmlFor="replay-horizons" title="Sessions to hold after each signal before selling — up to 6 values between 1 and 120, e.g. 3, 10, 40. 1 = intraday: in at the next open, out at that day's close">Sell after</label>
@@ -1060,7 +1065,7 @@ function ScreenerTab({ api, fields, presets, universes, draft, setDraft, onSaveA
                                     className={`w-24 bg-surface-2 border rounded px-1.5 py-1 text-xs text-fg-2 ${horizons.length ? 'border-line' : 'border-danger'}`} placeholder="5, 10, 20" />
                                 <label className="text-3xs text-fg-5" htmlFor="replay-cap" title="If you can only act on a few signals a day: keep the top N by the sort field. 0 = take every signal.">Max/day</label>
                                 <input id="replay-cap" type="number" min="0" max="50" value={maxPerDay} onChange={(e) => setMaxPerDay(Math.max(0, Number(e.target.value) || 0))} className="w-14 bg-surface-2 border border-line rounded px-1.5 py-1 text-xs text-fg-2" />
-                                <button type="button" onClick={startReplay} disabled={!draft.query.trim() || replay?.status === 'running'}
+                                <button type="button" onClick={startReplay} disabled={!draft.query.trim() || !horizons.length || replay?.status === 'running'}
                                     title="Replay this screen over stored history: entry next open, excess vs the universe"
                                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-line text-xs text-fg-3 hover:bg-card-2 disabled:opacity-50">
                                     <FlaskConical className="w-3.5 h-3.5" aria-hidden="true" /> Test on history
@@ -1123,7 +1128,7 @@ function ScreenerTab({ api, fields, presets, universes, draft, setDraft, onSaveA
 // ── alerts tab ───────────────────────────────────────────────────────────
 const blankAlert = (d = {}) => ({
     name: d.name || '', description: '', query: d.query || '', presetId: d.presetId || null, universe: d.universe || 'ALL',
-    minTurnoverCr: Number(d.minTurnoverCr) || 1, sortBy: d.sortBy || null, sortDir: d.sortDir || 'desc', limit: 25,
+    minTurnoverCr: d.minTurnoverCr == null || d.minTurnoverCr === '' ? 1 : Number(d.minTurnoverCr) || 0, sortBy: d.sortBy || null, sortDir: d.sortDir || 'desc', limit: 25,
     times: d.times && d.times.length ? d.times : ['08:45', '20:30'], days: [1, 2, 3, 4, 5], live: d.live || 'auto',
     enabled: true, notifyTelegram: true, notifyOn: 'new', cooldownDays: 3,
 });
@@ -1195,13 +1200,15 @@ function AlertEditor({ open, initial, universes, onClose, onSaved, api, fields =
 function RunHistory({ alert, onClose, api, fieldsByName }) {
     const [runs, setRuns] = useState(null);   // keyed by alert id at the call site
     const [open, setOpen] = useState(null);
+    const [err, setErr] = useState(null);
     useEffect(() => {
         if (!alert) return;
-        api.get(`/alerts/${alert._id}/runs`).then(r => setRuns(Array.isArray(r?.runs) ? r.runs : [])).catch(e => toast.error(errText(e)));
+        api.get(`/alerts/${alert._id}/runs`).then(r => setRuns(Array.isArray(r?.runs) ? r.runs : [])).catch(e => setErr(errText(e)));
     }, [alert, api]);
     return (
         <Modal open={!!alert} onClose={onClose} title={`History — ${alert?.name || ''}`} width="max-w-4xl">
-            {!runs && <Spinner />}
+            {err && <EmptyState icon={AlertTriangle} title="The history could not be read">{err}</EmptyState>}
+            {!runs && !err && <Spinner />}
             {runs && !runs.length && <Placeholder>No runs yet.</Placeholder>}
             {runs && runs.length > 0 && (
                 <ul className="space-y-2">
@@ -1238,6 +1245,7 @@ function AlertsTab({ api, universes, editing, setEditing, onChanged, fields = []
     const fieldsByName = useMemo(() => new Map(fields.map(f => [f.name, f])), [fields]);
     const confirm = useConfirm();
     const [alerts, setAlerts] = useState(null);
+    const [loadErr, setLoadErr] = useState(null);
     const [busy, setBusy] = useState({});
     const [history, setHistory] = useState(null);
     // Several alerts tested on history together (one pass; each keeps its own settings).
@@ -1258,7 +1266,8 @@ function AlertsTab({ api, universes, editing, setEditing, onChanged, fields = []
         sessions: bSessions, horizons: bHorizons,
     }, setBatch);
     const load = useCallback(async () => {
-        try { const r = await api.get('/alerts'); setAlerts(Array.isArray(r?.alerts) ? r.alerts : []); } catch (e) { toast.error(errText(e)); setAlerts([]); }
+        // a list that could not be read is not an empty one: what was read before stays
+        try { const r = await api.get('/alerts'); setAlerts(Array.isArray(r?.alerts) ? r.alerts : []); setLoadErr(null); } catch (e) { setLoadErr(errText(e)); }
         onChanged?.();   // the tab badge and header read /status; refresh it now, not on the next 30 s poll
     }, [api, onChanged]);
     useEffect(() => { load(); }, [load]);
@@ -1287,7 +1296,10 @@ function AlertsTab({ api, universes, editing, setEditing, onChanged, fields = []
                 <p className="text-2xs text-fg-5 max-w-2xl">Each alert runs its screen at the listed IST times and sends Telegram only for stocks that <b>newly</b> match since its last run (or every run, if you choose). Every run is recorded with what it was based on and what it could not evaluate.</p>
                 <button type="button" onClick={() => setEditing(blankAlert())} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-primary text-on-primary text-xs font-medium"><BellRing className="w-3.5 h-3.5" aria-hidden="true" /> New alert</button>
             </div>
-            {!alerts && <Spinner />}
+            {loadErr && (
+                <div role="alert" className="text-2xs text-danger">The alerts could not be read{alerts ? ' again: these are from the last time' : ''} ({loadErr}). <button type="button" onClick={load} className="underline">Try again</button></div>
+            )}
+            {!alerts && !loadErr && <Spinner />}
             {alerts && !alerts.length && <EmptyState icon={BellRing} title="No alerts yet">Build a screen on the Screener tab (or pick a starting point) and use “Save as alert”.</EmptyState>}
             {alerts && alerts.length > 0 && (
                 <div className="rounded border border-line bg-card px-3 py-2 space-y-1.5">
@@ -1299,7 +1311,7 @@ function AlertsTab({ api, universes, editing, setEditing, onChanged, fields = []
                         <span className={`text-2xs ${pickedAlerts.length > maxBatch ? 'text-danger' : 'text-fg-5'}`}>{pickedAlerts.length} selected{pickedAlerts.length > maxBatch ? ` — at most ${maxBatch} at once` : ''}</span>
                         <span className="inline-flex items-center gap-1.5">
                             <label className="text-3xs text-fg-5" htmlFor="batch-sessions">Sessions</label>
-                            <input id="batch-sessions" type="number" min="20" max={maxReplay} value={bSessions} onChange={(e) => setBSessions(Math.min(maxReplay, Number(e.target.value) || 250))}
+                            <WholeNumberInput id="batch-sessions" min={20} max={maxReplay} value={bSessions} onChange={setBSessions}
                                 title={`Up to ${maxReplay} sessions (≈${Math.round(maxReplay / 250)} years), as far back as the stored history allows`}
                                 className="w-20 bg-surface-2 border border-line rounded px-1.5 py-1 text-xs text-fg-2" />
                         </span>
@@ -1587,7 +1599,7 @@ export default function Alerts() {
         try {
             const st = await api.get('/status');
             setStatus(st && typeof st === 'object' && !Array.isArray(st) ? st : { error: 'The screener API answered with something unexpected — is the backend on a version with /api/screener?' });
-        } catch (e) { setStatus(s => s || { error: errText(e) }); }
+        } catch (e) { setStatus(s => (s && !s.error ? { ...s, stale: errText(e) } : { error: errText(e) })); }
     }, [api]);
     useEffect(() => {
         // Every read is shape-checked: a proxy error page or an older backend answers
@@ -1625,6 +1637,7 @@ export default function Alerts() {
                     The server backfills a year automatically ~90 s after it starts (about 5-8 minutes). You can also start it from the Data tab.
                 </EmptyState>
             )}
+            {status?.stale && <div role="alert" className="text-2xs text-warning">The last status could not be read ({status.stale}): the figures on this page are from the read before.</div>}
             {status?.error && <EmptyState icon={AlertTriangle} title="Screener API unreachable">{status.error}</EmptyState>}
             <div className="flex items-center gap-2">
                 <Tabs className="flex-1" value={tab} onChange={setTab} ariaLabel="Stock alerts sections"

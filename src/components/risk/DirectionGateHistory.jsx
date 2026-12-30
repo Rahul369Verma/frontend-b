@@ -181,12 +181,14 @@ export default function DirectionGateHistory() {
     const [days, setDays] = useState(90);
     const [data, setData] = useState(null);
     const [err, setErr] = useState(null);
+    const asked = useRef(0);          // a slow answer for the range before must not land on the one chosen now
     const load = useCallback(async () => {
+        const mine = ++asked.current;
         try {
             const r = await axios.get(`${API_URL}/analytics/direction-confidence/history`, { params: { days } });
-            setData(r.data); setErr(null);
+            if (mine === asked.current) { setData(r.data); setErr(null); }
         } catch (e) {
-            setErr(e?.response?.data?.error || e.message);
+            if (mine === asked.current) setErr(e?.response?.data?.error || e.message);
         }
     }, [days]);
     usePolling(load, 60000);
