@@ -31,7 +31,23 @@ A banner shows the current state: **PAUSED** (and who paused it), **HALTED** (an
         {
             id: 'summary',
             title: 'Summary tiles',
-            md: `**Strategies** (how many exist), **Active** (how many are running), **Open Paper Positions** and **Today's Net P&L (all strategies)** — an estimate after option charges and slippage.`,
+            md: `**Strategies** (how many exist), **Active** (how many are running), **Open Paper Positions** and **Today's Net P&L (all strategies)** — an estimate after option charges and slippage. Under it: the loss at which the engine halts, and today's entries out of the day's [limit](#limits).`,
+        },
+        {
+            id: 'limits',
+            title: 'Day limits',
+            md: `Two limits for all tick strategies together. A change works at once and stays after a restart.
+
+| Limit | Default | When it is reached |
+|---|---|---|
+| **Daily loss limit (₹)** | ₹1,00,000 | The engine halts: no new entries. Open positions still exit normally. |
+| **Entries a day** | 50 | The same. |
+
+**0 means no limit.** Next to each box the page says whether the number is the **default** or **yours**; **use the default** goes back to it.
+
+A halt caused by a limit ends by itself at 09:15 on the next trading day. It also ends at once when you raise the limit past today's number. **Resume** alone does not last, because the engine halts again while the limit is still reached. A halt you made yourself is never lifted by a limit.
+
+The loss is today's estimated net P&L of the paper trades, after charges and slippage. No real money is involved. The limit for the real trading engine is a different one: [Settings](settings#risk-limits).`,
         },
         {
             id: 'strategies',

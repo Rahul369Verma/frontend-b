@@ -12,27 +12,27 @@ import { inr } from '../viz/tokens';
 const SOURCE_LABEL = { SPOT: 'Spot price (index)', FUTURES: 'Futures price (current month)' };
 
 /** Whether the value in use is the default or one that was saved, with the way back. */
-function Whose({ a, k, show }) {
+export function Whose({ a, k, show }) {
   const { saved, defaults } = a.s;
   if (saved?.[k] == null) return <span className="text-2xs text-fg-5">default</span>;
   const same = saved[k] === defaults[k];
   return <span className="text-2xs text-fg-5">{same ? 'yours, same as the default' : <>yours · default {show(defaults[k])}</>}</span>;
 }
 
-function Row({ title, doc, text, children }) {
+export function Row({ title, doc, text, children }) {
   return (
     <div className="p-4 bg-slate-900/50 rounded-lg border border-line flex flex-wrap items-center justify-between gap-3">
       <div className="min-w-0 max-w-xl">
         <h3 className="text-fg font-medium">{title} <DocLink to={doc} /></h3>
         <div className="text-sm text-fg-4">{text}</div>
       </div>
-      <div className="flex items-center gap-2">{children}</div>
+      <div className="flex flex-wrap items-center gap-2">{children}</div>
     </div>
   );
 }
 
 /** A number saved when the box is left or Enter is pressed, and only when it was changed. */
-function SavedNumber({ label, value, onSave, ...rest }) {
+export function SavedNumber({ label, value, onSave, ...rest }) {
   const [text, setText] = useState(null);
   const commit = async () => {
     const t = text;

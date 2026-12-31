@@ -27,6 +27,7 @@ import QuickTrade from './QuickTrade';
 import StrikePicker from './StrikePicker';
 import Pop, { IconButton, PopItem } from './Pop';
 import TopBar from './TopBar';
+import WatchBar from './trader/WatchBar';
 import { inr, istTime, lotsText, px } from './fmt';
 
 const PANELS = [['trade', 'Trade'], ['chain', 'Option chain'], ['depth', 'Depth & OI']];
@@ -113,6 +114,7 @@ export default function Terminal({ session, onLeave, onSettings }) {
         setGoing({ pct: 0 });
         try { await session.nextDay({ onProgress: (p) => setGoing({ pct: p.pct || 0, phase: p.phase }) }); await openFirst(session); } catch (e) { if (e.name !== 'AbortError') toast.error(e.message); } finally { setGoing(null); }
     };
+    const startOver = () => (session.watching ? session.reset() : setBox({ kind: 'reset' }));      // a watched day goes back to its start
     const reset = async (how) => { setBox(null); try { await session.reset(how); } catch (e) { toast.error(e.message); } };
 
     // ── orders ──
@@ -192,11 +194,12 @@ export default function Terminal({ session, onLeave, onSettings }) {
         <div role="tablist" className="flex border-b border-line-0 flex-shrink-0">{list.map(([id, name]) => <button key={id} type="button" role="tab" aria-selected={value === id} onClick={() => onChange(id)} className={`flex-1 px-2 py-1.5 text-xs border-b-2 -mb-px whitespace-nowrap ${value === id ? 'border-primary text-fg font-semibold' : 'border-transparent text-fg-5 hover:text-fg-3'}`}>{name}</button>)}</div>
     );
     const rail = <ToolRail tools={tools} onTools={onTools} draw={draw} onClear={async () => { if (await ask({ title: 'Delete all drawings?', body: 'Every line and shape on every chart. Undo brings them back.' })) draw.clear(); }} />;
-    const playback = <PlaybackBar session={session} onGo={go} onNextDay={nextDay} onReset={() => setBox({ kind: 'reset' })} busyNext={!!going} candleSec={candleSec} />;
+    const playback = <PlaybackBar session={session} onGo={go} onNextDay={nextDay} onReset={startOver} busyNext={!!going} candleSec={candleSec} />;
     const pos = box && box.kind === 'protect' ? posOf(box.key) : null, order = box && box.kind === 'order' ? book().orders.find((o) => o.id === box.id) : null, shut = () => setBox(null);
     return (
         <div className="h-full flex flex-col gap-1 p-1 overflow-hidden" data-testid="replay-terminal">
             <TopBar session={session} chosen={chosen} onExpiry={setExpiry} onChain={() => setChain(!chain)} chainOpen={chain} view={view} onView={setView} onSettings={onSettings} onLeave={onLeave} onKeys={() => setBox({ kind: 'keys' })} />
+            {ui.watch && <WatchBar session={session} onShow={show} onAgain={() => reset({})} />}
             {ui.costsWhy && <p role="alert" className="text-xs text-danger px-2">Orders are off: {ui.costsWhy}. Reload the page.</p>}
             {wide ? (<>
                 <div className="flex-1 min-h-0 flex gap-1">
@@ -210,7 +213,7 @@ export default function Terminal({ session, onLeave, onSettings }) {
                         </aside>
                     </>) : <div className="bg-surface border border-line-0 rounded"><IconButton icon={PanelRightOpen} label="Open the right panel" onClick={() => setView({ panelOpen: true })} /></div>}
                 </div>
-                <DayDone session={session} onNextDay={nextDay} onReset={() => setBox({ kind: 'reset' })} onLeave={onLeave} busy={!!going} onResult={() => setView({ bottom: 'result', bottomOpen: true })} />
+                <DayDone session={session} onNextDay={nextDay} onReset={startOver} onLeave={onLeave} busy={!!going} onResult={() => setView({ bottom: 'result', bottomOpen: true })} />
                 {playback}
                 {view.bottomOpen && <Splitter label="Height of the account panel" value={view.bottomH} min={110} max={520} onChange={(bottomH) => setView({ bottomH })} />}
                 <div className="flex-shrink-0 min-h-0" style={{ height: view.bottomOpen ? view.bottomH : 'auto' }}>{account(view.bottomOpen, (bottomOpen) => setView({ bottomOpen }))}</div>
@@ -220,7 +223,7 @@ export default function Terminal({ session, onLeave, onSettings }) {
                     {page === 'charts' && <>{tabs([['main', m.u], ['ce', 'Call'], ['pe', 'Put']], active, (w) => { setBig(null); setActive(w); })}{rail}<div className="flex-1 min-h-0">{shown.map(chart)}</div></>}
                     {page === 'account' ? account(true, () => setPage('charts')) : page !== 'charts' && <div className="flex-1 min-h-0 bg-surface border border-line-0 rounded overflow-hidden">{panel(page)}</div>}
                 </div>
-                <DayDone session={session} onNextDay={nextDay} onReset={() => setBox({ kind: 'reset' })} onLeave={onLeave} busy={!!going} onResult={() => { setView({ bottom: 'result' }); setPage('account'); }} />
+                <DayDone session={session} onNextDay={nextDay} onReset={startOver} onLeave={onLeave} busy={!!going} onResult={() => { setView({ bottom: 'result' }); setPage('account'); }} />
                 {playback}
             </>)}
             <Modal open={chain} onClose={() => setChain(false)} title={`${m.name}: option chain`} width="max-w-6xl" docs="replay#chain">

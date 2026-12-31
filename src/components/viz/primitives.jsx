@@ -170,7 +170,7 @@ export function StatTile({ label, value, hint, tone = 'neutral', badge, hero = f
             <span
                 className={`font-semibold tabular-nums truncate ${hero ? 'text-3xl' : 'text-xl'}`}
                 style={{ color: toneColor }}
-                title={String(value)}
+                title={value != null && typeof value !== 'object' ? String(value) : undefined}
             >
                 {value}
             </span>

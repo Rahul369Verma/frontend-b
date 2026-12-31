@@ -20,7 +20,8 @@ export const PRODUCTS = Object.freeze({ INTRADAY: 'Intraday', NORMAL: 'Overnight
 const P = (x) => Math.round(x * 100);
 const sgn = (side) => (side === 'BUY' ? 1 : -1);
 const other = (side) => (side === 'BUY' ? 'SELL' : 'BUY');
-const inr = (x) => Number(x).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+const INR = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 });
+const inr = (x) => INR.format(Number(x));
 const mins = (ms) => (ms < 90e3 ? `${Math.round(ms / 1000)} seconds` : `${Math.round(ms / 60e3)} minutes`);
 export const keyOf = (sym, product) => `${sym}|${product}`;
 export const isLive = (o) => o.status === 'OPEN' || o.status === 'WAITING' || o.status === 'PART';
@@ -358,12 +359,29 @@ export class Broker {
         for (const p of Object.values(this.b.positions)) if (p.units && p.product === 'INTRADAY') this._exitNow(p, 'Auto square-off');
     }
 
+    /** What closing the whole position now gets (₹ a unit): the book on screen, or one price step when nobody is on the other side. */
+    closingPrice(p, q = this.m.quote(p.sym, this.i)) {
+        const side = p.units > 0 ? 'SELL' : 'BUY', { lot, tick } = this.m.info(p.sym);
+        return q && (side === 'BUY' ? q.ask : q.bid) ? this._marketPrice({ side, sym: p.sym, units: Math.abs(p.units), lot }, q) : tick;
+    }
+
+    /** What the account would have made if every open position were closed now, after its charges (₹). */
+    netIfClosed() {
+        let { realised, charges } = this.b;
+        for (const p of Object.values(this.b.positions)) {
+            if (!p.units) continue;
+            const x = this.closingPrice(p), units = Math.abs(p.units);
+            realised += (x - p.avg) * p.units;
+            charges += chargesFor(this.m.rules.charges.table[this.m.info(p.sym).kind][p.units > 0 ? 'SELL' : 'BUY'], units * x).total;
+        }
+        return realised - charges;
+    }
+
     /** Close a position at the price on screen whatever its age: a broker's forced exit does not ask. */
     _exitNow(p, tag) {
-        const side = p.units > 0 ? 'SELL' : 'BUY', units = Math.abs(p.units), info = this.m.info(p.sym), q = this.m.quote(p.sym, this.i);
+        const side = p.units > 0 ? 'SELL' : 'BUY', units = Math.abs(p.units), q = this.m.quote(p.sym, this.i), x = this.closingPrice(p, q);
         const o = this._own(p, side, units, 'MARKET', null, tag);
-        const best = q && (side === 'BUY' ? q.ask : q.bid);
-        this._fill(o, units, best ? this._marketPrice(o, q) : info.tick);
+        this._fill(o, units, x);
         if (q && q.kind === 'est' && q.ageMs > this.r.staleSec * 1000) o.reason = `estimated price: the last trade was ${mins(q.ageMs)} earlier`;
     }
 

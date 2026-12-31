@@ -14,6 +14,7 @@ import { PageHeader, Chip } from '../components/viz/primitives';
 import { inr, pnlTone } from '../components/viz/tokens';
 import { toast } from '../components/toastStore.js';
 import DocLink from '../components/DocLink.jsx';
+import TickLimits from '../components/tick/TickLimits.jsx';
 
 // Build a Fyers futures symbol from an index key + expiry date.
 //   buildFuturesSymbol('NSE:NIFTYBANK-INDEX', '2026-06-30')
@@ -598,7 +599,7 @@ export default function TickStrategies() {
 
             {/* Halt banner — pulses red when engine is halted */}
             {snapshot?.engine?.halted && !snapshot?.engine?.paused && (
-                <div className="bg-red-950 border border-red-700 rounded-xl p-4 flex items-start gap-3 animate-pulse">
+                <div className="bg-red-950 border border-red-700 rounded-xl p-4 flex flex-col sm:flex-row items-start gap-3 animate-pulse">
                     <Octagon className="w-6 h-6 text-danger flex-shrink-0 mt-0.5" />
                     <div className="flex-1">
                         <h3 className="text-danger font-bold mb-1">🛑 Tick engine is HALTED — no new entries will fire <DocLink to="tick-strategies#controls" /></h3>
@@ -609,6 +610,7 @@ export default function TickStrategies() {
                         </p>
                         <p className="text-danger/60 text-xs mt-1">
                             Open positions still exit normally on TP/SL/max-hold.
+                            {snapshot.engine.haltByLimit && ' This halt ends by itself at 09:15 on the next trading day, or at once when you raise the limit under Day limits. Resume alone does not last: the engine halts again while the limit is still reached.'}
                         </p>
                     </div>
                     {/* Prominent Resume button inside the banner — the toolbar button is easy to miss when halted. */}
@@ -685,6 +687,8 @@ export default function TickStrategies() {
                     );
                 })()}
             </div>
+
+            <TickLimits engine={snapshot?.engine} onSaved={fetchAll} />
 
             {/* Strategies list */}
             <div className="bg-surface p-6 rounded-xl border border-line">
@@ -1250,7 +1254,7 @@ function EventRow({ ev }) {
                 <div className="flex items-center gap-2 flex-wrap text-sm">
                     <span className={`font-bold ${color}`}>{ev.kind}</span>
                     <span className="text-fg-3">{ev.strategyName}</span>
-                    <span className="text-xs px-1.5 py-0.5 rounded bg-slate-700 text-fg-4 font-mono">{ev.symbol}</span>
+                    {ev.symbol && <span className="text-xs px-1.5 py-0.5 rounded bg-slate-700 text-fg-4 font-mono">{ev.symbol}</span>}
                     {ev.direction && (
                         <span className={`text-xs font-bold ${ev.direction === 'LONG' ? 'text-success' : 'text-danger'}`}>{ev.direction}</span>
                     )}

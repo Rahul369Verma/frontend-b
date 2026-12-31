@@ -136,7 +136,7 @@ function Result({ session }) {
 export default function BottomPanel({ session, tab, onTab, open, onOpen, trade, onPick, onChangeOrder }) {
     const book = useChannel(session, 'book'), { margin, saved } = useChannel(session, 'ui');
     const { money } = book, tabs = [['positions', 'Positions', book.positions.length], ['orders', 'Orders', book.live], ['trades', 'Trades', book.trades.length], ['journal', 'Journal', 0], ['result', 'Result', 0]];
-    const save = { none: 'Not saved yet: it is saved with the first order', saved: 'Saved', saving: 'Saving…', failed: `Not saved: ${saved.error}` }[saved.state];
+    const save = session.watching ? 'The AI trader\'s day: nothing is saved unless you take over' : { none: 'Not saved yet: it is saved with the first order', saved: 'Saved', saving: 'Saving…', failed: `Not saved: ${saved.error}` }[saved.state];
     return (
         <section aria-label="Account" className="bg-surface border border-line-0 rounded flex flex-col min-h-0 h-full">
             <div className="flex items-center gap-1 px-1 border-b border-line-0 flex-shrink-0 overflow-x-auto">

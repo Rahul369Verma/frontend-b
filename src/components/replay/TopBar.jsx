@@ -46,7 +46,7 @@ export default function TopBar({ session, chosen, onExpiry, onChain, chainOpen, 
     const when = (x) => (x.calendarDays === 0 ? 'today' : `${x.calendarDays} day${x.calendarDays === 1 ? '' : 's'}`);
     return (
         <header className="flex items-center gap-x-2 gap-y-1 flex-wrap px-1.5 py-1 bg-surface border border-line-0 rounded flex-shrink-0">
-            <IconButton icon={ArrowLeft} label="Leave: choose another day (this session stays saved)" onClick={onLeave} />
+            <IconButton icon={ArrowLeft} label={session.watching ? 'Leave: back to the AI trader' : 'Leave: choose another day (this session stays saved)'} onClick={onLeave} />
             <Price session={session} sym={main} name={(m.info(main) || m).name} strong />
             <span className="text-2xs text-fg-4 whitespace-nowrap">{values.hideDate ? 'Date hidden' : istDayLabel(m.day)}</span>
             <Quality session={session} hide={values.hideDate} />

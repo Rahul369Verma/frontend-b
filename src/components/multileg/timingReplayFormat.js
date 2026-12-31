@@ -87,7 +87,7 @@ export const VIEW_KINDS = Object.freeze({ all: null, expiry: ['expiry'], preExpi
 
 /**
  * What "Backtest & update" sets from a view: the every-day times (all days; not-expiry days), the expiry-day
- * times (expiry days), or nothing (the day before expiry has no setting of its own: a view only).
+ * times (expiry days), or nothing (the day before expiry: a view only; its times are a row of "Settings by day to expiry").
  */
 export const viewSetting = (key) => (key === 'expiry' ? 'expiry' : key === 'preExpiry' ? null : 'every-day');
 

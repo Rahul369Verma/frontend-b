@@ -68,7 +68,7 @@ export const INSTRUMENT_CONFIG = {
     "BSE:SENSEX-INDEX": {
         underlying: "SENSEX",
         exchange: "BSE",
-        lotSize: 20,      // for expiries up to 31-Dec-2026; 25 from the 7-Jan-2027 one. Orders ask the contract itself (backend tradedLot).
+        lotSize: 25,      // from the 7-Jan-2027 expiry on; 20 for expiries up to 31-Dec-2026. Orders ask the contract itself (backend tradedLot).
         strikeStep: 100,
         expiryDay: 4,      // Thursday
         expiryType: "WEEKLY", // Both Weekly and Monthly

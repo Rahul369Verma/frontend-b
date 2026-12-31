@@ -5,6 +5,10 @@
  * THE LOG IS THE SESSION. Every action is an event { i, k, … } applied after slot `i`. Rewinding drops the events after
  * the moment gone back to and plays the rest again from the day's first book, so a book can never disagree with its past.
  *
+ * WATCHING. A day the AI trader traded (backend logic/services/replayTrader/view.js) comes as a session whose events are not
+ * yet done: they wait in `script`, and each is applied when the clock reaches it, as if someone placed it there. Whoever
+ * watches can take over at any moment: the rest of the script goes, and the session is theirs from there.
+ *
  * Channels (`subscribe[channel]`, `snap(channel)`): clock (a slot ended) · book (orders, positions, money) · ui (everything
  * else: playing, loading, margin, alerts) · sec (the seconds between two slots at slow speeds).
  */
@@ -49,6 +53,8 @@ export class ReplaySession {
         this.note = ''; this.name = '';
         this.saved = { id: null, at: null, state: 'none', error: null };
         this.log = [];
+        this.watch = null;                // the AI trader's day being watched: { on, brain, thoughts … }
+        this.script = []; this._at = 0;   // its events still to come, from `_at` on
         this._acc = 0;
         this._past = new Map();           // earlier sessions' candles, by symbol
         this._stop = new AbortController();
@@ -65,9 +71,10 @@ export class ReplaySession {
         // slots saved on another clock (the day was prepared again) move to the same instants of this one
         const at = (i) => (head.grid && i >= 0 ? m.slotAt(head.grid.t0 + (i + 1) * head.grid.stepMs) : i);
         this.startI = Math.max(0, m.slotAt(head.startMs || this.first.startMs));
+        this.watch = saved && saved.watch ? { ...saved.watch, thoughts: (saved.watch.thoughts || []).map((t) => ({ ...t, i: at(t.i) })), on: true } : null;
         const base = head.base ? { ...copy(head.base), i: at(head.base.i) } : { i: this.startI, book: newBook(this.terms.capital), rules: pick(this.values, LIVE_RULES) };
         if (saved) {
-            this.saved = { id: saved.id, at: Date.parse(saved.updatedAt) || null, state: 'saved', error: null };
+            if (saved.id) this.saved = { id: saved.id, at: Date.parse(saved.updatedAt) || null, state: 'saved', error: null };
             Object.assign(this, { note: saved.note || '', name: saved.name || '', alerts: head.alerts || [], extra: head.extra || {} });
         }
         this._setDay(m, base);
@@ -75,7 +82,7 @@ export class ReplaySession {
         // options the book holds or its orders name must be there before those orders are played again
         const syms = [...Object.values(base.book.positions).map((p) => p.sym), ...events.filter((e) => e.k === 'order').map((e) => e.o.sym)];
         for (const x of this._expiriesOf(syms)) if (!await this.loadExpiry(x, { onProgress })) throw new Error(this.parts[x].error || 'The options of this session could not be loaded.');
-        this.log = events;
+        if (this.watch) this.script = events; else this.log = events;
         this._rebuild(saved ? Math.max(base.i, m.slotAt(saved.clockMs)) : base.i);
         this._stand();
         this._touched = this.broker.touched;
@@ -146,7 +153,7 @@ export class ReplaySession {
 
     _secSnap() { const { market: m, i, _acc } = this; return { ms: m ? m.timeOf(i) + (this.i < m.n - 1 ? Math.floor(Math.min(_acc, m.stepMs - 1) / 1000) * 1000 : 0) : null }; }
 
-    _uiSnap() { const { status, playing, speed, parts, margin, alerts, saved, note, name, extra, costsWhy } = this; return { status, playing, speed, busy: this.hold > 0, parts, margin, alerts, saved, note, name, extra, costsWhy }; }
+    _uiSnap() { const { status, playing, speed, parts, margin, alerts, saved, note, name, extra, costsWhy, watch } = this; return { status, playing, speed, busy: this.hold > 0, parts, margin, alerts, saved, note, name, extra, costsWhy, watch }; }
 
     _bookSnap() {
         const { broker: B } = this;
@@ -205,6 +212,7 @@ export class ReplaySession {
         let n = 0, stop = false;
         while (n < k && !stop && B.i < m.n - 1) {
             B.step(B.i + 1); n++;
+            this._perform();
             stop = this._heard() || this._ring();
         }
         if (stop) { this._acc = 0; if (this.playing) this.pause(); }
@@ -220,7 +228,7 @@ export class ReplaySession {
     forwardTo(ms) { const to = this.market.slotAt(ms); if (this.status === 'ready' && !this.hold && to > this.i) this._advance(to - this.i); }
 
     /** What going back to `ms` takes away: the user's own orders and changes after it. */
-    lostBy(ms) { const to = this.market.slotAt(ms); return this.log.filter((e) => e.i > to && !['close', 'settle'].includes(e.k)).length; }
+    lostBy(ms) { if (this.watching) return 0; const to = this.market.slotAt(ms); return this.log.filter((e) => e.i > to && !['close', 'settle'].includes(e.k)).length; }
 
     /** Back to an instant of this day, never before the session's start. Later events are dropped. */
     rewindTo(ms, { before = null } = {}) {
@@ -229,6 +237,8 @@ export class ReplaySession {
         const to = Math.max(0, this.base.i, Math.min(this.i, this.market.slotAt(ms)));
         const cut = before != null ? before : this.log.findIndex((e) => e.i > to);
         if (cut >= 0) this.log = this.log.slice(0, cut);
+        this._at = this.script.findIndex((e) => e.i > to);
+        if (this._at < 0) this._at = this.script.length;
         this._rebuild(to);
         this._stand();
         this.alerts = this.alerts.map((a) => (a.firedI != null && a.firedI > to ? { ...a, firedI: null } : a));
@@ -241,6 +251,7 @@ export class ReplaySession {
     undoOrder(id) {
         const at = this.log.findIndex((e) => e.k === 'order' && e.id === id);
         if (at < 0) return false;
+        this.takeOver();
         this.rewindTo(this.market.timeOf(this.log[at].i), { before: at });
         return true;
     }
@@ -263,10 +274,35 @@ export class ReplaySession {
         let stop = false;
         for (; this._news < news.length; this._news++) {
             const x = news[this._news];
-            this.onNews({ kind: x.kind, text: x.text });
-            if (x.pause || (x.fill && x.waited && this.values.pauseOnFill)) stop = true;
+            if (!this.watching) this.onNews({ kind: x.kind, text: x.text });      // a watched day's orders are told by the strip over it
+            if (!this.watching && (x.pause || (x.fill && x.waited && this.values.pauseOnFill))) stop = true;
         }
         return stop;
+    }
+
+    // ── watching the AI trader ───────────────────────────────────────────────
+    get watching() { return !!(this.watch && this.watch.on); }
+
+    /** The trader's own orders whose moment has come. */
+    _perform() {
+        for (; this._at < this.script.length && this.script[this._at].i <= this.i; this._at++) {
+            const e = { ...copy(this.script[this._at]), i: this.i, by: 'ai' };
+            this.log.push(e);
+            const out = this.broker.apply(e);
+            if (e.k === 'order' && out) e.id = out.id;
+        }
+    }
+
+    /** From here on the session is the user's: the trader's later orders are dropped, its open positions stay. */
+    takeOver() {
+        if (!this.watching) return;
+        this.watch = { ...this.watch, on: false };
+        this.script = []; this._at = 0;
+        this.name = this.name || `Taken over from the AI trader at ${new Date(this.now + 330 * 60e3).toISOString().slice(11, 16)}`;
+        this._dirty = true;
+        this.onNews({ kind: 'info', text: 'You trade from here on. What the AI trader did so far stays in the book.' });
+        this._emit('ui');
+        this._saveSoon();
     }
 
     // ── alerts ───────────────────────────────────────────────────────────────
@@ -363,6 +399,7 @@ export class ReplaySession {
 
     /** Log an event at the clock and apply it. */
     do(ev) {
+        if (this.watching && !['close', 'settle', 'rules'].includes(ev.k)) this.takeOver();
         const e = { i: this.i, ...ev };
         this.log.push(e);
         const out = this.broker.apply(e);
@@ -376,6 +413,7 @@ export class ReplaySession {
     setValues(values) {
         this.values = { ...values };
         if (!this.broker) return;
+        if (this.watching) { this._emit('ui'); return; }              // the trader's day keeps the rules it was traded by
         const set = pick(values, LIVE_RULES.filter((k) => this.broker.r[k] !== values[k]));
         if (Object.keys(set).length) this.do({ k: 'rules', set });
         this._emit('ui');
@@ -437,6 +475,7 @@ export class ReplaySession {
         this.pause();
         const day = this.market.rules.nextDay;
         if (!day) throw new Error('There is no later day stored.');
+        this.takeOver();
         const keep = this.values.pauseOnFill;
         this.values.pauseOnFill = false;
         while (this.status === 'ready' && this.i < this.market.n - 1) this._advance(this.market.n);
@@ -470,6 +509,7 @@ export class ReplaySession {
     /** Everything back to the start of this day: clock, orders, positions, money. The old attempt stays saved. */
     async reset({ startMs = null, keepDrawings = true } = {}) {
         this.pause();
+        if (this.watching) { this.rewindTo(this.market.timeOf(this.base.i)); return; }      // the trader's day from its start again
         await this.save();
         const m = this.market;
         this.terms = { ...pick(this.values, ['capital', 'brokerage']), fineTicks: this.terms.fineTicks };
@@ -509,7 +549,7 @@ export class ReplaySession {
     }
 
     /** Is there anything worth keeping? A day only looked at is not stored. */
-    get worthSaving() { return this.log.length > 0 || !!this.note || !!this.name || this.alerts.length > 0 || this.broker.b.trades.length > 0; }
+    get worthSaving() { return !this.watching && (this.log.length > 0 || !!this.note || !!this.name || this.alerts.length > 0 || this.broker.b.trades.length > 0); }
 
     _saveSoon(ms = null) {
         if (!this._dirty) return;

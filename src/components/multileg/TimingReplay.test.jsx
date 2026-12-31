@@ -37,9 +37,12 @@ const RESULT = {
 
 let reply = { status: 'done', result: RESULT, saved: { computedAt: '2026-11-19T01:00:00Z', durationMs: 300000, version: 2, outdated: false, trades: 3, newTrades: 0, settingsChanged: false, limitChanged: false }, limit: 30, closedTrades: 3, beyondLimit: 0, quarantinedExcluded: 0 };
 const calls = [];
+const puts = [];
+let putReply = () => Promise.resolve({ data: {} });
 vi.mock('axios', () => {
     const get = vi.fn((url, cfg) => { calls.push({ url, p: (cfg && cfg.params) || {} }); return Promise.resolve({ data: reply }); });
-    const api = { get, post: vi.fn(), defaults: { headers: { common: {} } }, interceptors: { request: { use: vi.fn() }, response: { use: vi.fn() } } };
+    const put = vi.fn((url, body) => { puts.push({ url, body }); return putReply(body); });
+    const api = { get, put, post: vi.fn(), defaults: { headers: { common: {} } }, interceptors: { request: { use: vi.fn() }, response: { use: vi.fn() } } };
     api.create = vi.fn(() => api);
     return { default: api, ...api };
 });
@@ -148,10 +151,11 @@ describe('the day-type views', () => {
         // per day: only the expiry day, its best is the expiry view's best
         const days = screen.getByRole('table', { name: /Each day at its own entry and exit time/ });
         expect(within(days).getAllByRole('row').length).toBe(2);
-        // the day before expiry has no setting of its own: shown, never set
+        // the day before expiry: shown, never set from here; the page says where it is set
         fireEvent.click(screen.getByRole('button', { name: 'Days before expiry (1)' }));
         expect(screen.queryAllByRole('link', { name: /Backtest and update/ }).length).toBe(0);
         expect(screen.getAllByText('view only').length).toBeGreaterThan(0);
+        expect(screen.getByText(/use "Settings by day to expiry" in the builder/)).toBeTruthy();
     });
 
     it('every recorded day: asked with days=recorded and a from date', async () => {
@@ -179,3 +183,49 @@ describe('the day-type views', () => {
     });
 });
 
+// ── the market's hours, not the traded hours (user, 31-Dec-2026) ──
+describe('the entry times tried', () => {
+    const TIMES = { value: ['09:15', '09:20', '11:00', '14:30'], mine: null, default: ['09:15', '09:20', '11:00', '14:30'], from: '09:15', to: '14:50', most: 30 };
+    const SAVED = { computedAt: '2026-12-04T01:00:00Z', durationMs: 1000, version: 2, trades: 3 };
+    const show = async (times, saved = SAVED) => {
+        calls.length = 0; puts.length = 0;
+        reply = { status: 'done', result: RESULT, saved, times, limit: 30, closedTrades: 3 };
+        render(<MemoryRouter><TimingGridPanel deploymentId="d1" /></MemoryRouter>);
+        return screen.findByTestId('timing-times');
+    };
+
+    it('shows the default from the open, and a saved replay says which times it did not try', async () => {
+        const line = await show(TIMES, { ...SAVED, timesMissing: ['09:15', '14:30'] });
+        expect(line.textContent).toMatch(/Entry times tried: 09:15 to 14:30 \(4\), whatever time it really entered · default/);
+        expect(within(line).queryByRole('button', { name: 'back to the default' })).toBeNull();
+        expect(screen.getByText('It did not try these entry times: 09:15, 14:30. Recalculate to include them.')).toBeTruthy();
+    });
+
+    it('saves a change and reads the replay again, computing nothing', async () => {
+        const line = await show(TIMES);
+        fireEvent.click(within(line).getByRole('button', { name: 'change' }));
+        fireEvent.change(screen.getByLabelText('Entry times to try'), { target: { value: '09:15, 09:17' } });
+        reply = { ...reply, times: { ...TIMES, value: ['09:15', '09:17'], mine: ['09:15', '09:17'] } };
+        fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+        const back = await screen.findByRole('button', { name: 'back to the default' });
+        expect(puts[0].url).toMatch(/\/multileg\/timing-times$/);
+        expect(puts[0].body).toEqual({ entries: '09:15, 09:17' });
+        expect(screen.getByTestId('timing-times').textContent).toMatch(/09:15 to 09:17 \(2\).*yours/);
+        expect(calls.every((c) => c.p.peek === 1)).toBe(true);
+        reply = { ...reply, times: TIMES };
+        fireEvent.click(back);
+        await screen.findByText('default', { exact: false, selector: 'span' });
+        expect(puts[1].body).toEqual({ entries: null });
+    });
+
+    it('shows the server\'s refusal and keeps what was typed', async () => {
+        const line = await show(TIMES);
+        putReply = () => Promise.reject({ response: { data: { error: '08:55 is outside 09:15–14:50: the market opens at 09:15' } } });
+        fireEvent.click(within(line).getByRole('button', { name: 'change' }));
+        fireEvent.change(screen.getByLabelText('Entry times to try'), { target: { value: '08:55' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+        expect((await screen.findByRole('alert')).textContent).toMatch(/08:55 is outside/);
+        expect(screen.getByLabelText('Entry times to try').value).toBe('08:55');
+        putReply = () => Promise.resolve({ data: {} });
+    });
+});

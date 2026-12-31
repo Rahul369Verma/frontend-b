@@ -58,5 +58,11 @@ export const api = {
     session: (id) => said(axios.get(`${R}/sessions/${id}`)),
     createSession: (doc, how) => store('POST', `${R}/sessions`, doc, how),
     updateSession: (id, doc, how) => store('PUT', `${R}/sessions/${id}`, doc, how),
+    // the AI trader that practises by itself (backend logic/services/replayTrader)
+    trader: () => said(axios.get(`${R}/trader`)),
+    traderExam: (u) => said(axios.get(`${R}/trader/exam`, { params: { u } })),
+    traderDay: (q) => said(axios.get(`${R}/trader/session`, { params: q })),
+    traderSettings: (set) => said(axios.put(`${R}/trader/settings`, set)),
+    traderDo: (what, body = {}) => said(axios.post(`${R}/trader/${what}`, body)),
     deleteSession: (id) => said(axios.delete(`${R}/sessions/${id}`)),
 };

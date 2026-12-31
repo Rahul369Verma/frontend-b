@@ -29,6 +29,7 @@ export function savedWarnings(saved) {
     if (saved.outdated) out.push('Calculated with an older method: before the quote tape and before stops were decided on the last traded price. Recalculate for the accurate replay.');
     if (saved.newTrades > 0) out.push(`${saved.newTrades} newer trade${saved.newTrades === 1 ? '' : 's'} since it was calculated: recalculate to include ${saved.newTrades === 1 ? 'it' : 'them'}.`);
     if (saved.settingsChanged) out.push('The settings changed since it was calculated: recalculate to replay the current ones.');
+    if (saved.timesMissing?.length) out.push(`It did not try these entry times: ${saved.timesMissing.join(', ')}. Recalculate to include ${saved.timesMissing.length === 1 ? 'it' : 'them'}.`);
     if (saved.limitChanged) out.push('It was calculated on a different number of trades.');
     return out;
 }

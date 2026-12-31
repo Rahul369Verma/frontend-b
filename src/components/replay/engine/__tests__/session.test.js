@@ -247,3 +247,68 @@ describe('saving', () => {
         expect(s.saved.id).toBe('s1');
     });
 });
+
+describe('watching a day of the AI trader', () => {
+    const slot = (hhmm) => (at(hhmm) - T0) / 5000 - 1;
+    /** The server's answer (GET /trader/session): it sells the call at 09:30, closes it at 10:00, and buys the put at 11:00. */
+    const theDay = () => ({
+        u: 'NIFTY', day: '2024-06-04', lastDay: '2024-06-04', startMs: at('09:18'), clockMs: at('09:18'), name: '', note: '',
+        log: [
+            { k: 'head', v: 1, grid: { t0: T0, stepMs: 5000 }, startMs: at('09:18'), terms: { capital: 400000, brokerage: 20, fineTicks: false }, base: { i: slot('09:18'), book: { seq: 0, capital: 400000, orders: [], positions: {}, trades: [], realised: 0, charges: 0, curve: [], peak: 0, maxDrawdown: 0, news: [], fills: [] }, rules: { maxTakePct: 25, staleSec: 120, stopBufferPct: 10, squareOffMin: 20, depthCost: true } }, alerts: [], extra: {} },
+            { i: slot('09:30'), k: 'order', o: { sym: CE, side: 'SELL', type: 'MARKET', product: 'INTRADAY', lots: 1, sl: { pct: 40 } }, m: { ok: true } },
+            { i: slot('10:00'), k: 'exit', key: `${CE}|INTRADAY`, tag: 'Time is up' },
+            { i: slot('11:00'), k: 'order', o: { sym: PE, side: 'BUY', type: 'MARKET', product: 'INTRADAY', lots: 1 }, m: { ok: true } },
+        ],
+        watch: { brain: 3, learnedFrom: 58, exam: true, net: 100, trades: 2, thoughts: [{ i: slot('09:20'), ms: at('09:20'), act: false }, { i: slot('09:30'), ms: at('09:30'), act: true }] },
+    });
+    const watch = async (api = server(), values = { ...VALUES, capital: 999999, pauseOnFill: true }) => {
+        const news = [], s = new ReplaySession({ api, values, onNews: (x) => news.push(x) });
+        await s.open({ saved: theDay() });
+        return Object.assign(s, { news, api });
+    };
+    const open = (s) => s.snap('book').positions.map((p) => [p.sym, p.units]);
+
+    it('its orders are placed when the clock reaches them, never before', async () => {
+        const s = await watch();
+        expect(s.watching).toBe(true); expect(s.now).toBe(at('09:18')); expect(s.snap('book').money.funds ?? 400000).toBeLessThanOrEqual(400000);
+        s.forwardTo(at('09:29')); expect(open(s)).toEqual([]);
+        s.forwardTo(at('09:30')); expect(open(s)).toEqual([[CE, -25]]);
+        s.forwardTo(at('10:01')); expect(open(s)).toEqual([]); expect(s.snap('book').trades).toHaveLength(1);
+        s.forwardTo(at('11:05')); expect(open(s)).toEqual([[PE, 25]]);
+    });
+
+    it('it is a film: no pause at a fill, no message, nothing saved; back in time plays the same again', async () => {
+        const s = await watch();
+        s.setSpeed(300); s.play(); await vi.advanceTimersByTimeAsync(8e3);
+        expect(s.playing).toBe(true); expect(s.now).toBeGreaterThan(at('09:40')); expect(open(s)).toEqual([[CE, -25]]); expect(s.news).toEqual([]);
+        expect(s.lostBy(at('09:20'))).toBe(0);
+        s.pause(); s.rewindTo(at('09:20')); expect(open(s)).toEqual([]);
+        s.forwardTo(at('09:31')); expect(open(s)).toEqual([[CE, -25]]);
+        await s.save(); await vi.advanceTimersByTimeAsync(60e3); expect(s.api.store.size).toBe(0);
+        await s.reset(); expect(s.now).toBe(at('09:18')); expect(s.watching).toBe(true);
+    });
+
+    it('settings changed while watching do not change how the trader\'s day went', async () => {
+        const a = await watch(), b = await watch();
+        b.setValues({ ...VALUES, squareOffMin: 90, stopBufferPct: 1 });
+        for (const s of [a, b]) s.forwardTo(s.market.endMs);
+        await vi.advanceTimersByTimeAsync(10);
+        expect(b.snap('book').money.net).toBe(a.snap('book').money.net);
+    });
+
+    it('taking over: its later orders are gone, its open position is yours, and the session is saved as one of yours', async () => {
+        const s = await watch();
+        s.forwardTo(at('09:31')); s.takeOver();
+        expect(s.watching).toBe(false); expect(s.snap('ui').watch).toMatchObject({ on: false, net: 100 }); expect(s.name).toBe('Taken over from the AI trader at 09:31'); expect(s.news.at(-1).text).toMatch(/You trade from here on/);
+        s.forwardTo(at('11:05')); expect(open(s)).toEqual([[CE, -25]]);
+        await vi.advanceTimersByTimeAsync(30e3); expect(s.saved.state).toBe('saved');
+        const doc = s.api.store.get('s1'); expect(doc.log.filter((e) => e.k === 'order')).toHaveLength(1); expect(doc.watch).toBeUndefined();
+    });
+
+    it('your own order takes over by itself', async () => {
+        const s = await watch();
+        s.forwardTo(at('09:25'));
+        expect((await s.order(buy())).status).toBe('FILLED');
+        expect(s.watching).toBe(false); s.forwardTo(at('09:35')); expect(open(s)).toEqual([[CE, 25]]);
+    });
+});

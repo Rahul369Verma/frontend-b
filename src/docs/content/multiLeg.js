@@ -912,11 +912,17 @@ Nothing is saved until you press **Save to deployment** and confirm. The confirm
             title: 'Results · Entry and exit times',
             where: 'Results tab → What-if replays (one deployment picked)',
             md: `When should it open, and when should it square off? This section replays the days the deployment traded (its last 30 trades) at every **entry time × square-off time**:
-- entry times from 09:20 to 14:00 (every 15 minutes until 11:00, then every 30);
+- entry times from the open, **09:15**, to 14:30 (every 15 minutes or closer until 11:00, then every 30);
 - square-off times from 10:00 to 15:20;
 - its own pair always included.
 
 An exit less than 30 minutes after its entry is not tried.
+
+**It searches the market's hours, not the hours you traded.** A deployment that enters at 11:00 is still tried at 09:15, 09:20 and every other time. The prices are there: they are recorded for the whole market from before the open until after the close, not per strategy and not from its entry. The other what-if sections (stops, target, both together) do keep each trade's real entry, because they ask a different question: which stops, not when.
+
+**Change the entry times.** The line *Entry times tried* shows the list and whether it is the default or yours. *change* edits it (09:15 to 14:50, at most 30 times), for every deployment, from the next calculation. *back to the default* removes yours. A saved replay that did not try a time in the list says so; **Recalculate** includes it.
+
+**The first seconds after 09:15.** Quotes are wider then, and the last traded price can lag the bid and ask. The entry sells at the bid, so its own price is real, but a stop judged in those seconds is less certain than one later in the day. Try a 09:15 result on PAPER first.
 
 **Another entry time is another trade.** At 11:00 the money has moved, so the strikes and premiums differ from those at 09:20. For each day and entry time, the replay opens the structure **its own rule** would open then:
 - the template's strike offsets, or the zone finder with its retry window moved with the entry;
@@ -960,7 +966,7 @@ When the deployment already has expiry-day times, a line says so and gives the r
 
 **Days: the last it traded, or every recorded day.** *Every recorded day* replays every recorded trading day from a date (default 15-Sep-2026) — not only the days it traded — at its own lots, with its opening-gap rule applied as live applies it. More days make the expiry-day views worth reading: a weekly index has only about one expiry day a week.
 
-About 130 pairs take a few minutes the first time. The result is saved and shown again until you press **Recalculate**. The filters that let its real entries through (VIX, funds, the daily-loss halt) are not asked again at other times. Every figure is in hindsight on these days: try a new time on paper first.`,
+About 150 pairs take a few minutes the first time. The result is saved and shown again until you press **Recalculate**. The filters that let its real entries through (VIX, funds, the daily-loss halt) are not asked again at other times. Every figure is in hindsight on these days: try a new time on paper first.`,
         },
         {
             id: 'expiry-day-times',

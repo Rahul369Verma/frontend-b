@@ -3,7 +3,8 @@
  * have a section in which we can find best entry and exit time also to enter in this").
  *
  * One deployment's recent trading days replayed at every entry time × exit (square-off) time. Another entry
- * time is another trade: each day's structure is opened by the deployment's own rule at that time (other
+ * time is another trade, and every one from the open is tried whatever time it really entered (TimingTimes.jsx
+ * shows and edits the list): each day's structure is opened by the deployment's own rule at that time (other
  * strikes, other premiums), managed with its current stops and target, and squared off at each exit time.
  * Shows:
  *   1. the pairs worth naming — current, best net, best without a worse worst day, smallest worst day;
@@ -19,7 +20,7 @@
  * days that are not expiry days — each with its own best pair and held-out check (the server's `views`; the
  * expiry days come from the shared contract rule, so a holiday-moved expiry counts). "Backtest & update" from
  * the expiry view sets ONLY the expiry-day times (expiry_entry_time / expiry_square_off); the day before expiry
- * has no setting of its own, so that view only shows. "Every recorded day" replays every recorded trading day
+ * is set by hand in the builder's "Settings by day to expiry", so that view only shows. "Every recorded day" replays every recorded trading day
  * from a date (default 15-Sep-2026), not only the days it traded.
  *
  * Data: GET /api/multileg/deployments/:id/timing-grid (backend logic/services/timingWhatIf.js →
@@ -31,6 +32,7 @@ import { Link } from 'react-router-dom';
 import useWhatIfJob from './useWhatIfJob.js';
 import useRemWidth from '../../hooks/useRemWidth';
 import { JobStatus } from './WhatIfGrid.jsx';
+import TimingTimes from './TimingTimes.jsx';
 import { DayCell } from './StopReplay.jsx';
 import { rup, signed, tone } from './stopReplayFormat.js';
 import { timingText, sameTiming, heatStyle, heatScale, dayText, noEntryLines, daysPricesLine, timingTryLink, betterWorseText, viewResult, viewLabel, viewSetting } from './timingReplayFormat.js';
@@ -46,7 +48,7 @@ export default function TimingGridPanel({ deploymentId, limit = 30 }) {
     const [from, setFrom] = useState(RECORDED_FROM);
     const recorded = daysMode === 'recorded';
     const query = recorded ? { days: 'recorded', from } : null;
-    const { st, job, res, start, recalc } = useWhatIfJob('timing-grid', deploymentId, limit, query);
+    const { st, job, res, start, recalc, peek } = useWhatIfJob('timing-grid', deploymentId, limit, query);
     if (!deploymentId || deploymentId === 'all') {
         return <div className="text-3xs text-fg-5">Pick one deployment in the filter bar to replay its days at every entry and exit time.</div>;
     }
@@ -66,11 +68,12 @@ export default function TimingGridPanel({ deploymentId, limit = 30 }) {
                     </label>
                 )}
             </div>
+            <TimingTimes times={job?.times} onSaved={peek} />
             <JobStatus st={st} job={job} start={start} recalc={recalc}
                 label={recorded ? `Replay every recorded trading day from ${istDayLabel(from)} at every entry × exit time` : `Replay its last ${limit} trading days at every entry × exit time`}
                 hint={recorded
-                    ? 'Every recorded day, the structure its own rule opens at each entry time, at its own lots, with its current stops and target, squared off at each exit time. Dozens of days × about 130 pairs: several minutes.'
-                    : 'Each day, the structure its own rule opens at each entry time, with its current stops and target, squared off at each exit time. About 130 pairs: a few minutes.'} />
+                    ? 'Every recorded day, the structure its own rule opens at each entry time, at its own lots, with its current stops and target, squared off at each exit time. Dozens of days × about 150 pairs: several minutes.'
+                    : 'Each day, the structure its own rule opens at each entry time, with its current stops and target, squared off at each exit time. About 150 pairs: a few minutes.'} />
             {res && <TimingResult res={res} job={job} />}
         </div>
     );
@@ -78,12 +81,12 @@ export default function TimingGridPanel({ deploymentId, limit = 30 }) {
 
 /**
  * "Backtest & update…" for one pair (none for a pair the live engine refuses). From the expiry-day view it
- * sets only the expiry-day times; the day-before-expiry view has no setting of its own (shown, not set).
+ * sets only the expiry-day times; the day-before-expiry view only shows (its times are a row of the builder's "Settings by day to expiry").
  */
 function TryLink({ res, r, label, small = false }) {
     if (r.refused) return <span className="text-fg-5" title={r.refused}>live refuses</span>;
     const setting = viewSetting(res.view?.key || 'all');
-    if (!setting) return <span className="text-fg-5" title="The day before expiry has no times of its own: this view shows, it does not set">view only</span>;
+    if (!setting) return <span className="text-fg-5" title="This view shows, it does not set. The day before expiry can have its own times in the builder: Settings by day to expiry">view only</span>;
     const expiry = setting === 'expiry';
     return (
         <Link to={timingTryLink(res.deploymentId, res, r, label, expiry ? 'expiry' : null)} className={`text-primary-ink hover:underline whitespace-nowrap ${small ? '' : 'font-semibold'}`}
@@ -128,7 +131,7 @@ function TimingResult({ res: all, job }) {
                     {res.trades} {res.view?.label?.toLowerCase() || 'days'} of the {all.trades} replayed — every figure below is summed over these days only, with its own best pair and held-out check.
                     {setting === 'expiry' ? ' "Backtest & update" here sets only its expiry-day times; other days keep theirs.' : ''}
                     {setting === 'every-day' ? ' "Backtest & update" here sets its every-day times (expiry days too, unless it has expiry-day times).' : ''}
-                    {!setting ? ' The day before expiry has no times of its own: this view shows; it does not set.' : ''}
+                    {!setting ? ' This view shows; it does not set. To give the day before expiry its own times, use "Settings by day to expiry" in the builder.' : ''}
                 </div>
             )}
             {!res.rows?.length ? <div className="text-fg-5">No day of this kind among the days replayed.</div> : <>

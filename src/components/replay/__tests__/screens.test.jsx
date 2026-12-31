@@ -13,6 +13,7 @@ import Replay from '../../../pages/Replay';
 import SettingField from '../SettingField';
 import { day, RULES, CE } from '../engine/__tests__/fake';
 import { made } from './lwc';
+import { VIEW } from '../trader/__tests__/view';
 
 const f = (value, def = value, extra = {}) => ({ value, default: def, yours: value !== def, kind: typeof value === 'boolean' ? 'bool' : 'number', min: 0, max: 1e9, step: 1, ...extra });
 const PREFS = () => ({
@@ -199,5 +200,34 @@ describe('a setting', () => {
         fireEvent.change(screen.getByLabelText('Speed'), { target: { value: '900' } });
         await act(async () => { fireEvent.blur(screen.getByLabelText('Speed')); });
         expect(screen.getByRole('alert')).toHaveTextContent('Not saved: speed is a number from 1 to 100');
+    });
+});
+
+describe('the AI trader', () => {
+    const slot = (hhmm) => (Date.parse(`2024-06-04T${hhmm}:00+05:30`) - Date.parse('2024-06-04T09:15:00+05:30')) / 5000 - 1;
+    const its = () => {
+        const ms = (hhmm) => Date.parse(`2024-06-04T${hhmm}:00+05:30`), book = { seq: 0, capital: 500000, orders: [], positions: {}, trades: [], realised: 0, charges: 0, curve: [], peak: 0, maxDrawdown: 0, news: [], fills: [] };
+        const t = (hhmm, o) => ({ i: slot(hhmm), ms: ms(hhmm), act: false, k: 23000, name: 'Sell the call', exits: 'stop 40%', side: 'SELL', legs: ['CE'], guess: false, expect: 300, bar: 100, why: [], ...o });
+        return {
+            u: 'NIFTY', day: '2024-06-04', lastDay: '2024-06-04', startMs: ms('09:18'), clockMs: ms('09:18'), name: '', note: '',
+            log: [{ k: 'head', v: 1, grid: { t0: ms('09:15'), stepMs: 5000 }, startMs: ms('09:18'), terms: { capital: 500000, brokerage: 20, fineTicks: false }, base: { i: slot('09:18'), book, rules: { maxTakePct: 25, staleSec: 120, stopBufferPct: 10, squareOffMin: 20, depthCost: true } }, alerts: [], extra: {} },
+                { i: slot('09:30'), k: 'order', o: { sym: CE, side: 'SELL', type: 'MARKET', product: 'INTRADAY', lots: 1, sl: { pct: 40 } }, m: { ok: true } }],
+            watch: { brain: 2, learnedFrom: 96, exam: true, net: -700, trades: 1, thoughts: [t('09:20', {}), t('09:30', { act: true, net: -700, until: ms('15:10') })] },
+        };
+    };
+
+    it('has its own tab, kept in the address; a day of it opens, plays its orders, and leaving comes back to it', async () => {
+        const v = VIEW(); Object.assign(api, { trader: vi.fn(async () => v), traderDay: vi.fn(async () => its()) });
+        page('/replay?view=ai');
+        fireEvent.click(await screen.findByRole('button', { name: 'Watch Tue 6 Jan 2026' }));
+        await screen.findByTestId('replay-terminal');
+        expect(api.traderDay).toHaveBeenCalledWith({ u: 'NIFTY', day: '2026-01-06', brain: 2 });
+        const bar = screen.getByTestId('watch-bar'); expect(bar).toHaveTextContent('Watching the AI trader'); expect(screen.getByText(/nothing is saved unless you take over/)).toBeInTheDocument();
+        fireEvent.click(within(bar).getByRole('button', { name: 'To its next trade' }));
+        await waitFor(() => expect(screen.getByLabelText('Replay clock')).toHaveTextContent('09:30:00')); expect(await screen.findByRole('tab', { name: /Positions.*1/ })).toBeInTheDocument();
+        expect(screen.getByTestId('watch-now')).toHaveTextContent('Sell the call, strike 23,000 (stop 40%). It expects +₹300 after charges.');
+        fireEvent.click(screen.getByRole('button', { name: 'Leave: back to the AI trader' }));
+        expect(await screen.findByTestId('ai-trader')).toBeInTheDocument(); expect(api.createSession).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByRole('tab', { name: 'Practise yourself' })); expect(await screen.findByTitle(/^Tue 4 Jun 2024/)).toBeInTheDocument();
     });
 });

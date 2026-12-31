@@ -1,12 +1,15 @@
 /** Where a practice session starts: the market, the day, the time; or one saved before. */
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { History, Play, RefreshCw, Settings2, Trash2 } from 'lucide-react';
-import { Card, EmptyState, PageHeader, Spinner, StatRow, StatTile } from '../viz/primitives';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { Bot, History, Play, RefreshCw, Settings2, Trash2 } from 'lucide-react';
+import { Card, EmptyState, PageHeader, Spinner, StatRow, StatTile, Tabs } from '../viz/primitives';
 import { useConfirm } from '../confirmContext';
 import useLocalStorage from '../../hooks/useLocalStorage';
 import { api } from './api';
 import DayPicker from './DayPicker';
 import { DASH, inr, istDayLabel, istTime, upDown } from './fmt';
+
+const TraderTab = lazy(() => import('./trader/TraderTab'));
+const TABS = [{ id: 'you', label: 'Practise yourself', icon: Play }, { id: 'ai', label: 'AI trader', icon: Bot, hint: 'A learning program on this computer that practises past days by itself' }];
 
 const TIMES = { index: ['09:15', '09:20', '09:30', '10:00', '11:00', '12:30', '14:00', '15:00'], mcx: ['09:00', '10:00', '14:00', '17:00', '18:00', '19:00', '20:30', '22:00'] };
 const pill = (on) => `px-2.5 py-1.5 rounded border text-xs whitespace-nowrap ${on ? 'bg-primary/15 border-primary/40 text-primary-ink font-semibold' : 'border-line-2 text-fg-3 hover:text-fg hover:bg-card-2'}`;
@@ -52,8 +55,22 @@ function Saved({ rows, total, error, onResume, onDelete, hideDate, busy }) {
     </>);
 }
 
-/** @param {function} onStart  ({ u, day, startMs }) · onResume(session row) */
-export default function SetupScreen({ prefs, onStart, onResume, onSettings, busy }) {
+/**
+ * @param {function} onStart  ({ u, day, startMs }) · onResume(session row) · onWatch({ u, day, brain }): a day of the AI trader
+ * @param {string} tab  'you' or 'ai'
+ */
+export default function SetupScreen({ tab, onTab, onWatch, ...rest }) {
+    return (
+        <div className="p-4 md:p-6 space-y-4 max-w-6xl mx-auto">
+            <PageHeader icon={History} title="Replay Trading" docs="replay#start" subtitle="Practise on real market days. Pick a market, a day and a time: the prices, the option chain and the charts then move as they did, and you trade with practice money. Nothing here reaches a broker."
+                actions={<button type="button" onClick={rest.onSettings} className="btn-secondary !py-1.5 !px-3 text-xs inline-flex items-center gap-1.5"><Settings2 className="w-3.5 h-3.5" aria-hidden="true" />Settings</button>} />
+            <Tabs tabs={TABS} value={tab} onChange={onTab} ariaLabel="Who practises" />
+            {tab === 'ai' ? <Suspense fallback={<Spinner />}><TraderTab onWatch={onWatch} opening={rest.busy} /></Suspense> : <Yourself {...rest} />}
+        </div>
+    );
+}
+
+function Yourself({ prefs, onStart, onResume, busy }) {
     const [list, setList] = useState(null), [listError, setListError] = useState(null);
     const [last, setLast] = useLocalStorage('replay:last', { u: 'NIFTY', day: {} }, { validate: (v) => !!v && typeof v.u === 'string' && !!v.day });
     const [time, setTime] = useState(prefs.startTime.value), [secret, setSecret] = useState(null);       // secret: a day picked without showing its date
@@ -81,35 +98,31 @@ export default function SetupScreen({ prefs, onStart, onResume, onSettings, busy
         </div>
     );
     return (
-        <div className="p-4 md:p-6 space-y-4 max-w-6xl mx-auto">
-            <PageHeader icon={History} title="Replay Trading" docs="replay#start" subtitle="Practise on real market days. Pick a market, a day and a time: the prices, the option chain and the charts then move as they did, and you trade with practice money. Nothing here reaches a broker."
-                actions={<button type="button" onClick={onSettings} className="btn-secondary !py-1.5 !px-3 text-xs inline-flex items-center gap-1.5"><Settings2 className="w-3.5 h-3.5" aria-hidden="true" />Settings</button>} />
-            <div className="grid lg:grid-cols-[3fr_2fr] gap-4 items-start">
-                <Card title="New session">
-                    {listError && <p className="text-xs text-danger">{listError}</p>}
-                    {!list && !listError && <Spinner />}
-                    {list && !list.length && <p className="text-xs text-fg-5">The server offers no market to replay.</p>}
-                    {list && list.length > 0 && (
-                        <div className="space-y-4">
-                            <div className="space-y-2">{group('index', 'Indexes')}{group('mcx', 'Commodities')}</div>
-                            {x.note && <p className="text-xs text-warning" role="note">{x.note}</p>}
-                            {!days ? <Spinner label="Reading which days are stored…" /> : days.error ? <p className="text-xs text-danger">{days.error} <button type="button" className="underline" onClick={again}>Try again</button></p>
-                                : !all.length ? <p className="text-xs text-fg-5">No day of {x.name} can be replayed yet.</p>
-                                    : <DayPicker key={u} days={all} value={day} hidden={hidden} missing={days.missing} why={days.why} onChange={pick} onRandom={random} />}
-                            <div className="flex items-end gap-2 flex-wrap">
-                                <div><label htmlFor="replay-time" className="block text-2xs text-fg-5 mb-1">Start at</label><input id="replay-time" type="time" value={time} onChange={(e) => setTime(e.target.value)} className="bg-card-2 border border-line-2 rounded px-2 py-1.5 text-sm text-fg" /></div>
-                                <div className="flex gap-1 flex-wrap">{TIMES[x.kind].map((t) => <button key={t} type="button" aria-pressed={t === time} onClick={() => setTime(t)} className={`px-2 py-1 rounded border text-2xs tabular-nums ${t === time ? 'border-primary/40 text-primary-ink bg-primary/15' : 'border-line-2 text-fg-4 hover:text-fg'}`}>{t}</button>)}</div>
-                            </div>
-                            <div className="flex items-center gap-3 flex-wrap">
-                                <button type="button" disabled={!day || !time || busy} onClick={start} className="btn-primary inline-flex items-center gap-2 disabled:opacity-40"><Play className="w-4 h-4" aria-hidden="true" />Start{day ? ` ${x.name}` : ''}</button>
-                                <span className="text-2xs text-fg-5">With {inr(prefs.capital.value)} of practice money{day && !hidden ? `, on ${istDayLabel(day)}` : ''}.</span>
-                                {days && days.readAt && <button type="button" onClick={again} className="ml-auto text-3xs text-fg-6 hover:text-fg-3 inline-flex items-center gap-1" title="Look again which days are stored"><RefreshCw className="w-3 h-3" aria-hidden="true" />days read at {istTime(days.readAt, { seconds: false })}</button>}
-                            </div>
+        <div className="grid lg:grid-cols-[3fr_2fr] gap-4 items-start">
+            <Card title="New session">
+                {listError && <p className="text-xs text-danger">{listError}</p>}
+                {!list && !listError && <Spinner />}
+                {list && !list.length && <p className="text-xs text-fg-5">The server offers no market to replay.</p>}
+                {list && list.length > 0 && (
+                    <div className="space-y-4">
+                        <div className="space-y-2">{group('index', 'Indexes')}{group('mcx', 'Commodities')}</div>
+                        {x.note && <p className="text-xs text-warning" role="note">{x.note}</p>}
+                        {!days ? <Spinner label="Reading which days are stored…" /> : days.error ? <p className="text-xs text-danger">{days.error} <button type="button" className="underline" onClick={again}>Try again</button></p>
+                            : !all.length ? <p className="text-xs text-fg-5">No day of {x.name} can be replayed yet.</p>
+                                : <DayPicker key={u} days={all} value={day} hidden={hidden} missing={days.missing} why={days.why} onChange={pick} onRandom={random} />}
+                        <div className="flex items-end gap-2 flex-wrap">
+                            <div><label htmlFor="replay-time" className="block text-2xs text-fg-5 mb-1">Start at</label><input id="replay-time" type="time" value={time} onChange={(e) => setTime(e.target.value)} className="bg-card-2 border border-line-2 rounded px-2 py-1.5 text-sm text-fg" /></div>
+                            <div className="flex gap-1 flex-wrap">{TIMES[x.kind].map((t) => <button key={t} type="button" aria-pressed={t === time} onClick={() => setTime(t)} className={`px-2 py-1 rounded border text-2xs tabular-nums ${t === time ? 'border-primary/40 text-primary-ink bg-primary/15' : 'border-line-2 text-fg-4 hover:text-fg'}`}>{t}</button>)}</div>
                         </div>
-                    )}
-                </Card>
-                <Card title="Saved sessions"><Saved {...saved} hideDate={hide} busy={busy} onResume={onResume} onDelete={remove} /></Card>
-            </div>
+                        <div className="flex items-center gap-3 flex-wrap">
+                            <button type="button" disabled={!day || !time || busy} onClick={start} className="btn-primary inline-flex items-center gap-2 disabled:opacity-40"><Play className="w-4 h-4" aria-hidden="true" />Start{day ? ` ${x.name}` : ''}</button>
+                            <span className="text-2xs text-fg-5">With {inr(prefs.capital.value)} of practice money{day && !hidden ? `, on ${istDayLabel(day)}` : ''}.</span>
+                            {days && days.readAt && <button type="button" onClick={again} className="ml-auto text-3xs text-fg-6 hover:text-fg-3 inline-flex items-center gap-1" title="Look again which days are stored"><RefreshCw className="w-3 h-3" aria-hidden="true" />days read at {istTime(days.readAt, { seconds: false })}</button>}
+                        </div>
+                    </div>
+                )}
+            </Card>
+            <Card title="Saved sessions"><Saved {...saved} hideDate={hide} busy={busy} onResume={onResume} onDelete={remove} /></Card>
         </div>
     );
 }

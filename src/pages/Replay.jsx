@@ -3,7 +3,8 @@
  * Replay Trading: practise on past market days (backend docs/REPLAY_TRADING.md). This page only says which session is
  * open: the setup screen (components/replay/SetupScreen.jsx) starts or reopens one, the terminal (Terminal.jsx) trades it.
  *
- * The address keeps the session (`?session=id` once it is saved), so a reload goes on where it was.
+ * The address keeps the session (`?session=id` once it is saved), so a reload goes on where it was, and the tab (`?view=ai`:
+ * the AI trader, whose days open here too).
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -42,7 +43,7 @@ export default function Replay() {
     const [params, setParams] = useSearchParams();
     const [prefs, setPrefs] = useState(null), [why, setWhy] = useState(null), [tries, setTries] = useState(0);
     const [session, setSession] = useState(null), [opening, setOpening] = useState(null), [settings, setSettings] = useState(false);
-    const being = useRef(null), asked = params.get('session');
+    const being = useRef(null), asked = params.get('session'), tab = params.get('view') === 'ai' ? 'ai' : 'you';
     const values = useMemo(() => valuesOf(prefs), [prefs]);
 
     useEffect(() => {
@@ -52,13 +53,14 @@ export default function Replay() {
     }, [tries]);
 
     const setId = useCallback((id) => setParams((p) => { const n = new URLSearchParams(p); if (id) n.set('session', id); else n.delete('session'); return n; }, { replace: true }), [setParams]);
+    const setTab = (id) => setParams((p) => { const n = new URLSearchParams(p); if (id === 'ai') n.set('view', 'ai'); else n.delete('view'); return n; }, { replace: true });
     const open = useCallback(async (what, name) => {
         const s = new ReplaySession({ api, values, onNews: say });
         if (being.current) being.current.close();
         being.current = s;
         setOpening({ name });
         try {
-            const saved = what.id ? await api.session(what.id) : null;
+            const saved = what.id ? await api.session(what.id) : what.watch ? await api.traderDay(what.watch) : null;
             await s.open({ ...what, saved, onProgress: (p) => { if (being.current === s) setOpening({ name, ...p }); } });
             if (being.current !== s) return;
             openFirst(s);                                // the options load while the index's chart is there already
@@ -88,7 +90,7 @@ export default function Replay() {
     if (!prefs) return <div className="p-6">{why ? <p className="text-sm text-danger" role="alert">Replay Trading cannot start: {why} <button type="button" className="underline" onClick={() => setTries(tries + 1)}>Try again</button></p> : <Spinner label="Opening Replay Trading…" />}</div>;
     return (<>
         {session ? <><Address session={session} onId={setId} /><Terminal session={session} onLeave={leave} onSettings={() => setSettings(true)} /></>
-            : <SetupScreen prefs={prefs} busy={!!opening} onSettings={() => setSettings(true)} onStart={(w) => open(w, w.u)} onResume={(r) => open({ id: r.id }, r.name || r.u)} />}
+            : <SetupScreen tab={tab} onTab={setTab} onWatch={(w) => open({ watch: w }, `the AI trader's day`)} prefs={prefs} busy={!!opening} onSettings={() => setSettings(true)} onStart={(w) => open(w, w.u)} onResume={(r) => open({ id: r.id }, r.name || r.u)} />}
         {opening && <Opening what={opening} onCancel={cancel} />}
         <SettingsDrawer open={settings} onClose={() => setSettings(false)} prefs={prefs} onPrefs={onPrefs} />
     </>);

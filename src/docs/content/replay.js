@@ -104,6 +104,46 @@ The best source is chosen for every contract and every moment by itself. The mar
 - Margin is a rule fitted to real broker quotes, so it can differ a little from what your broker would have asked.`,
         },
         {
+            id: 'ai-trader',
+            title: 'The AI trader',
+            md: `A small learning program that practises past days by itself, on this computer, for as long as you leave it on. Open **Replay Trading → AI trader** and press **Start practising**. It goes on after a restart until you press **Pause**.
+
+It uses the same prices, fills, charges and margin as your own practice. It **never places a real order** and never changes a deployment, and it does not run on the server that trades real money.
+
+**How it learns.** Every 10 minutes of a past day it looks at what the charts show: the move so far, volatility, time to expiry, the last days and more. Then it tries every way to trade from that moment on, and notes what each one made after charges. From those notes it learns three things:
+
+- **What to trade, and when to wait.** Buying a call or a put, selling one, or selling both: at the money or further out, on the nearest expiry or the one after it, with or without a bought option as protection.
+- **How large.** On moments when it expects a much bigger move than the options price in, it sells fewer lots.
+- **When to close early.** At every decision it asks itself whether its open trade is still worth holding. It acts on that only when doing so clearly paid on days it had left out while learning.
+
+A new **brain** is grown each time it has practised 50% more days.
+
+**How you know whether it is any good.** It is only ever judged on days it never learned from:
+
+- **The newest 12 months** are kept from it completely.
+- **The long exam** goes back over every earlier year. Each year is traded by a brain that knew only the days before that year, just as you would have had to trade it then. That makes about 1,500 days, enough to tell skill from luck much better than one year can.
+
+The page compares both with 200 traders who only guess, with the simplest habit (the same trade at the same time every day) and with doing nothing. **What its other two skills add** shows the same days without the smaller size and without closing early.
+
+| It says | It means |
+|---|---|
+| Too early | fewer than 60 exam days so far |
+| Could be luck | it makes money in the exam, but chance could do the same |
+| Better than guessing | even the careful end of the range is a profit, and hardly any guesser did as well |
+| Does not pay | it loses in the exam |
+| Waits | it found nothing that pays after charges, so it does not trade |
+
+A good exam is still a past result with practice fills. It is a reason to look closer, not to trade it with real money. And each time you change its settings because of the exam and look again, a good exam is worth a little less.
+
+**Watch its days.** Press **Watch** beside a day: it opens in the replay, and the strip on top says at every decision what it saw, what it expected and why it traded, waited, held or closed. **To its next trade** jumps ahead. **Take over** hands you the day from that moment, with its open position. At the close you see what it made without you.
+
+**Why it is fast, and what slows it.** A day has to be read from the database once. After that it stays on this computer, and practising it again takes a fraction of a second, whatever you change. So the first round over all days is slow and every later one is quick. Several days are read at once, and as many are practised at once as this computer can spare; both numbers are settings.
+
+**When it waits** the page says why and until when. While the market is open it reads no new day, because the days come from the database the live platform trades on. It also waits while an optimizer runs here.
+
+**Settings** (admins): the markets it practises, the ways it may trade with their strikes, protection, stops and targets, its account and lots, the exam, how it learns, and how much of this computer it uses. After you change the ways to trade it practises its days again, because what it learned was about other trades. **Start over** forgets everything about one market.`,
+        },
+        {
             id: 'settings',
             title: 'Settings',
             md: `Open them with the sliders button. Each one shows its value, whether it is the default or yours, and can be put back.

@@ -20,12 +20,14 @@ const fail = (error, status = 500, more = {}) => Object.assign(new Error('Reques
 const refuse = (...a) => () => { throw fail(...a); };
 const S = (id, o = {}) => ({ _id: id, name: `Strat ${id}`, strategyType: 'vwap_reversion', symbol: 'NSE:BANKNIFTY27JANFUT', params: { entry_threshold_pct: 0.4 }, isActive: false, ...o });
 const engine = (o = {}) => ({ marketOpen: true, exchange: 'NSE', sessionClosesAt: '2026-12-30T10:00:00Z', dailyNetPnl: -1500, dailyLossLimit: 5000, dailyEntries: 3, maxEntriesPerSession: 40, ...o });
+const D = { dailyLossLimit: 100000, maxEntriesPerDay: 50 };
+const L = (saved = {}) => ({ values: { ...D, ...Object.fromEntries(Object.entries(saved).filter(([, v]) => v != null)) }, saved: { dailyLossLimit: null, maxEntriesPerDay: null, ...saved }, defaults: D });
 const R = (id, o = {}) => ({ _id: id, name: `Rec ${id}`, status: 'STOPPED', symbols: ['NSE:A', 'NSE:B', 'NSE:C', 'NSE:D'], tickCount: 12000, sizeBytesEstimate: 3e6, startedAt: '2026-12-29T04:00:00Z', stoppedAt: '2026-12-29T05:02:00Z', ...o });
 let net, calls, list;
 beforeEach(() => {
     localStorage.clear(); calls = []; sock.on = {};
     list = { strategies: [S('s1'), S('s2', { isActive: true })], snapshot: { totals: { strategyCount: 2, activeCount: 1, openPositions: 1 }, engine: engine(), events: [], strategies: [] } };
-    net = { 'get tick-strategies': () => copy(list), 'get tick-strategies/types': { types: TICK.types }, 'get tick-strategies/trades?limit=25': { trades: [], total: 0 }, 'get tick-recordings': { recordings: [R('r1')] } };
+    net = { 'get tick-strategies': () => copy(list), 'get tick-strategies/types': { types: TICK.types }, 'get tick-strategies/trades?limit=25': { trades: [], total: 0 }, 'get tick-recordings': { recordings: [R('r1')] }, 'get tick-strategies/limits': { limits: L() } };
     for (const m of ['get', 'post', 'put', 'delete']) axios[m].mockImplementation(async (url, a, b) => { const path = `${m} ${url.replace(/^.*?\/api\//, '')}`; calls.push([path, a, b]); const x = net[path] ?? {}; return { data: typeof x === 'function' ? await x(a, b) : copy(x) }; });
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -82,6 +84,31 @@ describe('The engine\'s switches', () => {
         vi.stubGlobal('prompt', () => 'load'); await show(); net['post tick-strategies/power'] = ({ enabled }) => { list.snapshot.engine = engine(enabled ? {} : { paused: true, halted: true, pausedBy: 'me', pausedReason: 'load', pausedAt: '2026-12-30T05:00:00Z' }); return { positionsClosed: 1 }; };
         await press('Pause Engine'); await confirm('Pause engine'); expect(text()).toContain('is PAUSED'); expect(text()).not.toContain('HALTED'); expect(screen.queryByRole('button', { name: 'KILL ALL' })).toBeNull(); await press('Start Engine'); expect(sent('post tick-strategies/power').map((b) => b.enabled)).toEqual([false, true]);
         list.snapshot.engine = engine({ pauseCheckFailed: true }); cleanup(); await show(); expect(text()).toContain('pause state unknown'); net['post tick-strategies/power'] = refuse('no database'); await press('Start Engine'); expect(text()).toContain('Resume failed: no database');
+    });
+});
+
+describe('Day limits', () => {
+    const box = (name) => screen.getByLabelText(name);
+    const type = async (name, value) => { fireEvent.change(box(name), { target: { value } }); fireEvent.blur(box(name)); await settle(); };
+    const part = () => screen.getByRole('region', { name: 'Day limits' }).textContent;
+    it('shows what is in force and whose it is; a change is saved, and the page is read again', async () => {
+        await show(); expect([box('Daily loss limit in rupees').value, box('Entries a day').value]).toEqual(['100000', '50']); expect(part().match(/default/g)).toHaveLength(2); expect(part()).toContain('Today: -₹1,500'); expect(part()).toContain('Today: 3.'); expect(screen.queryByRole('button', { name: 'use the default' })).toBeNull();
+        let saved = {}; net['put tick-strategies/limits'] = ({ actor, ...b }) => { expect(actor).toBe('operator'); saved = { ...saved, ...Object.fromEntries(Object.entries(b).map(([k, v]) => [k, v == null ? null : Number(v)])) }; list.snapshot.engine = engine({ dailyLossLimit: L(saved).values.dailyLossLimit }); return { limits: L(saved), resumed: b.dailyLossLimit === '250000' }; };
+        await type('Daily loss limit in rupees', '250000'); expect(sent('put tick-strategies/limits')).toEqual([{ dailyLossLimit: '250000', actor: 'operator' }]); expect(text()).toContain('Daily loss limit: ₹2,50,000. The halt it had caused is lifted.'); expect(part()).toContain('yours · default ₹1,00,000'); expect(text()).toContain('auto-halt at -₹2,50,000');
+        await type('Entries a day', '0'); expect(text()).toContain('Entries a day: no limit.'); expect(part()).toContain('No limit: a strategy that keeps firing pays charges'); expect(part()).toContain('yours · default 50 entries');
+        await type('Daily loss limit in rupees', '0'); expect(part()).toContain('No limit: a bad day goes on losing');
+        await press('use the default'); expect(sent('put tick-strategies/limits').at(-1)).toEqual({ dailyLossLimit: null, actor: 'operator' }); expect(box('Daily loss limit in rupees').value).toBe('100000');
+        await press('use the default'); expect(box('Entries a day').value).toBe('50'); expect(screen.queryByRole('button', { name: 'use the default' })).toBeNull();
+        const n = sent('put tick-strategies/limits').length; await type('Entries a day', '50'); await type('Entries a day', ''); expect(sent('put tick-strategies/limits')).toHaveLength(n);
+    });
+    it('a refusal is said and the old number stays; limits that could not be read are never shown as numbers', async () => {
+        await show(); net['put tick-strategies/limits'] = refuse('Entries a day must be a whole number. 0 = no limit.', 400); await type('Entries a day', '2.5'); expect(text()).toContain('Not saved: Entries a day must be a whole number'); expect(box('Entries a day').value).toBe('50');
+        cleanup(); net['get tick-strategies/limits'] = refuse('database is slow'); await show(); expect(part()).toContain('could not be read: database is slow'); expect(screen.queryByLabelText('Entries a day')).toBeNull();
+        net['get tick-strategies/limits'] = {}; await press('Try again'); expect(part()).toContain('did not answer with them'); net['get tick-strategies/limits'] = { limits: L({ maxEntriesPerDay: 80 }) }; await press('Try again'); expect(box('Entries a day').value).toBe('80'); expect(part()).not.toContain('could not be read');
+    });
+    it('a halt by a limit says when it ends and what lifts it; one by hand does not', async () => {
+        list.snapshot.engine = engine({ halted: true, haltByLimit: true, haltActor: 'auto', haltReason: 'daily_loss_breached' }); await show(); expect(text()).toContain('ends by itself at 09:15 on the next trading day, or at once when you raise the limit');
+        list.snapshot.engine = engine({ halted: true, haltByLimit: false, haltActor: 'me', haltReason: 'news' }); cleanup(); await show(); expect(text()).toContain('HALTED'); expect(text()).not.toContain('ends by itself');
     });
 });
 

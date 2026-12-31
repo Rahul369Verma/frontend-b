@@ -9,6 +9,7 @@
  *   • `start` computes one when none is saved;
  *   • `recalc` computes it again (?recalc=1) and replaces the saved one; the saved one stays on screen
  *     until the new one is done.
+ *   • `peek` reads it again (a setting beside it was saved), computing nothing.
  * Polled every 2 s while it runs. Keyed by deployment: switching the Results filter shows the new
  * deployment's own, and an answer for the old one is ignored.
  */
@@ -57,5 +58,5 @@ export default function useWhatIfJob(kind, deploymentId, limit = 30, query = nul
         setSt((s) => ({ id: id0, status: 'queued', job: s.id === id0 ? s.job : undefined }));
         ask(deploymentId, extra);
     };
-    return { st, job: st.job, res: st.job?.result, start: () => run({}), recalc: () => run({ recalc: 1 }) };
+    return { st, job: st.job, res: st.job?.result, start: () => run({}), recalc: () => run({ recalc: 1 }), peek: () => { clearTimeout(timer.current); ask(deploymentId, { peek: 1 }); } };
 }
